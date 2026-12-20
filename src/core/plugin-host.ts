@@ -3,6 +3,7 @@ import type * as T from "./types.ts";
 const ENABLED_KEY = "t3code-plugin:enabled:v1";
 const LOCALE_KEY = "t3code-plugin:locale:v1";
 const HUD_MODE_KEY = "t3code-plugin:hud:mode:v1";
+const TURN_STATS_KEY = "t3code-plugin:turn-stats:v1";
 const VALID_HUD_MODES = new Set<string>(["model-inline", "thread-details"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IN_HINTS_CSV =
@@ -113,6 +114,7 @@ export function createPluginHost({
   const threadL = new Set<(threadId: string) => void>();
   const localeL = new Set<T.LocaleChangeListener>();
   const modeL = new Set<(mode: T.HudMode) => void>();
+  const turnStatsL = new Set<(enabled: boolean) => void>();
   const registryL = new Set<() => void>();
   const hudL = new Set<(reason: string) => void>();
   const plugins = new Map<string, T.PluginRecord>();
@@ -128,6 +130,8 @@ export function createPluginHost({
   let localePreference: T.LocalePreference = readStore(LOCALE_KEY)?.trim() || "auto";
   const savedMode = readStore(HUD_MODE_KEY)?.trim() ?? "";
   let hudMode = (VALID_HUD_MODES.has(savedMode) ? savedMode : "thread-details") as T.HudMode;
+  const savedTurnStats = readStore(TURN_STATS_KEY)?.trim().toLowerCase() ?? "";
+  let showTurnStats = savedTurnStats !== "false" && savedTurnStats !== "0";
   const notifyHud = (reason = "render") => emitSet(hudL, reason);
   const readHostLocale = () =>
     normalizeLocaleTag(doc?.documentElement?.lang?.trim() || win?.navigator?.language?.trim());
@@ -195,6 +199,7 @@ export function createPluginHost({
       onThreadChange: (fn) => addListener(threadL, fn, disposers),
       onLocaleChange: (fn) => addListener(localeL, fn, disposers),
       onHudModeChange: (fn) => addListener(modeL, fn, disposers),
+      onShowTurnStatsChange: (fn) => addListener(turnStatsL, fn, disposers),
       onDomReady: (fn) => track(host.onDomReady(() => void (!disposed && fn()))),
       registerHudTab: reg(hudTabs),
       registerPillSegment: reg(pillSegments),
@@ -225,12 +230,14 @@ export function createPluginHost({
     storage,
     getActiveThreadId: () => activeThreadId,
     getHudMode: () => hudMode,
+    getShowTurnStats: () => showTurnStats,
     getLocale: () => currentLocale,
     getDetectedLocale: () => detectedLocale,
     getLocalePreference: () => localePreference,
     requestHudRender: () => notifyHud("render"),
     onThreadChange: (fn) => addListener(threadL, fn),
     onHudModeChange: (fn) => addListener(modeL, fn),
+    onShowTurnStatsChange: (fn) => addListener(turnStatsL, fn),
     onLocaleChange: (fn) => addListener(localeL, fn),
     subscribeRegistry: (fn) => addListener(registryL, fn),
     subscribeHud: (fn) => addListener(hudL, fn),
@@ -253,6 +260,15 @@ export function createPluginHost({
       emitSet(modeL, hudMode);
       notifyHud("mode");
       return hudMode;
+    },
+    setShowTurnStats(enabled) {
+      const next = Boolean(enabled);
+      if (next === showTurnStats) return showTurnStats;
+      showTurnStats = next;
+      writeStore(TURN_STATS_KEY, String(showTurnStats));
+      emitSet(turnStatsL, showTurnStats);
+      notifyHud("turn-stats");
+      return showTurnStats;
     },
     setLocalePreference(pref) {
       const next = typeof pref === "string" && pref.trim() ? pref.trim() : "auto";

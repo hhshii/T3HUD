@@ -28,7 +28,7 @@ const NON_NEG_USAGE_KEYS = split(
 );
 const POS_USAGE_KEYS = ["maxTokens", "autoCompactThreshold"];
 const HISTORY_EQ_KEYS = split(
-  "outputTokens genMs decodeMs toolWaitMs ttftMs decodeTps isEstimated",
+  "outputTokens genMs decodeMs toolWaitMs ttftMs decodeTps isEstimated inputTokens cachedInputTokens cacheCreationTokens reasoningTokens otherTokens toolUses",
 ) as (keyof T.HistoryTurnEntry)[];
 const TOOL_TEXT_FIELDS: Record<string, string[]> = {
   command_execution: ["input"],
@@ -93,10 +93,13 @@ const EMPTY_LB = Object.assign(
   { avgTtftMs: null },
 ) as Omit<T.ModelLeaderboardEntry, "model">;
 const EMPTY_HIST_TURN = Object.assign(
-  objOf("ordinal activeToolCount rollingTps", 0),
-  objOf("reasoningTokens sparkBars", null),
-  objOf("isRunning waitingOnTool ttftPending", false),
-  { status: "completed" },
+  objOf("ordinal activeToolCount rollingTps otherTokens toolUses", 0),
+  objOf(
+    "inputTokens cachedInputTokens cacheCreationTokens cacheHitRate reasoningTokens sparkBars",
+    null,
+  ),
+  objOf("isRunning waitingOnTool ttftPending hasSubagents isPartialUsage", false),
+  { status: "completed", models: [] as string[] },
 );
 
 const TURN_BASE = {
@@ -304,7 +307,7 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
   const end = run ? floor : (t.completedAt ?? t.updatedAt ?? floor);
   const wallMs = Math.max(0, end - start);
   const [toolIvs, starts]: [T.TimeInterval[], number[]] = [[], []];
-  let actTools = 0;
+  let [actTools, toolUses] = [0, 0];
   const liveFirst = typeof t.firstTok === "number";
   let firstTok = liveFirst ? t.firstTok : null;
   for (const it of items ?? []) {
@@ -316,6 +319,7 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
       if (isOut && s0 <= end) starts.push(s0);
     }
     if (!it.isTool) continue;
+    toolUses += 1;
     const ts0 = s0 ?? it.updatedAt;
     if (ts0 === null) continue;
     const act = it.status !== null && ACTIVE_STATUSES.has(it.status) && it.completedAt === null;
@@ -366,7 +370,38 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
           : est > 0
             ? [est, true, "textDeltaEstimate"]
             : [0, false, "none"];
-  const reas = fin(t.turnTokenUsage?.reasoningTokens) ?? fin(t.tokenUsage?.reasoningOutputTokens);
+  const u = t.turnTokenUsage;
+  const reas = num(u?.reasoningTokens) ?? num(t.tokenUsage?.reasoningOutputTokens);
+  const rawIn = num(u?.inputTokens) ?? num(t.tokenUsage?.inputTokens);
+  const inputTokens = rawIn !== null ? Math.round(rawIn) : null;
+  const rawCached = num(u?.cachedInputTokens) ?? num(t.tokenUsage?.cachedInputTokens);
+  const cachedInputTokens =
+    rawCached !== null
+      ? Math.round(inputTokens !== null ? Math.min(inputTokens, rawCached) : rawCached)
+      : null;
+  const rawCacheCreate = num(u?.cacheCreationTokens);
+  const cacheCreationTokens =
+    rawCacheCreate !== null
+      ? Math.round(inputTokens !== null ? Math.min(inputTokens, rawCacheCreate) : rawCacheCreate)
+      : null;
+  const cacheHitRate =
+    inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
+      ? cachedInputTokens / inputTokens
+      : null;
+  const ou = u && isObj(u.otherUsage) ? u.otherUsage : null;
+  const otherTokens = ou ? Math.round((num(ou.inputTokens) ?? 0) + (num(ou.outputTokens) ?? 0)) : 0;
+  const outTokens = Math.round(out);
+  const totalTokens = (inputTokens ?? 0) + outTokens + otherTokens;
+  const rawModels = Array.isArray(u?.models)
+    ? u.models.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+    : [];
+  const models = rawModels.length
+    ? [...new Set(rawModels.map((m) => formatModelName(m)))]
+    : t.model && t.model.trim()
+      ? [formatModelName(t.model)]
+      : [];
+  const hasSubagents = Boolean(u?.hasSubagents);
+  const isPartialUsage = u?.usageStatus === "partial" || u?.usageStatus === "unavailable";
   const rate = (ms: number) => (ms >= 150 && out > 0 ? out / (ms / 1000) : 0);
   const genTps = rate(genMs);
   const decodeTps =
@@ -426,8 +461,18 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
     isRunning: run,
     waitingOnTool: run && actTools > 0,
     activeToolCount: actTools,
-    outputTokens: Math.round(out),
+    toolUses,
+    inputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    cacheHitRate,
+    outputTokens: outTokens,
     reasoningTokens: reas !== null ? Math.round(reas) : null,
+    otherTokens,
+    totalTokens,
+    hasSubagents,
+    models,
+    isPartialUsage,
     isEstimated,
     tokenSource,
     wallMs,
@@ -469,6 +514,28 @@ function buildTurnMetricsFromHistory(e: T.HistoryTurnEntry): T.TurnMetrics {
   const tps = decodeTps > 0 ? decodeTps : genTps;
   const [wallMs, toolWaitMs, ttftMs] = [num(e.wallMs) ?? 0, num(e.toolWaitMs) ?? 0, num(e.ttftMs)];
   const out = Math.round(num(e.outputTokens) ?? 0);
+  const rawIn = num(e.inputTokens);
+  const inputTokens = rawIn !== null ? Math.round(rawIn) : null;
+  const rawCached = num(e.cachedInputTokens);
+  const cachedInputTokens =
+    rawCached !== null
+      ? Math.round(inputTokens !== null ? Math.min(inputTokens, rawCached) : rawCached)
+      : null;
+  const rawCacheCreate = num(e.cacheCreationTokens);
+  const cacheCreationTokens =
+    rawCacheCreate !== null
+      ? Math.round(inputTokens !== null ? Math.min(inputTokens, rawCacheCreate) : rawCacheCreate)
+      : null;
+  const cacheHitRate =
+    inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
+      ? cachedInputTokens / inputTokens
+      : null;
+  const rawReas = num(e.reasoningTokens);
+  const reasoningTokens = rawReas !== null ? Math.round(rawReas) : null;
+  const otherTokens = Math.round(num(e.otherTokens) ?? 0);
+  const totalTokens = (inputTokens ?? 0) + out + otherTokens;
+  const toolUses = Math.round(num(e.toolUses) ?? 0);
+  const models = e.model && e.model.trim() ? [formatModelName(e.model)] : [];
   const completedAtMs = fin(e.completedAtMs) ?? 0;
   const startedAtMs = Math.max(0, completedAtMs - wallMs);
   const tpsSeries: T.TpsSeriesPoint[] = [];
@@ -486,7 +553,16 @@ function buildTurnMetricsFromHistory(e: T.HistoryTurnEntry): T.TurnMetrics {
     threadId: e.threadId,
     model: formatModelName(e.model),
     rawModel: e.model || null,
+    models,
+    inputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    cacheHitRate,
     outputTokens: out,
+    reasoningTokens,
+    otherTokens,
+    totalTokens,
+    toolUses,
     isEstimated: Boolean(e.isEstimated),
     tokenSource: e.isEstimated ? "textDeltaEstimate" : "turnTokenUsage",
     wallMs,
@@ -682,7 +758,7 @@ export class TpsStore implements T.TpsStoreLike {
     const entry = {
       ...pick(
         m,
-        "turnId threadId model outputTokens genMs decodeMs wallMs toolWaitMs ttftMs isEstimated",
+        "turnId threadId model outputTokens genMs decodeMs wallMs toolWaitMs ttftMs isEstimated inputTokens cachedInputTokens cacheCreationTokens reasoningTokens otherTokens toolUses",
       ),
       genTps: round(m.genTps, 2),
       decodeTps: round(m.decodeTps, 2),
@@ -769,7 +845,6 @@ export class TpsStore implements T.TpsStoreLike {
     const nextIn = Math.max(prevIn, estimateTokensFromText(extractToolInputText(it)));
     rec.type = str(it.type) ?? rec.type;
     rec.status = str(it.status) ?? (existing ? rec.status : null);
-    const nextTid = (rec.turnId = str(it.providerTurnId) ?? prevTid);
     rec.msgId = msgId;
     if (it.toolNonExecutionKind != null) rec.nonExec = Boolean(it.toolNonExecutionKind);
     rec.startedAt = ts(it.startedAt) ?? rec.startedAt;
@@ -778,6 +853,20 @@ export class TpsStore implements T.TpsStoreLike {
     rec.textLen = Math.max(rec.textLen, text.length);
     [rec.textTok, rec.inTok] = [nextText, nextIn];
     rec.isTool = typeof rec.type === "string" && !NON_TOOL_TYPES.has(rec.type) && !rec.nonExec;
+    const runTurn = !snap ? this._findRunningTurn(s) : null;
+    const itemTime = rec.startedAt ?? rec.completedAt ?? rec.updatedAt;
+    const belongsToRunning =
+      runTurn !== null &&
+      (runTurn.startedAt === null || itemTime === null || itemTime >= runTurn.startedAt) &&
+      (runTurn.startedAt === null ||
+        rec.completedAt === null ||
+        rec.completedAt >= runTurn.startedAt);
+    const nextTid = (rec.turnId =
+      str(it.providerTurnId) ??
+      prevTid ??
+      (msgId ? s.msgToTurn.get(msgId) : null) ??
+      s.msgToTurn.get(id) ??
+      (belongsToRunning ? runTurn.id : null));
     s.items.set(id, rec);
     const after =
       rec.type === "compaction" && rec.status === "completed" ? num(it.afterTokenCount) : null;
@@ -805,7 +894,7 @@ export class TpsStore implements T.TpsStoreLike {
       if (rec.msgId) s.msgToTurn.set(rec.msgId, nextTid);
       s.msgToTurn.set(id, nextTid);
     }
-    const turn = s.turns.get(nextTid ?? "") ?? (snap ? null : this._findRunningTurn(s));
+    const turn = s.turns.get(nextTid ?? "") ?? null;
     const delta = nextText - prevText + (nextIn - prevIn);
     if (turn && isRun(turn.status) && delta > 0) {
       const t0 = rec.updatedAt ?? rec.completedAt ?? rec.startedAt;
@@ -860,6 +949,8 @@ export class TpsStore implements T.TpsStoreLike {
     const mapped = s.msgToTurn.get(mId ?? "") ?? s.msgToTurn.get(fId ?? "");
     const turn = s.turns.get(mapped ?? "") ?? this._findRunningTurn(s);
     if (!turn || !isRun(turn.status)) return;
+    if (mId) s.msgToTurn.set(mId, turn.id);
+    if (fId) s.msgToTurn.set(fId, turn.id);
     const consume = (prevLen: number) => {
       const off = Math.max(0, fin(f.offset) ?? prevLen);
       const skip = Math.max(0, prevLen - off);
@@ -873,7 +964,11 @@ export class TpsStore implements T.TpsStoreLike {
       if (!it) {
         s.items.set(itemId, (it = createItem(itemId, turn.id)));
         getOrSet(s.itemsByTurn, turn.id, () => new Map()).set(itemId, it);
+      } else if (!it.turnId) {
+        it.turnId = turn.id;
+        getOrSet(s.itemsByTurn, turn.id, () => new Map()).set(itemId, it);
       }
+      if (f.target === "message" && fId && !it.msgId) it.msgId = fId;
       const c = consume(it.textLen);
       if (!c) return;
       [it.textLen, it.textTok] = [c[0], it.textTok + (est = c[1])];
@@ -992,6 +1087,30 @@ export class TpsStore implements T.TpsStoreLike {
       if (!fallback) fallback = e;
     }
     return exactOnly ? null : fallback;
+  }
+  getTurnByMessageId(
+    messageId: string,
+    threadId: string | null = this.activeThreadId,
+  ): T.TurnMetrics | null {
+    if (typeof messageId !== "string" || !messageId) return null;
+    const primary = this._thread(threadId);
+    const resolve = (s: ThreadState): T.TurnMetrics | null | undefined => {
+      const turnId = s.msgToTurn.get(messageId);
+      if (!turnId) return undefined;
+      const turn = s.turns.get(turnId);
+      if (!turn || turn.promptDropped) return null;
+      return this._getTurnMetrics(s, turn, this.now());
+    };
+    if (primary) {
+      const hit = resolve(primary);
+      if (hit !== undefined) return hit;
+    }
+    for (const s of this.threads.values()) {
+      if (s === primary) continue;
+      const hit = resolve(s);
+      if (hit !== undefined) return hit;
+    }
+    return null;
   }
   getLatestHistoryTurn = (tid: string | null = this.activeThreadId): T.TurnMetrics | null => {
     const e = this._findHistory(tid || this.activeThreadId, false);

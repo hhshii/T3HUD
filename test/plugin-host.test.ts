@@ -247,4 +247,75 @@ describe("T3HUD Host", () => {
     );
     expect(host.getActiveThreadId()).toBe(mainId);
   });
+
+  it("persists showTurnStats, defaults to true on absent/unrecognized values, notifies listeners, and auto-cleans plugin subscriptions", () => {
+    const storage = makeMemoryStorage();
+    const host = createPluginHost({ storage, windowObj: null, documentObj: null });
+    const seen: boolean[] = [];
+    const hudReasons: string[] = [];
+    const unsub = host.onShowTurnStatsChange((enabled) => seen.push(enabled));
+    host.subscribeHud((reason) => hudReasons.push(reason));
+
+    expect(host.getShowTurnStats()).toBe(true);
+
+    // Setting same value is a no-op
+    expect(host.setShowTurnStats(true)).toBe(true);
+    expect(seen).toEqual([]);
+    expect(hudReasons).toEqual([]);
+    expect(storage.getItem("t3code-plugin:turn-stats:v1")).toBeNull();
+
+    // Toggling off persists and notifies
+    expect(host.setShowTurnStats(false)).toBe(false);
+    expect(host.getShowTurnStats()).toBe(false);
+    expect(storage.getItem("t3code-plugin:turn-stats:v1")).toBe("false");
+    expect(seen).toEqual([false]);
+    expect(hudReasons).toEqual(["turn-stats"]);
+
+    // Fresh host restores persisted false
+    const host2 = createPluginHost({ storage, windowObj: null, documentObj: null });
+    expect(host2.getShowTurnStats()).toBe(false);
+
+    // "0" also disables; unrecognized values default to true
+    storage.setItem("t3code-plugin:turn-stats:v1", "0");
+    expect(
+      createPluginHost({ storage, windowObj: null, documentObj: null }).getShowTurnStats(),
+    ).toBe(false);
+
+    storage.setItem("t3code-plugin:turn-stats:v1", "1");
+    expect(
+      createPluginHost({ storage, windowObj: null, documentObj: null }).getShowTurnStats(),
+    ).toBe(true);
+
+    storage.setItem("t3code-plugin:turn-stats:v1", "unexpected");
+    expect(
+      createPluginHost({ storage, windowObj: null, documentObj: null }).getShowTurnStats(),
+    ).toBe(true);
+
+    // Unsubscribe stops direct notifications
+    unsub();
+    expect(host.setShowTurnStats(true)).toBe(true);
+    expect(seen).toEqual([false]);
+    expect(hudReasons).toEqual(["turn-stats", "turn-stats"]);
+
+    // Plugin subscription is auto-cleaned when plugin is disabled
+    const pluginSeen: boolean[] = [];
+    host.registerPlugin({
+      id: "turn-stats-watcher",
+      name: "Turn Stats Watcher",
+      setup(ctx) {
+        ctx.onShowTurnStatsChange((enabled) => pluginSeen.push(enabled));
+      },
+    });
+
+    host.setShowTurnStats(false);
+    expect(pluginSeen).toEqual([false]);
+
+    host.setEnabled("turn-stats-watcher", false);
+    host.setShowTurnStats(true);
+    expect(pluginSeen).toEqual([false]);
+
+    host.setEnabled("turn-stats-watcher", true);
+    host.setShowTurnStats(false);
+    expect(pluginSeen).toEqual([false, false]);
+  });
 });

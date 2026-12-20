@@ -8,6 +8,8 @@ import { LOCALE_OPTIONS, type MessageKey } from "./i18n.ts";
 export interface SettingsSharedProps {
   hudMode: HudMode;
   onSelectHudMode: (mode: HudMode) => void;
+  showTurnStats: boolean;
+  onToggleShowTurnStats: (enabled: boolean) => void;
   localePref: LocalePreference;
   detectedLocale: string;
   onSelectLocale: (pref: LocalePreference) => void;
@@ -28,15 +30,21 @@ export interface SettingsPopoverProps extends SettingsSharedProps {
 
 export function SettingsPopover(props: SettingsPopoverProps) {
   const { open, onOpenChange, trigger, side = "left", align = "end", hudMode, localePref } = props;
-  const { detectedLocale, leaderboard, onClearHistory, t, formatTps, formatTtft } = props;
-  const [{ mode, locale }, setDraft] = useState({ mode: hudMode, locale: localePref });
+  const { showTurnStats, detectedLocale, leaderboard, onClearHistory, t, formatTps, formatTtft } =
+    props;
+  const [{ mode, locale, turnStats }, setDraft] = useState({
+    mode: hudMode,
+    locale: localePref,
+    turnStats: showTurnStats,
+  });
   useEffect(() => {
-    if (open) setDraft({ mode: hudMode, locale: localePref });
-  }, [open, hudMode, localePref]);
-  const dirty = mode !== hudMode || locale !== localePref;
+    if (open) setDraft({ mode: hudMode, locale: localePref, turnStats: showTurnStats });
+  }, [open, hudMode, localePref, showTurnStats]);
+  const dirty = mode !== hudMode || locale !== localePref || turnStats !== showTurnStats;
   const save = () => {
     if (locale !== localePref) props.onSelectLocale(locale);
     if (mode !== hudMode) props.onSelectHudMode(mode);
+    if (turnStats !== showTurnStats) props.onToggleShowTurnStats(turnStats);
     onOpenChange(false);
   };
   const set = (k: "mode" | "locale") => (e: ChangeEvent<HTMLSelectElement>) =>
@@ -51,6 +59,23 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         <option value="thread-details">{t("modeThreadDetails")}</option>
         <option value="model-inline">{t("modeModelInline")}</option>
       </select>
+    </div>
+  );
+  const turnStatsRow = (
+    <div className="t3p-popover-section t3p-row-between">
+      <label className="t3p-field-label" htmlFor="t3p-turn-stats-switch">
+        {t("turnStatsToggle")}
+      </label>
+      <button
+        id="t3p-turn-stats-switch"
+        type="button"
+        role="switch"
+        aria-checked={turnStats}
+        className={`t3p-switch${turnStats ? " is-checked" : ""}`}
+        onClick={() => setDraft((d) => ({ ...d, turnStats: !d.turnStats }))}
+      >
+        <span className="t3p-switch-thumb" aria-hidden="true" />
+      </button>
     </div>
   );
   const localeRow = (
@@ -111,6 +136,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             <span className="t3p-popover-sub">{t("settingsDesc")}</span>
           </div>
           {modeRow}
+          {turnStatsRow}
           {localeRow}
           {leaderboard?.length > 0 && (
             <div className="t3p-popover-section">

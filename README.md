@@ -27,6 +27,7 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 
 - **Standard Decode TPS + exact post-turn usage.** Uses the Ollama / llama.cpp definition: output tokens divided by active decode time, excluding TTFT, tool execution, and the next-step TTFT after a tool. Live values estimate from streamed text or live `tokenUsage` deltas, and completed turns lock onto provider-reported `turnTokenUsage.outputTokens`. When idle with no active call, the panel displays persisted historical speed data instead of an empty state.
 - **Immediate, non-retroactive live chart.** Samples the trailing 1-second token rate every 250 ms over a fixed 60-second window (including streamed reasoning text and live `tokenUsage` output deltas). Tool execution intervals break the generation curve and render as shaded amber bands instead of pulling the line to zero; points are never backfilled or smoothed with future samples.
+- **Per-turn reply stats.** Appends a compact inline summary (`tok/s`, TTFT, input/output tokens, cache hit rate, duration) beside the native timestamp on each turn's final assistant reply, with a click-to-open breakdown popover (reasoning tokens, cache reads/writes, tool wait & calls, model, partial/subagent indicators). Toggleable independently in Settings alongside either display mode.
 - **Whole-session details.** Aggregates exact per-turn `turnTokenUsage` across the thread for total input/output tokens, cache reads/writes and hit rate, reasoning tokens, provider-ledger “other” usage, tool calls, duration, and cost. Current context occupancy comes from T3's `providerThreads[].contextUsage`, with post-compaction `afterTokenCount` taking precedence when newer.
 - **Multi-instance thread isolation.** Tracks main chat and side chat threads independently via T3 Code's DOM focus keys and side-chat pane bindings.
 - **Native theme & language sync.** Reuses T3 Code's CSS variables for light, dark, and custom themes, and watches `<html lang>` to follow T3 Code's language automatically (`en`, `zh`, `zh-TW`, `ja`, `ko`).
@@ -86,7 +87,7 @@ npm run build:clean
 
 - `src/core/plugin-host.ts` — Shared WebSocket RPC tap, thread tracking, T3-synced i18n, and display mode persistence.
 - `src/core/tps-engine.ts` — Decode TPS, TTFT, tool-wait and post-tool TTFT exclusion, 250 ms live sampling, 60-second rolling series, and model leaderboard.
-- `src/ui/` — React + TypeScript + Radix UI components (`App`, `ThreadDetailsCard`, `SessionDetails`, `TpsCurveChart`, `ModelInlineBadge`, `SettingsPopover`, `EcgIcon`, `i18n`).
+- `src/ui/` — React + TypeScript + Radix UI components (`App`, `ThreadDetailsCard`, `SessionDetails`, `TurnStatsBar`, `TpsCurveChart`, `ModelInlineBadge`, `SettingsPopover`, `EcgIcon`, `i18n`).
 - `scripts/t3-asar-plugin.ts` & `vite.config.ts` — Vite+ build configuration, ASAR extractor, cache-busted HTML injector.
 - `test/` — Vitest unit tests for the plugin host and TPS engine.
 

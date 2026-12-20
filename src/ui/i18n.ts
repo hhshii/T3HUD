@@ -42,6 +42,31 @@ const ENTRIES = {
   sessionPartial: "Partial|部分|部分|一部|부분",
   sessionAutoCompact:
     "Auto-compact at {tokens}|自动压缩阈值 {tokens}|自動壓縮門檻 {tokens}|自動圧縮しきい値 {tokens}|자동 압축 임계값 {tokens}",
+  turnStatsToggle: "Reply Stats|回复统计|回覆統計|返信統計|답변 통계",
+  turnStatsTooltip:
+    "Turn usage & speed · Click for details|本轮用量与速度 · 点击查看详情|本輪用量與速度 · 點擊查看詳情|ターン使用量・速度 · クリックで詳細|턴 사용량 및 속도 · 클릭하여 상세 보기",
+  turnStatsAria: "Turn statistics|本轮统计|本輪統計|ターン統計|턴 통계",
+  turnCacheShort: "{rate}% cache|命中 {rate}%|命中 {rate}%|キャッシュ {rate}%|캐시 {rate}%",
+  turnStatsTitle: "Turn Details|本轮详情|本輪詳情|ターン詳細|턴 상세",
+  turnSpeed: "Speed|生成速度|生成速度|生成速度|생성 속도",
+  turnTtft: "TTFT|首字延迟|首字延遲|初回応答|첫 토큰",
+  turnDuration: "Duration|总耗时|總耗時|合計時間|총 소요",
+  turnDecodeDuration: "Decode|生成耗时|生成耗時|生成時間|생성 시간",
+  turnToolWait: "Tools|工具耗时|工具耗時|ツール待機|도구 대기",
+  turnTotalTokens: "Total|总 Token|總 Token|合計|합계",
+  turnInputTokens: "Input|输入|輸入|入力|입력",
+  turnOutputTokens: "Output|输出|輸出|出力|출력",
+  turnReasoningTokens: "Reasoning|思考|思考|思考|사고",
+  turnCacheRead: "Cache Read|缓存读取|快取讀取|キャッシュ読取|캐시 읽기",
+  turnCacheWrite: "Cache Write|缓存写入|快取寫入|キャッシュ書込|캐시 쓰기",
+  turnOtherTokens: "Other|其他用量|其他用量|その他|기타",
+  turnSubagents: "Subagents|含子代理|含子代理|サブエージェント|서브에이전트",
+  turnEstimated: "Estimated|估算|估算|推定|추정",
+  turnEstimatedNote:
+    "Output tokens estimated from streamed text|输出 Token 根据流式文本估算|輸出 Token 依據串流文字估算|出力トークンはストリームから推定|출력 토큰은 스트림 텍스트로 추정됨",
+  turnStatusRunning: "Running|生成中|生成中|実行中|실행 중",
+  turnStatusInterrupted: "Interrupted|已中断|已中斷|中断|중단됨",
+  turnStatusFailed: "Failed|失败|失敗|失敗|실패",
 } as const;
 
 export type MessageKey = keyof typeof ENTRIES;

@@ -73,8 +73,11 @@ interface HostShared {
   onThreadChange(fn: (threadId: string) => void): Unsub;
   onLocaleChange(fn: LocaleChangeListener): Unsub;
   onHudModeChange(fn: (mode: HudMode) => void): Unsub;
+  onShowTurnStatsChange(fn: (enabled: boolean) => void): Unsub;
   getHudMode(): HudMode;
   setHudMode(mode: string): HudMode;
+  getShowTurnStats(): boolean;
+  setShowTurnStats(enabled: boolean): boolean;
   getLocale(): string;
   getLocalePreference(): LocalePreference;
   getDetectedLocale(): string;
@@ -118,16 +121,43 @@ type TurnCore = Record<"turnId" | "threadId" | "model", string> &
     isEstimated: boolean;
   };
 export type TurnMetrics = TurnCore &
-  Record<"ordinal" | "activeToolCount" | "decodeTps" | "rollingTps" | "displayTps", number> &
-  Record<"peakTps" | "startedAtMs", number> &
-  Record<"isRunning" | "waitingOnTool" | "ttftPending" | "toolExcluded", boolean> &
   Record<
-    "reasoningTokens" | "decodeMs" | "liveTtftMs" | "firstTokenAtMs" | "completedAtMs",
+    | "ordinal"
+    | "activeToolCount"
+    | "decodeTps"
+    | "rollingTps"
+    | "displayTps"
+    | "otherTokens"
+    | "totalTokens"
+    | "toolUses",
+    number
+  > &
+  Record<"peakTps" | "startedAtMs", number> &
+  Record<
+    | "isRunning"
+    | "waitingOnTool"
+    | "ttftPending"
+    | "toolExcluded"
+    | "hasSubagents"
+    | "isPartialUsage",
+    boolean
+  > &
+  Record<
+    | "inputTokens"
+    | "cachedInputTokens"
+    | "cacheCreationTokens"
+    | "cacheHitRate"
+    | "reasoningTokens"
+    | "decodeMs"
+    | "liveTtftMs"
+    | "firstTokenAtMs"
+    | "completedAtMs",
     Num
   > & {
     rawModel: string | null;
     status: string;
     tokenSource: TokenSource;
+    models: string[];
     sparkBars: number[] | null;
     tpsSeries: TpsSeriesPoint[];
     toolSpans: ToolSpan[];
@@ -135,6 +165,12 @@ export type TurnMetrics = TurnCore &
 export type HistoryTurnEntry = TurnCore & {
   decodeMs?: Num;
   decodeTps?: number;
+  inputTokens?: Num;
+  cachedInputTokens?: Num;
+  cacheCreationTokens?: Num;
+  reasoningTokens?: Num;
+  otherTokens?: number;
+  toolUses?: number;
   completedAtMs: number;
 };
 export interface ThreadSummary {
@@ -172,6 +208,7 @@ export interface TpsStoreLike {
   handleOutboundMessage(raw: string, parsedMessages?: RpcMessage[] | null): void;
   handleInboundMessage(raw: string, parsedMessages?: RpcMessage[] | null): void;
   getThreadSummary(threadId?: string | null): ThreadSummary;
+  getTurnByMessageId(messageId: string, threadId?: string | null): TurnMetrics | null;
   getLatestHistoryTurn(threadId?: string | null): TurnMetrics | null;
   getModelLeaderboard(): ModelLeaderboardEntry[];
 }

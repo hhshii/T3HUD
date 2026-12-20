@@ -6,11 +6,16 @@ import { MESSAGES } from "./i18n.ts";
 import { ModelInlineBadge } from "./ModelInlineBadge.tsx";
 import { SettingsPopover } from "./SettingsPopover.tsx";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
+import { TurnStatsBar } from "./TurnStatsBar.tsx";
 
 const TAIL_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAIN_SEL = '[data-thread-details-panel="inline"][data-workspace-focus-key^="details:"]';
+const TURN_ROW_SEL =
+  '[data-timeline-row-kind="assistant-meta"][data-message-id], ' +
+  '[data-timeline-row-kind="message"][data-message-role="assistant"][data-message-id]';
+const TURN_META_BAR_SEL = ":scope > div > div.flex.items-center.text-xs.tabular-nums";
 const ATTRS =
-  "hidden aria-hidden data-state style class data-workspace-focus-key data-side-chat-pane";
+  "hidden aria-hidden data-state style class data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role";
 const MO = { childList: true, subtree: true, attributes: true, attributeFilter: ATTRS.split(" ") };
 const q = (s: string) => [...document.querySelectorAll(s)];
 const closestAttr = (el: Element | null, a: string) => el?.closest(`[${a}]`)?.getAttribute(a);
@@ -20,6 +25,13 @@ const getLoc = (host: PluginHost, locale = host.getLocale(), m?: LocaleMeta) => 
   detected: m?.detected ?? host.getDetectedLocale(),
 });
 type Mount = { key: string; mode: HudMode; hostEl: HTMLElement; tid: string | null };
+type TurnMount = {
+  key: string;
+  messageId: string;
+  hostEl: HTMLElement;
+  tid: string | null;
+  isSideChat: boolean;
+};
 export interface AppProps {
   host: PluginHost;
   engine: TpsEngineApi;
@@ -40,6 +52,14 @@ function extractThreadId(el: Element, isDetails: boolean): string | null {
   const rest = key?.startsWith("details:") ? key.slice(8) : "";
   if (rest) return rest.match(TAIL_UUID_RE)?.[0] ?? (rest.slice(rest.lastIndexOf(":") + 1) || rest);
   return pane(target);
+}
+function extractRowThread(row: Element): { tid: string | null; isSideChat: boolean } {
+  const paneEl = row.closest("[data-side-chat-pane]");
+  if (paneEl) {
+    const val = paneEl.getAttribute("data-side-chat-pane")?.trim() || null;
+    return { tid: val && val !== "true" ? val : null, isSideChat: true };
+  }
+  return { tid: extractThreadId(row, false), isSideChat: false };
 }
 function resolveDetailsContainer(card: Element): Element {
   const vp =
@@ -67,11 +87,17 @@ function collectVisiblePickers(): Element[] {
 export function App({ host, engine, store }: AppProps) {
   const [, bump] = useReducer((v: number) => v + 1, 0);
   const [hudMode, setHudMode] = useState<HudMode>(() => host.getHudMode());
+  const [showTurnStats, setShowTurnStats] = useState<boolean>(() => host.getShowTurnStats());
   const [loc, setLoc] = useState(() => getLoc(host));
   const [mainTid, setMainTid] = useState<string | null>(() => host.getActiveThreadId());
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [mounts, setMounts] = useState<Mount[]>([]);
+  const [turnMounts, setTurnMounts] = useState<TurnMount[]>([]);
   const mapRef = useRef(new Map<Element, Mount>());
+  const turnMapRef = useRef(new Map<Element, TurnMount>());
+  const reconcileHudRef = useRef<() => void>(() => {});
+  const reconcileTurnRef = useRef<() => void>(() => {});
+  const scheduleRef = useRef<() => void>(() => {});
   const seqRef = useRef(0);
   const activeRef = useRef<Mount[]>([]);
   const t = useMemo(() => host.createTranslator(MESSAGES), [host, loc.locale]);
@@ -91,6 +117,7 @@ export function App({ host, engine, store }: AppProps) {
         setHudMode(next);
         setOpenKey(null);
       }),
+      host.onShowTurnStatsChange(setShowTurnStats),
       host.onLocaleChange((next, meta) => setLoc(getLoc(host, next, meta))),
       typeof host.onThreadChange === "function" ? host.onThreadChange(setMainTid) : () => {},
     ];
@@ -98,21 +125,13 @@ export function App({ host, engine, store }: AppProps) {
   }, [host, store]);
 
   useEffect(() => {
-    let rafId: number | null = null;
     let ro: ResizeObserver | null = null;
     let observed = new Set<Element>();
     const map = mapRef.current;
     const isDetails = hudMode === "thread-details";
-    const schedule = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        reconcile();
-      });
-    };
     const syncObserved = (cards: Element[]) => {
       if (typeof ResizeObserver !== "function") return;
-      ro ??= new ResizeObserver(schedule);
+      ro ??= new ResizeObserver(() => scheduleRef.current());
       const next = new Set(cards);
       for (const el of observed) if (!next.has(el)) ro.unobserve(el);
       for (const el of next) if (!observed.has(el)) ro.observe(el);
@@ -168,13 +187,10 @@ export function App({ host, engine, store }: AppProps) {
       setOpenKey((p) => (p && p !== "fallback" && !next.some((m) => m.key === p) ? null : p));
     };
 
+    reconcileHudRef.current = reconcile;
     reconcile();
-    const b = document.body;
-    const mo = b && typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
-    mo?.observe(b, MO);
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      mo?.disconnect();
+      reconcileHudRef.current = () => {};
       ro?.disconnect();
       observed.clear();
       if (!map.size) return;
@@ -183,6 +199,107 @@ export function App({ host, engine, store }: AppProps) {
       setMounts([]);
     };
   }, [hudMode]);
+
+  useEffect(() => {
+    const map = turnMapRef.current;
+    if (!showTurnStats) {
+      reconcileTurnRef.current = () => {};
+      if (map.size) {
+        for (const e of map.values()) e.hostEl.remove();
+        map.clear();
+        setTurnMounts([]);
+      }
+      return;
+    }
+    const reconcile = () => {
+      const activeBars = new Map<
+        Element,
+        { messageId: string; tid: string | null; isSideChat: boolean }
+      >();
+      for (const row of q(TURN_ROW_SEL)) {
+        const messageId = row.getAttribute("data-message-id")?.trim();
+        if (!messageId) continue;
+        const metaBar = row.querySelector(TURN_META_BAR_SEL);
+        if (!metaBar?.isConnected || !isVisible(row)) continue;
+        const { tid, isSideChat } = extractRowThread(row);
+        activeBars.set(metaBar, { messageId, tid, isSideChat });
+      }
+      let changed = false;
+      for (const [bar, entry] of map) {
+        if (activeBars.has(bar)) continue;
+        entry.hostEl.remove();
+        map.delete(bar);
+        changed = true;
+      }
+      for (const [bar, info] of activeBars) {
+        let entry = map.get(bar);
+        if (!entry) {
+          const hostEl = document.createElement("span");
+          hostEl.dataset.t3pMount = "turn-stats";
+          hostEl.dataset.scrollAnchorIgnore = "true";
+          hostEl.dataset.threadFindIgnore = "true";
+          hostEl.className = "t3p-turn-stats-host";
+          const key = `turn-${++seqRef.current}`;
+          entry = {
+            key,
+            messageId: info.messageId,
+            hostEl,
+            tid: info.tid,
+            isSideChat: info.isSideChat,
+          };
+          map.set(bar, entry);
+          changed = true;
+        }
+        if (entry.hostEl.parentElement !== bar || bar.lastElementChild !== entry.hostEl) {
+          bar.appendChild(entry.hostEl);
+        }
+        if (
+          entry.messageId !== info.messageId ||
+          entry.tid !== info.tid ||
+          entry.isSideChat !== info.isSideChat
+        ) {
+          entry.messageId = info.messageId;
+          entry.tid = info.tid;
+          entry.isSideChat = info.isSideChat;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      setTurnMounts(Array.from(map.values(), (e) => ({ ...e })));
+    };
+
+    reconcileTurnRef.current = reconcile;
+    reconcile();
+    return () => {
+      reconcileTurnRef.current = () => {};
+      if (!map.size) return;
+      for (const e of map.values()) e.hostEl.remove();
+      map.clear();
+      setTurnMounts([]);
+    };
+  }, [showTurnStats]);
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        reconcileHudRef.current();
+        reconcileTurnRef.current();
+      });
+    };
+    scheduleRef.current = schedule;
+    const b = document.body;
+    const mo = b && typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
+    mo?.observe(b, MO);
+    return () => {
+      scheduleRef.current = () => {};
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      mo?.disconnect();
+    };
+  }, []);
+
   const activeMounts = mounts.filter((m) => m.mode === hudMode);
   activeRef.current = activeMounts;
   const fallbackTid = mainTid || store.activeThreadId || null;
@@ -201,7 +318,18 @@ export function App({ host, engine, store }: AppProps) {
       },
     };
   });
-  const anyRunning = resolved.some((r) => Boolean(r.item.turn?.isRunning));
+  const turnResolved = showTurnStats
+    ? turnMounts.map((mount) => {
+        const threadId = mount.isSideChat ? mount.tid : mount.tid || fallbackTid;
+        return {
+          mount,
+          turn: store.getTurnByMessageId(mount.messageId, threadId),
+        };
+      })
+    : [];
+  const anyRunning =
+    resolved.some((r) => Boolean(r.item.turn?.isRunning)) ||
+    turnResolved.some((r) => Boolean(r.turn?.isRunning));
   useEffect(() => {
     if (!anyRunning) return;
     const id = setInterval(bump, 180);
@@ -210,6 +338,8 @@ export function App({ host, engine, store }: AppProps) {
   const sharedSettingsBase = {
     hudMode,
     onSelectHudMode: (next: HudMode) => void host.setHudMode(next),
+    showTurnStats,
+    onToggleShowTurnStats: (enabled: boolean) => void host.setShowTurnStats(enabled),
     localePref: loc.pref,
     detectedLocale: loc.detected,
     onSelectLocale: (pref: LocalePreference) => host.setLocalePreference(pref),
@@ -243,6 +373,9 @@ export function App({ host, engine, store }: AppProps) {
           mount.hostEl,
           mount.key,
         ),
+      )}
+      {turnResolved.map(({ mount, turn }) =>
+        createPortal(<TurnStatsBar turn={turn} engine={engine} t={t} />, mount.hostEl, mount.key),
       )}
       {openKey === "fallback" && (
         <div className="t3p-fallback-anchor">

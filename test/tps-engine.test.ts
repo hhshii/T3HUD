@@ -2052,4 +2052,500 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(fallback!.model).toBe("gemini-4-neon");
     expect(fallback!.displayTps).toBeCloseTo(100, 1);
   });
+
+  it("computes full per-turn usage metrics, capping, partial/unavailable status, fallback tokenUsage, and history backward compatibility", () => {
+    const start = Date.parse("2026-12-18T10:00:00.000Z");
+    const mem = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    const store = new TpsStore({ now: () => start + 20_000, storage });
+
+    store.handleOutboundMessage(
+      JSON.stringify({
+        _tag: "Request",
+        id: "req-usage",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "thread-usage" },
+      }),
+    );
+
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-usage",
+        values: [
+          {
+            kind: "snapshot",
+            projection: {
+              thread: { id: "thread-usage", title: "Usage Breakdown" },
+              providerTurns: [
+                {
+                  id: "turn-full",
+                  threadId: "thread-usage",
+                  ordinal: 1,
+                  status: "completed",
+                  model: "anthropic/claude-sonnet-4-6",
+                  startedAt: new Date(start).toISOString(),
+                  completedAt: new Date(start + 10_000).toISOString(),
+                  turnTokenUsage: {
+                    usageScope: "main_agent",
+                    usageStatus: "complete",
+                    inputTokens: 2000,
+                    cachedInputTokens: 1500,
+                    cacheCreationTokens: 300,
+                    outputTokens: 500,
+                    reasoningTokens: 120,
+                    otherUsage: { inputTokens: 80, outputTokens: 20 },
+                    hasSubagents: true,
+                    models: [
+                      "anthropic/claude-sonnet-4-6",
+                      "openai/gpt-5",
+                      "claude-sonnet-4-6",
+                      "",
+                    ],
+                  },
+                },
+                {
+                  id: "turn-capped-partial",
+                  threadId: "thread-usage",
+                  ordinal: 2,
+                  status: "completed",
+                  model: "openai/gpt-5",
+                  startedAt: new Date(start + 10_000).toISOString(),
+                  completedAt: new Date(start + 15_000).toISOString(),
+                  turnTokenUsage: {
+                    usageStatus: "partial",
+                    inputTokens: 500,
+                    cachedInputTokens: 900,
+                    cacheCreationTokens: 700,
+                    outputTokens: 100,
+                    hasSubagents: false,
+                    models: [],
+                  },
+                },
+                {
+                  id: "turn-fallback",
+                  threadId: "thread-usage",
+                  ordinal: 3,
+                  status: "completed",
+                  model: null,
+                  startedAt: new Date(start + 15_000).toISOString(),
+                  completedAt: new Date(start + 18_000).toISOString(),
+                  tokenUsage: {
+                    inputTokens: 1000,
+                    cachedInputTokens: 400,
+                    outputTokens: 200,
+                    reasoningOutputTokens: 50,
+                  },
+                },
+                {
+                  id: "turn-unavail",
+                  threadId: "thread-usage",
+                  ordinal: 4,
+                  status: "completed",
+                  startedAt: new Date(start + 18_000).toISOString(),
+                  completedAt: new Date(start + 19_000).toISOString(),
+                  turnTokenUsage: {
+                    usageStatus: "unavailable",
+                    inputTokens: 0,
+                    cachedInputTokens: 0,
+                    outputTokens: 0,
+                  },
+                },
+              ],
+              turnItems: [
+                {
+                  id: "item-tool-1",
+                  providerTurnId: "turn-full",
+                  type: "command_execution",
+                  status: "completed",
+                  startedAt: new Date(start + 1000).toISOString(),
+                  completedAt: new Date(start + 2000).toISOString(),
+                },
+                {
+                  id: "item-tool-2",
+                  providerTurnId: "turn-full",
+                  type: "file_change",
+                  status: "completed",
+                  startedAt: new Date(start + 2500).toISOString(),
+                  completedAt: new Date(start + 3000).toISOString(),
+                },
+                {
+                  id: "item-nonexec",
+                  providerTurnId: "turn-full",
+                  type: "dynamic_tool",
+                  toolNonExecutionKind: "ask_user",
+                  status: "completed",
+                },
+                {
+                  id: "item-msg-1",
+                  messageId: "msg-full-1",
+                  providerTurnId: "turn-full",
+                  type: "assistant_message",
+                  status: "completed",
+                  startedAt: new Date(start + 500).toISOString(),
+                  completedAt: new Date(start + 10_000).toISOString(),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+
+    const byId = new Map(store.getThreadSummary("thread-usage").turns.map((t) => [t.turnId, t]));
+
+    const full = byId.get("turn-full")!;
+    expect(full.inputTokens).toBe(2000);
+    expect(full.cachedInputTokens).toBe(1500);
+    expect(full.cacheCreationTokens).toBe(300);
+    expect(full.cacheHitRate).toBeCloseTo(0.75, 4);
+    expect(full.outputTokens).toBe(500);
+    expect(full.reasoningTokens).toBe(120);
+    expect(full.otherTokens).toBe(100);
+    expect(full.totalTokens).toBe(2600);
+    expect(full.toolUses).toBe(2);
+    expect(full.hasSubagents).toBe(true);
+    expect(full.models).toEqual(["claude-sonnet-4-6", "gpt-5"]);
+    expect(full.isPartialUsage).toBe(false);
+
+    const capped = byId.get("turn-capped-partial")!;
+    expect(capped.inputTokens).toBe(500);
+    expect(capped.cachedInputTokens).toBe(500);
+    expect(capped.cacheCreationTokens).toBe(500);
+    expect(capped.cacheHitRate).toBe(1);
+    expect(capped.isPartialUsage).toBe(true);
+    expect(capped.isEstimated).toBe(true);
+    expect(capped.models).toEqual(["gpt-5"]);
+
+    const fb = byId.get("turn-fallback")!;
+    expect(fb.inputTokens).toBe(1000);
+    expect(fb.cachedInputTokens).toBe(400);
+    expect(fb.cacheCreationTokens).toBeNull();
+    expect(fb.cacheHitRate).toBeCloseTo(0.4, 4);
+    expect(fb.outputTokens).toBe(200);
+    expect(fb.reasoningTokens).toBe(50);
+    expect(fb.otherTokens).toBe(0);
+    expect(fb.totalTokens).toBe(1200);
+    expect(fb.models).toEqual([]);
+    expect(fb.isPartialUsage).toBe(false);
+
+    const unavail = byId.get("turn-unavail")!;
+    expect(unavail.inputTokens).toBe(0);
+    expect(unavail.cacheHitRate).toBeNull();
+    expect(unavail.isPartialUsage).toBe(true);
+    expect(unavail.totalTokens).toBe(0);
+
+    // Persisted history preserves new optional fields
+    const restoredStore = new TpsStore({ now: () => start + 30_000, storage });
+    const restoredFull = restoredStore.history.find((h) => h.turnId === "turn-full");
+    expect(restoredFull?.inputTokens).toBe(2000);
+    expect(restoredFull?.cachedInputTokens).toBe(1500);
+    expect(restoredFull?.cacheCreationTokens).toBe(300);
+    expect(restoredFull?.reasoningTokens).toBe(120);
+    expect(restoredFull?.otherTokens).toBe(100);
+    expect(restoredFull?.toolUses).toBe(2);
+
+    // Older history format without new fields remains backward-compatible
+    const legacyMem = new Map<string, string>([
+      [
+        "t3code-tps:model-history:v1",
+        JSON.stringify([
+          {
+            turnId: "legacy-turn",
+            threadId: "legacy-thread",
+            model: "openai/gpt-5",
+            outputTokens: 250,
+            genMs: 2500,
+            decodeMs: 2000,
+            wallMs: 3000,
+            toolWaitMs: 500,
+            ttftMs: 500,
+            genTps: 100,
+            decodeTps: 125,
+            wallTps: 83.33,
+            isEstimated: false,
+            completedAtMs: start + 3000,
+          },
+        ]),
+      ],
+    ]);
+    const legacyStore = new TpsStore({
+      now: () => start + 10_000,
+      storage: {
+        getItem: (k) => legacyMem.get(k) ?? null,
+        setItem: (k, v) => {
+          legacyMem.set(k, v);
+        },
+      },
+    });
+    const legacyMetrics = legacyStore.getThreadSummary("legacy-thread").currentTurn!;
+    expect(legacyMetrics.inputTokens).toBeNull();
+    expect(legacyMetrics.cachedInputTokens).toBeNull();
+    expect(legacyMetrics.cacheCreationTokens).toBeNull();
+    expect(legacyMetrics.cacheHitRate).toBeNull();
+    expect(legacyMetrics.reasoningTokens).toBeNull();
+    expect(legacyMetrics.otherTokens).toBe(0);
+    expect(legacyMetrics.totalTokens).toBe(250);
+    expect(legacyMetrics.toolUses).toBe(0);
+    expect(legacyMetrics.hasSubagents).toBe(false);
+    expect(legacyMetrics.models).toEqual(["gpt-5"]);
+    expect(legacyMetrics.isPartialUsage).toBe(false);
+  });
+
+  it("resolves turns via getTurnByMessageId across multi-message turns, snapshots, cross-thread fallbacks, live deltas, dropped turns, and missing providerTurnId", () => {
+    let clock = Date.parse("2026-12-18T12:00:00.000Z");
+    const store = new TpsStore({ now: () => clock });
+
+    // Subscribe main thread and side-chat thread
+    store.handleOutboundMessage(
+      JSON.stringify({
+        _tag: "Request",
+        id: "req-main",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "thread-main" },
+      }),
+    );
+    store.handleOutboundMessage(
+      JSON.stringify({
+        _tag: "Request",
+        id: "req-side",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "thread-side" },
+      }),
+    );
+    store.setActiveThreadId("thread-main");
+
+    // Snapshot on main thread with multi-message turn and a dropped turn
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-main",
+        values: [
+          {
+            kind: "snapshot",
+            projection: {
+              thread: { id: "thread-main", title: "Main" },
+              providerTurns: [
+                {
+                  id: "turn-m1",
+                  threadId: "thread-main",
+                  ordinal: 1,
+                  status: "completed",
+                  model: "openai/gpt-6.3-astra",
+                  startedAt: new Date(clock).toISOString(),
+                  completedAt: new Date(clock + 6000).toISOString(),
+                  turnTokenUsage: {
+                    inputTokens: 1500,
+                    cachedInputTokens: 1200,
+                    outputTokens: 300,
+                    usageStatus: "complete",
+                  },
+                },
+                {
+                  id: "turn-dropped",
+                  threadId: "thread-main",
+                  ordinal: 2,
+                  status: "completed",
+                  promptDropped: true,
+                  startedAt: new Date(clock + 6000).toISOString(),
+                  completedAt: new Date(clock + 7000).toISOString(),
+                  turnTokenUsage: { inputTokens: 100, outputTokens: 50 },
+                },
+              ],
+              turnItems: [
+                {
+                  id: "item-m1-a",
+                  messageId: "msg-m1-intermediate",
+                  providerTurnId: "turn-m1",
+                  type: "assistant_message",
+                  status: "completed",
+                  startedAt: new Date(clock + 500).toISOString(),
+                  completedAt: new Date(clock + 1500).toISOString(),
+                },
+                {
+                  id: "item-m1-tool",
+                  providerTurnId: "turn-m1",
+                  type: "command_execution",
+                  status: "completed",
+                  startedAt: new Date(clock + 1500).toISOString(),
+                  completedAt: new Date(clock + 3500).toISOString(),
+                },
+                {
+                  id: "item-m1-b",
+                  messageId: "msg-m1-final",
+                  providerTurnId: "turn-m1",
+                  type: "assistant_message",
+                  status: "completed",
+                  startedAt: new Date(clock + 4000).toISOString(),
+                  completedAt: new Date(clock + 6000).toISOString(),
+                },
+                {
+                  id: "item-dropped",
+                  messageId: "msg-dropped",
+                  providerTurnId: "turn-dropped",
+                  type: "assistant_message",
+                  status: "completed",
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+
+    // Snapshot on side-chat thread
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-side",
+        values: [
+          {
+            kind: "snapshot",
+            projection: {
+              thread: { id: "thread-side", title: "Side Chat" },
+              providerTurns: [
+                {
+                  id: "turn-s1",
+                  threadId: "thread-side",
+                  ordinal: 1,
+                  status: "completed",
+                  model: "anthropic/claude-opus-4-6",
+                  startedAt: new Date(clock).toISOString(),
+                  completedAt: new Date(clock + 4000).toISOString(),
+                  turnTokenUsage: {
+                    inputTokens: 800,
+                    outputTokens: 200,
+                    usageStatus: "complete",
+                  },
+                },
+              ],
+              visibleTurnItems: [
+                {
+                  id: "item-s1",
+                  messageId: "msg-side-1",
+                  providerTurnId: "turn-s1",
+                  type: "assistant_message",
+                  status: "completed",
+                  startedAt: new Date(clock + 500).toISOString(),
+                  completedAt: new Date(clock + 4000).toISOString(),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+
+    // Multi-message turn: both intermediate & final messageId (and item id) resolve to turn-m1
+    const m1Final = store.getTurnByMessageId("msg-m1-final", "thread-main");
+    const m1Inter = store.getTurnByMessageId("msg-m1-intermediate", "thread-main");
+    const m1ByItemId = store.getTurnByMessageId("item-m1-b", "thread-main");
+    expect(m1Final?.turnId).toBe("turn-m1");
+    expect(m1Final?.toolUses).toBe(1);
+    expect(m1Final?.totalTokens).toBe(1800);
+    expect(m1Inter?.turnId).toBe("turn-m1");
+    expect(m1ByItemId?.turnId).toBe("turn-m1");
+
+    // Cross-thread lookups: exact threadId and fallback when activeThreadId is thread-main
+    expect(store.getTurnByMessageId("msg-side-1", "thread-side")?.turnId).toBe("turn-s1");
+    expect(store.getTurnByMessageId("msg-side-1")?.turnId).toBe("turn-s1");
+    expect(store.getTurnByMessageId("msg-side-1", "thread-main")?.turnId).toBe("turn-s1");
+
+    // Dropped turn, unknown id, empty id all return null
+    expect(store.getTurnByMessageId("msg-dropped", "thread-main")).toBeNull();
+    expect(store.getTurnByMessageId("msg-unknown", "thread-main")).toBeNull();
+    expect(store.getTurnByMessageId("", "thread-main")).toBeNull();
+
+    // Live running turn on thread-main: text-delta maps messageId & mirrorItemId immediately
+    clock += 10_000;
+    const liveStart = clock;
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-main",
+        values: [
+          {
+            kind: "event",
+            sequence: 10,
+            event: {
+              type: "provider-turn.updated",
+              payload: {
+                id: "turn-m2",
+                threadId: "thread-main",
+                ordinal: 3,
+                status: "running",
+                model: "openai/gpt-6.3-astra",
+                startedAt: new Date(liveStart).toISOString(),
+              },
+            },
+          },
+          {
+            kind: "text-delta",
+            sequence: 11,
+            target: "message",
+            id: "msg-live-1",
+            mirrorItemId: "item-live-1",
+            chunk: "a".repeat(80),
+            occurredAt: new Date(liveStart + 500).toISOString(),
+          },
+        ],
+      }),
+    );
+
+    expect(store.getTurnByMessageId("msg-live-1", "thread-main")?.turnId).toBe("turn-m2");
+    expect(store.getTurnByMessageId("item-live-1", "thread-main")?.turnId).toBe("turn-m2");
+
+    // Live turn-item.updated without providerTurnId:
+    // - live item (>= turn start) attaches to running turn
+    // - historical item (< turn start) is NOT misattributed to running turn
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-main",
+        values: [
+          {
+            kind: "event",
+            sequence: 12,
+            event: {
+              type: "turn-item.updated",
+              payload: {
+                id: "item-live-no-tid",
+                messageId: "msg-live-no-tid",
+                type: "assistant_message",
+                status: "running",
+                startedAt: new Date(liveStart + 800).toISOString(),
+                text: "hello world",
+              },
+            },
+          },
+          {
+            kind: "event",
+            sequence: 13,
+            event: {
+              type: "turn-item.updated",
+              payload: {
+                id: "item-old-no-tid",
+                messageId: "msg-old-no-tid",
+                type: "assistant_message",
+                status: "completed",
+                startedAt: new Date(liveStart - 5000).toISOString(),
+                completedAt: new Date(liveStart - 4000).toISOString(),
+                text: "old message",
+              },
+            },
+          },
+        ],
+      }),
+    );
+
+    expect(store.getTurnByMessageId("msg-live-no-tid", "thread-main")?.turnId).toBe("turn-m2");
+    expect(store.getTurnByMessageId("item-live-no-tid", "thread-main")?.turnId).toBe("turn-m2");
+    expect(store.getTurnByMessageId("msg-old-no-tid", "thread-main")).toBeNull();
+    expect(store.getTurnByMessageId("item-old-no-tid", "thread-main")).toBeNull();
+  });
 });
