@@ -33,6 +33,7 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
   const state: EcgState = wait ? "tool" : running && display !== null ? "live" : "idle";
   const ttft = a && !pend && !showElapsed && a.liveTtftMs !== null;
   const out = a && a.outputTokens > 0;
+  const liveThrottleMs = running ? 1000 : 0;
   const subParts: Array<ReactNode | false | null | undefined> = [
     cross && a?.model,
     ttft && t("firstTokenLabel", { ttft: formatTtft(a.liveTtftMs) }),
@@ -43,6 +44,7 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
             text={formatTokens(a.outputTokens)}
             numericValue={a.outputTokens}
             resetKey={threadId}
+            throttleMs={liveThrottleMs}
           />
         ),
       }),
@@ -62,7 +64,12 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
     display !== null ? (
       <>
         <span className="t3p-speed-value">
-          <RollingNumber text={display} numericValue={a?.displayTps} resetKey={threadId} />
+          <RollingNumber
+            text={display}
+            numericValue={a?.displayTps}
+            resetKey={threadId}
+            throttleMs={liveThrottleMs}
+          />
         </span>
         <span className="t3p-speed-unit">tok/s</span>
       </>
@@ -108,7 +115,13 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
         </div>
       </div>
       {series.length > 0 && <TpsCurveChart {...chart} />}
-      <SessionDetails session={session} threadId={threadId} t={t} engine={engine} />
+      <SessionDetails
+        session={session}
+        threadId={threadId}
+        isRunning={running}
+        t={t}
+        engine={engine}
+      />
     </section>
   );
 }

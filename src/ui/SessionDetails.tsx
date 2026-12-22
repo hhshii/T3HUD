@@ -6,6 +6,7 @@ import { RollingNumber, renderAnimatedTemplate } from "./RollingNumber.tsx";
 export interface SessionDetailsProps {
   session: SessionMetrics | null;
   threadId?: string | null;
+  isRunning?: boolean;
   t: TranslatorFn<MessageKey>;
   engine: TpsEngineApi;
 }
@@ -42,11 +43,23 @@ export const hasSessionDetails = (s: SessionMetrics | null): boolean =>
         0),
   );
 
-export function SessionDetails({ session: s, threadId = null, t, engine }: SessionDetailsProps) {
+export function SessionDetails({
+  session: s,
+  threadId = null,
+  isRunning = false,
+  t,
+  engine,
+}: SessionDetailsProps) {
   if (!s || !hasSessionDetails(s)) return null;
   const f = engine.formatTokens;
+  const sessionThrottleMs = isRunning ? 1000 : 0;
   const roll = (text: string, numericValue?: number | null) => (
-    <RollingNumber text={text} numericValue={numericValue} resetKey={threadId} />
+    <RollingNumber
+      text={text}
+      numericValue={numericValue}
+      resetKey={threadId}
+      throttleMs={sessionThrottleMs}
+    />
   );
   const {
     contextUsedTokens: cu,

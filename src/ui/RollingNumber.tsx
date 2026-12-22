@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
 const IN_DURATION_MS = 240;
@@ -133,50 +133,120 @@ export interface RollingNumberProps {
   text: string;
   numericValue?: number | null;
   resetKey?: string | number | null;
+  throttleMs?: number;
   className?: string;
+}
+
+function useThrottledDisplay(
+  text: string,
+  numericValue: number | null,
+  resetKey: string | number | null | undefined,
+  throttleMs: number,
+) {
+  const [committed, setCommitted] = useState({ text, numericValue, resetKey });
+  const lastAtRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestRef = useRef({ text, numericValue, resetKey });
+
+  useLayoutEffect(() => {
+    latestRef.current = { text, numericValue, resetKey };
+    const clear = () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+
+    if (resetKey !== committed.resetKey) {
+      clear();
+      lastAtRef.current = 0;
+      setCommitted({ text, numericValue, resetKey });
+      return;
+    }
+
+    if (text === committed.text) {
+      clear();
+      return;
+    }
+
+    const now = Date.now();
+    const wait =
+      throttleMs > 0 && lastAtRef.current > 0 ? throttleMs - (now - lastAtRef.current) : 0;
+    if (wait <= 0) {
+      clear();
+      lastAtRef.current = now;
+      setCommitted({ text, numericValue, resetKey });
+      return;
+    }
+
+    if (timerRef.current === null) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        lastAtRef.current = Date.now();
+        setCommitted(latestRef.current);
+      }, wait);
+    }
+  }, [text, numericValue, resetKey, throttleMs, committed.text, committed.resetKey]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  return committed;
 }
 
 export function RollingNumber({
   text,
   numericValue = null,
   resetKey = null,
+  throttleMs = 0,
   className,
 }: RollingNumberProps) {
+  const display = useThrottledDisplay(text, numericValue, resetKey, throttleMs);
   const [state, setState] = useState<RollState>(() => ({
-    curr: text,
+    curr: display.text,
     prev: null,
-    currNum: numericValue,
+    currNum: display.numericValue,
     dir: 1,
-    resetKey,
+    resetKey: display.resetKey,
     gen: 0,
   }));
 
-  if (resetKey !== state.resetKey) {
+  if (display.resetKey !== state.resetKey) {
     setState({
-      curr: text,
+      curr: display.text,
       prev: null,
-      currNum: numericValue,
+      currNum: display.numericValue,
       dir: 1,
-      resetKey,
+      resetKey: display.resetKey,
       gen: 0,
     });
-  } else if (text !== state.curr) {
+  } else if (display.text !== state.curr) {
     let dir: 1 | -1 = 1;
-    if (numericValue !== null && state.currNum !== null && numericValue !== state.currNum) {
-      dir = numericValue > state.currNum ? 1 : -1;
+    if (
+      display.numericValue !== null &&
+      state.currNum !== null &&
+      display.numericValue !== state.currNum
+    ) {
+      dir = display.numericValue > state.currNum ? 1 : -1;
     } else {
       const prevParsed = parseCompactNumber(state.curr);
-      const nextParsed = parseCompactNumber(text);
+      const nextParsed = parseCompactNumber(display.text);
       if (prevParsed !== null && nextParsed !== null && nextParsed !== prevParsed) {
         dir = nextParsed > prevParsed ? 1 : -1;
       }
     }
     setState({
-      curr: text,
+      curr: display.text,
       prev: state.curr,
-      currNum: numericValue,
+      currNum: display.numericValue,
       dir,
-      resetKey,
+      resetKey: display.resetKey,
       gen: state.gen + 1,
     });
   }
