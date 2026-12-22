@@ -9,6 +9,8 @@ import {
   formatTtft,
   sumMergedIntervals,
 } from "../src/core/tps-engine.ts";
+import { parseCompactNumber } from "../src/ui/RollingNumber.tsx";
+import { formatCacheRate } from "../src/ui/SessionDetails.tsx";
 
 describe("estimateTokensFromText", () => {
   it("estimates English and CJK text differently", () => {
@@ -2547,5 +2549,27 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(store.getTurnByMessageId("item-live-no-tid", "thread-main")?.turnId).toBe("turn-m2");
     expect(store.getTurnByMessageId("msg-old-no-tid", "thread-main")).toBeNull();
     expect(store.getTurnByMessageId("item-old-no-tid", "thread-main")).toBeNull();
+  });
+});
+
+describe("formatCacheRate", () => {
+  it("formats cache hit rate with one decimal place and never rounds sub-100% rates up to 100.0%", () => {
+    expect(formatCacheRate(0)).toBe("0.0");
+    expect(formatCacheRate(0.8234)).toBe("82.3");
+    expect(formatCacheRate(0.995)).toBe("99.5");
+    expect(formatCacheRate(0.996)).toBe("99.6");
+    expect(formatCacheRate(0.9997)).toBe("99.9");
+    expect(formatCacheRate(1)).toBe("100.0");
+  });
+});
+
+describe("parseCompactNumber", () => {
+  it("parses formatted tokens, percentages, and currency for rolling direction", () => {
+    expect(parseCompactNumber("1,240")).toBe(1240);
+    expect(parseCompactNumber("12.4k")).toBe(12400);
+    expect(parseCompactNumber("1.5m")).toBe(1500000);
+    expect(parseCompactNumber("$0.14")).toBe(0.14);
+    expect(parseCompactNumber("94.2%")).toBe(94.2);
+    expect(parseCompactNumber("—")).toBeNull();
   });
 });

@@ -1,9 +1,11 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { SessionMetrics, TranslatorFn, TpsEngineApi } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
+import { RollingNumber, renderAnimatedTemplate } from "./RollingNumber.tsx";
 
 export interface SessionDetailsProps {
   session: SessionMetrics | null;
+  threadId?: string | null;
   t: TranslatorFn<MessageKey>;
   engine: TpsEngineApi;
 }
@@ -12,8 +14,23 @@ const fmtCost = ({ amount, currency }: NonNullable<SessionMetrics["cost"]>) => {
   const v = amount.toFixed(amount > 0 && amount < 0.01 ? 4 : 2);
   return currency.toUpperCase() === "USD" ? `$${v}` : `${v} ${currency}`;
 };
-const join = (xs: Array<string | false | null | undefined>) => xs.filter(Boolean).join(" · ");
+const joinNodes = (xs: Array<ReactNode | false | null | undefined>): ReactNode | undefined => {
+  const items = xs.filter((x): x is ReactNode => Boolean(x));
+  if (!items.length) return undefined;
+  return items.map((item, idx) => (
+    <Fragment key={idx}>
+      {idx > 0 && " · "}
+      {item}
+    </Fragment>
+  ));
+};
 const BAR_ARIA = { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100 };
+
+export const formatCacheRate = (rate: number): string => {
+  const pct = Math.max(0, Math.min(100, rate * 100));
+  const rounded = Math.round(pct * 10) / 10;
+  return (rate < 1 && rounded >= 100 ? 99.9 : rounded).toFixed(1);
+};
 
 export const hasSessionDetails = (s: SessionMetrics | null): boolean =>
   Boolean(
@@ -25,9 +42,12 @@ export const hasSessionDetails = (s: SessionMetrics | null): boolean =>
         0),
   );
 
-export function SessionDetails({ session: s, t, engine }: SessionDetailsProps) {
+export function SessionDetails({ session: s, threadId = null, t, engine }: SessionDetailsProps) {
   if (!s || !hasSessionDetails(s)) return null;
   const f = engine.formatTokens;
+  const roll = (text: string, numericValue?: number | null) => (
+    <RollingNumber text={text} numericValue={numericValue} resetKey={threadId} />
+  );
   const {
     contextUsedTokens: cu,
     contextMaxTokens: cm,
@@ -55,39 +75,84 @@ export function SessionDetails({ session: s, t, engine }: SessionDetailsProps) {
       )}
     </div>
   );
-  const rows: Array<{ label: string; main?: string; sub?: string; extra?: ReactNode }> = [];
-  const add = (key: MessageKey, main?: string, sub?: string, extra?: ReactNode) =>
+  const rows: Array<{ label: string; main?: ReactNode; sub?: ReactNode; extra?: ReactNode }> = [];
+  const add = (key: MessageKey, main?: ReactNode, sub?: ReactNode, extra?: ReactNode) =>
     rows.push({ label: t(key), main, sub, extra });
   if (cu !== null) {
-    const val = cm !== null ? `${f(cu)} / ${f(cm)}` : f(cu);
-    add("sessionContext", `${val}${pct !== null ? ` · ${pct}%` : ""}`, undefined, bar);
+    const val =
+      cm !== null ? (
+        <>
+          {roll(f(cu), cu)} / {roll(f(cm), cm)}
+        </>
+      ) : (
+        roll(f(cu), cu)
+      );
+    add(
+      "sessionContext",
+      pct !== null ? (
+        <>
+          {val} · {roll(`${pct}%`, pct)}
+        </>
+      ) : (
+        val
+      ),
+      undefined,
+      bar,
+    );
   }
   if (s.totalTokens > 0 || s.inputTokens > 0 || s.outputTokens > 0) {
-    const sub = join([
-      s.inputTokens > 0 && t("sessionInput", { tokens: f(s.inputTokens) }),
-      s.outputTokens > 0 && t("sessionOutput", { tokens: f(s.outputTokens) }),
-      s.reasoningTokens > 0 && t("sessionReasoning", { tokens: f(s.reasoningTokens) }),
+    const sub = joinNodes([
+      s.inputTokens > 0 &&
+        renderAnimatedTemplate(t("sessionInput"), {
+          tokens: roll(f(s.inputTokens), s.inputTokens),
+        }),
+      s.outputTokens > 0 &&
+        renderAnimatedTemplate(t("sessionOutput"), {
+          tokens: roll(f(s.outputTokens), s.outputTokens),
+        }),
+      s.reasoningTokens > 0 &&
+        renderAnimatedTemplate(t("sessionReasoning"), {
+          tokens: roll(f(s.reasoningTokens), s.reasoningTokens),
+        }),
     ]);
-    add("sessionTokens", t("sessionTotal", { tokens: f(s.totalTokens) }), sub);
+    add(
+      "sessionTokens",
+      renderAnimatedTemplate(t("sessionTotal"), { tokens: roll(f(s.totalTokens), s.totalTokens) }),
+      sub,
+    );
   }
   if (s.inputTokens > 0 || s.cachedInputTokens > 0 || s.cacheCreationTokens > 0) {
     const hit = s.cacheHitRate !== null;
-    const read = t("sessionCacheRead", { tokens: f(s.cachedInputTokens) });
-    const main = hit ? t("sessionCached", { rate: Math.round(s.cacheHitRate! * 100) }) : read;
+    const read = renderAnimatedTemplate(t("sessionCacheRead"), {
+      tokens: roll(f(s.cachedInputTokens), s.cachedInputTokens),
+    });
+    const main = hit
+      ? renderAnimatedTemplate(t("sessionCached"), {
+          rate: roll(formatCacheRate(s.cacheHitRate!), s.cacheHitRate!),
+        })
+      : read;
     const write =
-      s.cacheCreationTokens > 0 && t("sessionCacheWrite", { tokens: f(s.cacheCreationTokens) });
-    add("sessionCache", main, join([hit && read, write]));
+      s.cacheCreationTokens > 0 &&
+      renderAnimatedTemplate(t("sessionCacheWrite"), {
+        tokens: roll(f(s.cacheCreationTokens), s.cacheCreationTokens),
+      });
+    add("sessionCache", main, joinNodes([hit && read, write]));
   }
-  const actMain = join([
-    s.turns > 0 && t("sessionTurns", { turns: s.turns }),
-    (s.toolUses ?? 0) > 0 && t("sessionTools", { tools: s.toolUses ?? 0 }),
+  const actMain = joinNodes([
+    s.turns > 0 &&
+      renderAnimatedTemplate(t("sessionTurns"), { turns: roll(String(s.turns), s.turns) }),
+    (s.toolUses ?? 0) > 0 &&
+      renderAnimatedTemplate(t("sessionTools"), {
+        tools: roll(String(s.toolUses ?? 0), s.toolUses ?? 0),
+      }),
   ]);
-  const actSub = join([
-    s.otherTokens > 0 && t("sessionOther", { tokens: f(s.otherTokens) }),
-    (s.durationMs ?? 0) > 0 && engine.formatDuration(s.durationMs!),
-    s.cost && fmtCost(s.cost),
+  const actSub = joinNodes([
+    s.otherTokens > 0 &&
+      renderAnimatedTemplate(t("sessionOther"), { tokens: roll(f(s.otherTokens), s.otherTokens) }),
+    (s.durationMs ?? 0) > 0 && roll(engine.formatDuration(s.durationMs!), s.durationMs!),
+    s.cost && roll(fmtCost(s.cost), s.cost.amount),
   ]);
-  if (actMain || actSub) add("sessionActivity", actMain || undefined, actSub);
+  if (actMain || actSub) add("sessionActivity", actMain, actSub);
   if (!rows.length) return null;
   return (
     <section className="t3p-session" aria-label={t("sessionTitle")}>

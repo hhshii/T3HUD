@@ -1,6 +1,8 @@
+import { Fragment, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
 import type { SessionMetrics, TpsEngineApi, TurnMetrics } from "../core/types.ts";
 import { EcgIcon, type EcgState } from "./EcgIcon.tsx";
+import { RollingNumber, renderAnimatedTemplate } from "./RollingNumber.tsx";
 import { SettingsPopover, type SettingsSharedProps } from "./SettingsPopover.tsx";
 import { hasSessionDetails, SessionDetails } from "./SessionDetails.tsx";
 import { TpsCurveChart } from "./TpsCurveChart.tsx";
@@ -31,18 +33,37 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
   const state: EcgState = wait ? "tool" : running && display !== null ? "live" : "idle";
   const ttft = a && !pend && !showElapsed && a.liveTtftMs !== null;
   const out = a && a.outputTokens > 0;
-  const subParts = [
+  const subParts: Array<ReactNode | false | null | undefined> = [
     cross && a?.model,
     ttft && t("firstTokenLabel", { ttft: formatTtft(a.liveTtftMs) }),
-    out && t("outputLabel", { tokens: formatTokens(a.outputTokens) }),
+    out &&
+      renderAnimatedTemplate(t("outputLabel"), {
+        tokens: (
+          <RollingNumber
+            text={formatTokens(a.outputTokens)}
+            numericValue={a.outputTokens}
+            resetKey={threadId}
+          />
+        ),
+      }),
   ];
-  const sub = subParts.filter(Boolean).join(" · ");
+  const validSubParts = subParts.filter((x): x is ReactNode => Boolean(x));
+  const sub = validSubParts.length
+    ? validSubParts.map((part, idx) => (
+        <Fragment key={idx}>
+          {idx > 0 && " · "}
+          {part}
+        </Fragment>
+      ))
+    : null;
   const empty = !series.length && !showElapsed && !hasSessionDetails(session);
   const pendingTxt = a ? formatTtft(wait ? a.wallMs : (a.liveTtftMs ?? a.wallMs)) : "";
   const metric =
     display !== null ? (
       <>
-        <span className="t3p-speed-value">{display}</span>
+        <span className="t3p-speed-value">
+          <RollingNumber text={display} numericValue={a?.displayTps} resetKey={threadId} />
+        </span>
         <span className="t3p-speed-unit">tok/s</span>
       </>
     ) : showElapsed && a ? (
@@ -87,7 +108,7 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
         </div>
       </div>
       {series.length > 0 && <TpsCurveChart {...chart} />}
-      <SessionDetails session={session} t={t} engine={engine} />
+      <SessionDetails session={session} threadId={threadId} t={t} engine={engine} />
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { Fragment, useState, type SyntheticEvent } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import type { TpsEngineApi, TranslatorFn, TurnMetrics } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
+import { formatCacheRate } from "./SessionDetails.tsx";
 
 export interface TurnStatsBarProps {
   turn: TurnMetrics | null;
@@ -20,8 +21,6 @@ const IGNORE_ATTRS = {
 const stopPropagation = (e: SyntheticEvent) => {
   e.stopPropagation();
 };
-
-const clampPercent = (rate: number) => Math.round(Math.max(0, Math.min(100, rate * 100)));
 
 function hasMeaningfulTurnStats(turn: TurnMetrics | null): turn is TurnMetrics {
   if (!turn) return false;
@@ -67,7 +66,7 @@ export function TurnStatsBar({ turn, engine, t }: TurnStatsBarProps) {
   const hasOut = turn.outputTokens > 0;
   const hasCacheRate =
     turn.cacheHitRate !== null && turn.cachedInputTokens !== null && turn.cachedInputTokens > 0;
-  const cachePct = hasCacheRate ? clampPercent(turn.cacheHitRate!) : null;
+  const cachePct = hasCacheRate ? formatCacheRate(turn.cacheHitRate!) : null;
 
   const inlineParts: InlinePart[] = [];
   if (!turn.ttftPending && turn.displayTps > 0) {
