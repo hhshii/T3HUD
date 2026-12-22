@@ -38,7 +38,9 @@ const TOOL_TEXT_FIELDS: Record<string, string[]> = {
 };
 const CJK_RE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/g;
 const STORAGE_KEY = "t3code-tps:model-history:v1";
+const SESSION_ID_STORAGE_KEY = "t3code-tps:session-ids:v1";
 const MAX_HISTORY_TURNS = 200;
+const MAX_CACHED_SESSION_IDS = 500;
 const ROLLING_WINDOW_MS = 1000;
 const SERIES_SAMPLE_MS = 250;
 const SERIES_WINDOW_MS = 60_000;
@@ -48,7 +50,14 @@ const OUTPUT_TIME_RETENTION = 8192;
 type PlainObject = Record<string, unknown>;
 type IntervalTuple = [number, number];
 type UsageBag = { nums: Record<string, number>; cost: T.SessionMetrics["cost"] };
-type PThread = { id: string; ctx: UsageBag | null; ord: number | null; upd: number | null };
+type PThread = {
+  id: string;
+  ctx: UsageBag | null;
+  ord: number | null;
+  upd: number | null;
+  sessionId: string | null;
+  driver: string | null;
+};
 type Compaction = { after: number; at: number };
 
 const isObj = (v: unknown): v is PlainObject =>
@@ -57,6 +66,17 @@ const fin = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : n
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 const pos = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+const trimStr = (v: unknown) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : null);
+function extractNativeSessionRef(
+  raw: unknown,
+): { sessionId: string; driver: string | null } | null {
+  const direct = trimStr(raw);
+  if (direct) return { sessionId: direct, driver: null };
+  if (!isObj(raw)) return null;
+  const sessionId = trimStr(raw.nativeId);
+  if (!sessionId) return null;
+  return { sessionId, driver: trimStr(raw.driver) };
+}
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const round = (v: number, d: number) => Number(v.toFixed(d));
 const isRun = (s: string) => s === "running" || s === "pending";
@@ -162,7 +182,7 @@ export function decodeCompactIds<F>(frame: F): F {
     for (const [k, v] of Object.entries(o)) {
       if (typeof v === "number" && (k === "id" || k.endsWith("Id"))) o[k] = id(v);
       else if (Array.isArray(v) && k.endsWith("Ids")) v.forEach((x, i) => void (v[i] = id(x)));
-      else if ((k === "item" || k === "payload") && isObj(v)) walk(v);
+      else if ((k === "item" || k === "payload" || k === "nativeThreadRef") && isObj(v)) walk(v);
     }
   };
   for (const v of Object.values(isObj(frame.projection) ? frame.projection : frame))
@@ -685,6 +705,7 @@ export class TpsStore implements T.TpsStoreLike {
   autoSwitchOnSubscribe: boolean;
   threads = new Map<string, ThreadState>();
   requestToThread = new Map<string, string>();
+  sessionIds = new Map<string, T.ThreadSessionIdentity>();
   activeThreadId: string | null = null;
   listeners = new Set<() => void>();
   history: T.HistoryTurnEntry[] = [];
@@ -692,6 +713,7 @@ export class TpsStore implements T.TpsStoreLike {
   private _lbCache: { v: number; list: T.ModelLeaderboardEntry[] } | null = null;
   private _batchDepth = 0;
   private _historyDirty = false;
+  private _sessionIdsDirty = false;
   constructor(options: T.TpsStoreOptions = {}) {
     this.now = typeof options.now === "function" ? options.now : () => Date.now();
     this.storage = options.storage !== undefined ? options.storage : null;
@@ -699,6 +721,24 @@ export class TpsStore implements T.TpsStoreLike {
     const parsed = safeCall<unknown>(() => JSON.parse(this.storage?.getItem(STORAGE_KEY) ?? ""));
     if (Array.isArray(parsed))
       this.history = (parsed as T.HistoryTurnEntry[]).slice(-MAX_HISTORY_TURNS);
+    const parsedIds = safeCall<unknown>(() =>
+      JSON.parse(this.storage?.getItem(SESSION_ID_STORAGE_KEY) ?? ""),
+    );
+    if (Array.isArray(parsedIds)) {
+      for (const entry of parsedIds) {
+        if (!isObj(entry)) continue;
+        const threadId = trimStr(entry.threadId);
+        const sessionId = trimStr(entry.sessionId);
+        if (!threadId || !sessionId) continue;
+        this.sessionIds.set(threadId, {
+          threadId,
+          sessionId,
+          driver: trimStr(entry.driver),
+          providerThreadId: trimStr(entry.providerThreadId),
+          updatedAtMs: fin(entry.updatedAtMs) ?? 0,
+        });
+      }
+    }
   }
   subscribe = (fn: () => void) => (this.listeners.add(fn), () => void this.listeners.delete(fn));
   private _emit = () => void this.listeners.forEach((fn) => safeCall(fn));
@@ -728,12 +768,55 @@ export class TpsStore implements T.TpsStoreLike {
     const data = JSON.stringify(this.history.slice(-MAX_HISTORY_TURNS));
     safeCall(() => this.storage!.setItem(STORAGE_KEY, data));
   }
+  private _saveSessionIds(): void {
+    if (!this.storage) return;
+    if (this._batchDepth > 0) return void (this._sessionIdsDirty = true);
+    this._sessionIdsDirty = false;
+    const list = [...this.sessionIds.values()]
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      .slice(0, MAX_CACHED_SESSION_IDS);
+    if (list.length < this.sessionIds.size) {
+      this.sessionIds = new Map(list.map((e) => [e.threadId, e]));
+    }
+    const data = JSON.stringify(list);
+    safeCall(() => this.storage!.setItem(SESSION_ID_STORAGE_KEY, data));
+  }
+  private _pickProviderThreadWithSession(s: ThreadState): PThread | null {
+    const active = s.activePtId ? (s.pThreads.get(s.activePtId) ?? null) : null;
+    if (active?.sessionId) return active;
+    const ranked = [...s.pThreads.values()]
+      .filter((p) => Boolean(p.sessionId))
+      .sort((a, b) => (b.ord ?? -1) - (a.ord ?? -1) || (b.upd ?? -1) - (a.upd ?? -1));
+    return ranked[0] ?? null;
+  }
+  private _syncThreadSessionIdentity(s: ThreadState): void {
+    const pt = this._pickProviderThreadWithSession(s);
+    if (!pt?.sessionId) return;
+    const prev = this.sessionIds.get(s.threadId);
+    const next: T.ThreadSessionIdentity = {
+      threadId: s.threadId,
+      sessionId: pt.sessionId,
+      driver: pt.driver ?? prev?.driver ?? null,
+      providerThreadId: pt.id,
+      updatedAtMs: pt.upd ?? this.now(),
+    };
+    if (
+      prev &&
+      prev.sessionId === next.sessionId &&
+      prev.driver === next.driver &&
+      prev.providerThreadId === next.providerThreadId
+    )
+      return;
+    this.sessionIds.set(s.threadId, next);
+    this._saveSessionIds();
+  }
   private _applyThreadMeta(s: ThreadState, o: PlainObject, bump: boolean): void {
     if (typeof o.title === "string") s.title = o.title;
     if (isObj(o.modelSelection) && typeof o.modelSelection.model === "string")
       s.model = o.modelSelection.model;
     if (typeof o.activeProviderThreadId === "string" || o.activeProviderThreadId === null) {
       s.activePtId = o.activeProviderThreadId;
+      this._syncThreadSessionIdentity(s);
       if (bump) s.version += 1;
     }
   }
@@ -743,11 +826,22 @@ export class TpsStore implements T.TpsStoreLike {
     const [now, cur, hasCtx] = [this.now(), s.pThreads.get(id), Object.hasOwn(raw, "contextUsage")];
     const ctx = hasCtx ? parseRawThreadTokenUsage(raw.contextUsage) : (cur?.ctx ?? null);
     const upd = ts(raw.updatedAt) ?? (fromEvent && hasCtx && ctx ? now : (cur?.upd ?? null));
-    s.pThreads.set(id, { id, ord: fin(raw.lastRunOrdinal) ?? cur?.ord ?? null, upd, ctx });
+    const nativeRef = extractNativeSessionRef(raw.nativeThreadRef);
+    const sessionId = nativeRef?.sessionId ?? cur?.sessionId ?? null;
+    const driver = nativeRef?.driver ?? trimStr(raw.driver) ?? cur?.driver ?? null;
+    s.pThreads.set(id, {
+      id,
+      ord: fin(raw.lastRunOrdinal) ?? cur?.ord ?? null,
+      upd,
+      ctx,
+      sessionId,
+      driver,
+    });
     const ph =
       raw.status === "not_loaded" &&
       (raw.firstRunOrdinal ?? raw.nativeThreadRef ?? raw.providerSessionId) == null;
     if (fromEvent && !ph) s.activePtId = id;
+    this._syncThreadSessionIdentity(s);
     s.updatedAt = now;
     s.version += 1;
   }
@@ -788,6 +882,24 @@ export class TpsStore implements T.TpsStoreLike {
       s.sortedTurns = null;
     }
     if (typeof raw.providerThreadId === "string") t.providerThreadId = raw.providerThreadId;
+    const turnRef = extractNativeSessionRef(raw.nativeThreadRef);
+    if (turnRef) {
+      const ptId = t.providerThreadId || s.activePtId || `turn:${t.id}`;
+      const curPt = s.pThreads.get(ptId);
+      const ord = fin(raw.ordinal) ?? curPt?.ord ?? null;
+      const upd = ts(raw.completedAt) ?? ts(raw.startedAt) ?? curPt?.upd ?? now;
+      if (!curPt || !curPt.sessionId || curPt.sessionId !== turnRef.sessionId) {
+        s.pThreads.set(ptId, {
+          id: ptId,
+          ctx: curPt?.ctx ?? null,
+          ord,
+          upd,
+          sessionId: turnRef.sessionId,
+          driver: turnRef.driver ?? curPt?.driver ?? null,
+        });
+        this._syncThreadSessionIdentity(s);
+      }
+    }
     if (typeof raw.promptDropped === "boolean") t.promptDropped = raw.promptDropped;
     if (typeof raw.ordinal === "number" && raw.ordinal !== t.ordinal)
       [t.ordinal, s.sortedTurns] = [raw.ordinal, null];
@@ -1075,6 +1187,7 @@ export class TpsStore implements T.TpsStoreLike {
     } finally {
       this._batchDepth -= 1;
       if (this._batchDepth === 0 && this._historyDirty) this._saveHistory();
+      if (this._batchDepth === 0 && this._sessionIdsDirty) this._saveSessionIds();
     }
     if (changed) this._emit();
   }
@@ -1116,9 +1229,30 @@ export class TpsStore implements T.TpsStoreLike {
     const e = this._findHistory(tid || this.activeThreadId, false);
     return e ? buildTurnMetricsFromHistory(e) : null;
   };
+  getSessionIdentity(
+    threadId: string | null = this.activeThreadId,
+  ): T.ThreadSessionIdentity | null {
+    const tid = trimStr(threadId) || this.activeThreadId;
+    if (!tid) return null;
+    const s = this.threads.get(tid);
+    if (s) {
+      const pt = this._pickProviderThreadWithSession(s);
+      if (pt?.sessionId) {
+        return {
+          threadId: tid,
+          sessionId: pt.sessionId,
+          driver: pt.driver,
+          providerThreadId: pt.id,
+          updatedAtMs: pt.upd ?? s.updatedAt,
+        };
+      }
+    }
+    return this.sessionIds.get(tid) ?? null;
+  }
   getThreadSummary(threadId: string | null = this.activeThreadId): T.ThreadSummary {
     const tid = threadId || this.activeThreadId;
     const s = tid ? this.threads.get(tid) : null;
+    const identity = this.getSessionIdentity(tid);
     if (!s) {
       const h = this._findHistory(tid, true);
       const t = h ? buildTurnMetricsFromHistory(h) : null;
@@ -1126,6 +1260,8 @@ export class TpsStore implements T.TpsStoreLike {
         threadId: tid || null,
         title: "",
         model: t?.model ?? null,
+        sessionId: identity?.sessionId ?? null,
+        driver: identity?.driver ?? null,
         currentTurn: t,
         turns: t ? [t] : [],
         session: emptySessionMetrics(t ? 1 : 0),
@@ -1155,6 +1291,8 @@ export class TpsStore implements T.TpsStoreLike {
       threadId: s.threadId,
       title: s.title,
       model: formatModelName(runT?.rawModel || latest?.rawModel || s.model),
+      sessionId: identity?.sessionId ?? null,
+      driver: identity?.driver ?? null,
       currentTurn: runT || latest,
       turns: computed,
       session: computeSessionMetrics(s, sorted),

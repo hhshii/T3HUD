@@ -2550,6 +2550,137 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(store.getTurnByMessageId("msg-old-no-tid", "thread-main")).toBeNull();
     expect(store.getTurnByMessageId("item-old-no-tid", "thread-main")).toBeNull();
   });
+
+  it("extracts, switches, and persists provider Session IDs across reloads", () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+      setItem: (k: string, v: string) => void map.set(k, String(v)),
+    };
+    const t0 = Date.parse("2026-12-23T01:00:00.000Z");
+    const store = new TpsStore({ now: () => t0, storage });
+
+    store.handleOutboundMessage(
+      JSON.stringify({
+        _tag: "Request",
+        id: "req-sid-1",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "11111111-1111-4111-8111-111111111111" },
+      }),
+    );
+
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-sid-1",
+        values: [
+          {
+            kind: "snapshot",
+            ids: ["pt-old", "pt-active", "sess-claude-old", "sess-codex-active"],
+            projection: {
+              thread: {
+                id: "11111111-1111-4111-8111-111111111111",
+                activeProviderThreadId: 1,
+              },
+              providerThreads: [
+                {
+                  id: 0,
+                  driver: "claude",
+                  lastRunOrdinal: 1,
+                  updatedAt: new Date(t0 - 10_000).toISOString(),
+                  nativeThreadRef: { driver: "claude", nativeId: 2, strength: "strong" },
+                },
+                {
+                  id: 1,
+                  driver: "codex",
+                  lastRunOrdinal: 2,
+                  updatedAt: new Date(t0).toISOString(),
+                  nativeThreadRef: { driver: "codex", nativeId: 3, strength: "strong" },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+
+    const id1 = store.getSessionIdentity("11111111-1111-4111-8111-111111111111");
+    expect(id1?.sessionId).toBe("sess-codex-active");
+    expect(id1?.driver).toBe("codex");
+    expect(store.getThreadSummary("11111111-1111-4111-8111-111111111111").sessionId).toBe(
+      "sess-codex-active",
+    );
+
+    // Switching activeProviderThreadId updates resolved Session ID
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-sid-1",
+        values: [
+          {
+            kind: "event",
+            sequence: 2,
+            event: {
+              type: "thread.updated",
+              payload: {
+                id: "11111111-1111-4111-8111-111111111111",
+                activeProviderThreadId: "pt-old",
+              },
+            },
+          },
+        ],
+      }),
+    );
+    expect(store.getSessionIdentity("11111111-1111-4111-8111-111111111111")?.sessionId).toBe(
+      "sess-claude-old",
+    );
+
+    // Turn-level nativeThreadRef fills in sessionId when providerThread snapshot hasn't arrived yet
+    store.handleOutboundMessage(
+      JSON.stringify({
+        _tag: "Request",
+        id: "req-sid-2",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "22222222-2222-4222-8222-222222222222" },
+      }),
+    );
+    store.handleInboundMessage(
+      JSON.stringify({
+        _tag: "Chunk",
+        requestId: "req-sid-2",
+        values: [
+          {
+            kind: "event",
+            sequence: 1,
+            event: {
+              type: "provider-turn.updated",
+              payload: {
+                id: "turn-ref-1",
+                threadId: "22222222-2222-4222-8222-222222222222",
+                providerThreadId: "pt-2",
+                ordinal: 1,
+                status: "running",
+                nativeThreadRef: { driver: "antigravity", nativeId: "conv-agy-999" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    expect(store.getSessionIdentity("22222222-2222-4222-8222-222222222222")?.sessionId).toBe(
+      "conv-agy-999",
+    );
+
+    // Cold reload restores persisted Session IDs for unopened sidebar threads
+    const reloaded = new TpsStore({ now: () => t0 + 60_000, storage });
+    expect(reloaded.getSessionIdentity("11111111-1111-4111-8111-111111111111")?.sessionId).toBe(
+      "sess-claude-old",
+    );
+    expect(reloaded.getSessionIdentity("22222222-2222-4222-8222-222222222222")?.sessionId).toBe(
+      "conv-agy-999",
+    );
+    expect(reloaded.getSessionIdentity("33333333-3333-4333-8333-333333333333")).toBeNull();
+  });
 });
 
 describe("formatCacheRate", () => {

@@ -4,6 +4,7 @@ import type { HudMode, LocaleMeta, LocalePreference } from "../core/types.ts";
 import type { PluginHost, TpsEngineApi, TpsStoreLike } from "../core/types.ts";
 import { MESSAGES } from "./i18n.ts";
 import { ModelInlineBadge } from "./ModelInlineBadge.tsx";
+import { SessionContextMenu } from "./SessionContextMenu.tsx";
 import { SettingsPopover } from "./SettingsPopover.tsx";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
@@ -382,6 +383,7 @@ export function App({ host, engine, store }: AppProps) {
           <SettingsPopover {...fb} trigger={<span className="t3p-fallback-trigger" />} />
         </div>
       )}
+      <SessionContextMenu store={store} fallbackThreadId={fallbackTid} t={t} />
     </>
   );
 }

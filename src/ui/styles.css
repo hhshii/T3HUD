@@ -1,6 +1,13 @@
 /* T3HUD — Minimalist React + Radix UI HUD & TPS Plugin */
 
-:is(.t3p-details-host, .t3p-inline-host, .t3p-turn-stats-host, .t3p-popover) {
+:is(
+  .t3p-details-host,
+  .t3p-inline-host,
+  .t3p-turn-stats-host,
+  .t3p-popover,
+  .t3p-ctx-menu,
+  .t3p-toast
+) {
   --t3p-fg: var(--foreground, #18181b);
   --t3p-muted: var(--muted-foreground, #71717a);
   --t3p-card: var(--card, #ffffff);
@@ -21,7 +28,15 @@
   user-select: none;
   box-sizing: border-box;
 }
-:is(.t3p-details-host, .t3p-inline-host, .t3p-turn-stats-host, .t3p-popover) * {
+:is(
+    .t3p-details-host,
+    .t3p-inline-host,
+    .t3p-turn-stats-host,
+    .t3p-popover,
+    .t3p-ctx-menu,
+    .t3p-toast
+  )
+  * {
   box-sizing: border-box;
 }
 
@@ -745,6 +760,113 @@
   height: 1px;
 }
 
+/* Thread Details Context Menu & Copy Toast */
+.t3p-ctx-menu {
+  position: fixed;
+  z-index: 2147483001;
+  min-width: 11.5rem;
+  max-width: min(24rem, calc(100vw - 0.5rem));
+  overflow: hidden;
+  border-radius: var(--radius-lg, 10px);
+  background: var(--t3p-popover-bg);
+  color: var(--contrast-popover-foreground, var(--t3p-fg));
+  box-shadow:
+    0 0 0 0.5px color-mix(in srgb, var(--t3p-fg) 12%, transparent),
+    0 8px 24px -4px rgba(0, 0, 0, 0.24);
+  outline: none;
+  pointer-events: auto;
+  animation: t3p-fade-in 100ms var(--t3p-ease-out) both;
+}
+.t3p-ctx-menu-inner {
+  padding: 0.25rem;
+}
+.t3p-ctx-item {
+  display: flex;
+  width: 100%;
+  min-height: 1.75rem;
+  align-items: center;
+  gap: 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  padding: 0.25rem 0.5rem;
+  color: var(--contrast-foreground, var(--t3p-fg));
+  font: 400 0.875rem/1.25rem var(--t3p-sans);
+  text-align: left;
+  cursor: default;
+  outline: none;
+  transition:
+    background-color 90ms ease,
+    color 90ms ease;
+}
+.t3p-ctx-item:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--accent, var(--t3p-subtle-surface));
+  color: var(--contrast-accent-foreground, var(--t3p-fg));
+}
+.t3p-ctx-item:disabled {
+  color: var(--contrast-muted-foreground, var(--t3p-muted));
+  opacity: 0.64;
+  pointer-events: none;
+}
+.t3p-ctx-icon {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.t3p-ctx-label {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.t3p-ctx-detail {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  padding-inline-start: 1rem;
+  font-size: 0.75rem;
+  color: var(--contrast-muted-foreground, var(--t3p-muted));
+}
+.t3p-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 2147483002;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 11px;
+  border-radius: 9999px;
+  background: var(--t3p-popover-bg);
+  color: var(--popover-foreground, var(--t3p-fg));
+  font: 520 11.5px/1.25 var(--t3p-sans);
+  box-shadow:
+    0 0 0 0.5px color-mix(in srgb, var(--t3p-fg) 14%, transparent),
+    0 8px 24px -6px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: t3p-toast-in 160ms var(--t3p-ease-out) both;
+}
+.t3p-toast.is-error {
+  color: #ef4444;
+}
+.t3p-toast-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--t3p-live-accent);
+  flex-shrink: 0;
+}
+.t3p-toast-msg {
+  white-space: nowrap;
+}
+.t3p-toast-detail {
+  font-size: 11px;
+  color: var(--t3p-muted);
+  white-space: nowrap;
+}
+
 /* Mono tabular-nums placed after font shorthands */
 :is(.t3p-mono, .t3p-speed-value, .t3p-speed-pending) {
   font-family: var(--t3p-mono);
@@ -841,8 +963,25 @@
     opacity: 0;
   }
 }
+@keyframes t3p-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  :is(.t3p-popover, .t3p-inline-badge, .t3p-chart-tooltip, .t3p-ecg.is-live .t3p-ecg-pulse) {
+  :is(
+    .t3p-popover,
+    .t3p-inline-badge,
+    .t3p-chart-tooltip,
+    .t3p-ctx-menu,
+    .t3p-toast,
+    .t3p-ecg.is-live .t3p-ecg-pulse
+  ) {
     animation: none !important;
   }
   .t3p-ecg.is-live .t3p-ecg-track {

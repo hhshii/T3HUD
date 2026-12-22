@@ -7,7 +7,7 @@ const TURN_STATS_KEY = "t3code-plugin:turn-stats:v1";
 const VALID_HUD_MODES = new Set<string>(["model-inline", "thread-details"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IN_HINTS_CSV =
-  '"text-delta","provider-turn.updated","provider-thread.updated","turn-item.updated","snapshot","providerTurns","turnItems","visibleTurnItems","thread.updated"';
+  '"text-delta","provider-turn.updated","provider-thread.updated","turn-item.updated","snapshot","providerThreads","providerTurns","turnItems","visibleTurnItems","thread.updated"';
 const IN_HINTS = IN_HINTS_CSV.split(",");
 const OUT_HINTS = ["subscribeThread", "getThreadProjection", '"Interrupt"'];
 type PlainObject = Record<string, unknown>;
@@ -61,7 +61,8 @@ export function decodeCompactIdsOnce<F>(frame: F): F {
     for (const [k, v] of Object.entries(o)) {
       if (typeof v === "number" && (k === "id" || k.endsWith("Id"))) o[k] = id(v);
       else if (Array.isArray(v) && k.endsWith("Ids")) v.forEach((x, i) => void (v[i] = id(x)));
-      else if ((k === "item" || k === "payload") && isPlainObject(v)) walk(v);
+      else if ((k === "item" || k === "payload" || k === "nativeThreadRef") && isPlainObject(v))
+        walk(v);
     }
   };
   for (const v of Object.values(isPlainObject(frame.projection) ? frame.projection : frame))

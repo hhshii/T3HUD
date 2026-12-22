@@ -30,6 +30,7 @@ import "./styles.css";
         engine: Engine,
         host: ctx.host,
         getSummary: (id) => store.getThreadSummary(id),
+        getSessionIdentity: (id) => store.getSessionIdentity(id),
         getLeaderboard: () => store.getModelLeaderboard(),
         getMode: () => ctx.host.getHudMode(),
         setMode: (mode) => ctx.host.setHudMode(mode),

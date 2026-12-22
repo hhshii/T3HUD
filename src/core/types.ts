@@ -173,10 +173,19 @@ export type HistoryTurnEntry = TurnCore & {
   toolUses?: number;
   completedAtMs: number;
 };
+export interface ThreadSessionIdentity {
+  threadId: string;
+  sessionId: string | null;
+  driver: string | null;
+  providerThreadId: string | null;
+  updatedAtMs: number;
+}
 export interface ThreadSummary {
   threadId: string | null;
   title: string;
   model: string | null;
+  sessionId: string | null;
+  driver: string | null;
   currentTurn: TurnMetrics | null;
   turns: TurnMetrics[];
   session: SessionMetrics;
@@ -208,6 +217,7 @@ export interface TpsStoreLike {
   handleOutboundMessage(raw: string, parsedMessages?: RpcMessage[] | null): void;
   handleInboundMessage(raw: string, parsedMessages?: RpcMessage[] | null): void;
   getThreadSummary(threadId?: string | null): ThreadSummary;
+  getSessionIdentity(threadId?: string | null): ThreadSessionIdentity | null;
   getTurnByMessageId(messageId: string, threadId?: string | null): TurnMetrics | null;
   getLatestHistoryTurn(threadId?: string | null): TurnMetrics | null;
   getModelLeaderboard(): ModelLeaderboardEntry[];
@@ -228,6 +238,7 @@ export interface GlobalT3TpsDebug {
   engine: TpsEngineApi;
   host: PluginHost;
   getSummary(threadId?: string | null): ThreadSummary;
+  getSessionIdentity(threadId?: string | null): ThreadSessionIdentity | null;
   getLeaderboard(): ModelLeaderboardEntry[];
   getMode(): HudMode;
   setMode(mode: string): HudMode;

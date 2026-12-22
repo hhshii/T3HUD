@@ -29,6 +29,7 @@ T3HUD 通过 T3 Code 官方的 **View → Use Custom Frontend…** 入口，在�
 - **即时、不回溯的实时图表**。每 250 ms 采样一次最近 1 秒的 Token 速率（覆盖流式思考文本与服务端实时 `tokenUsage` 输出增量），固定展示 60 秒时间窗。工具执行区间自动断线并以浅橙色区带标注，不把解码曲线强行拉到 0；历史点不会被回填或被未来样本平滑，Y 轴使用稳定整数刻度。
 - **每轮回复统计**。仅在每轮最终回复的原生时间戳旁同行追加精简统计（Decode `tok/s`、TTFT、输入/输出 Token、缓存命中率、耗时），点击可展开完整明细（推理 Token、缓存读写、工具耗时与次数、模型、部分用量与子 Agent 标记）。可在设置中独立开关，与「会话详情」和「输入框」模式并行共存。
 - **整个 Session 详情**。汇总线程内各轮精确 `turnTokenUsage`，展示输入/输出/总 Token、缓存读写与命中率、推理 Token、服务商账本中的其他用量、工具调用次数、耗时与费用。当前上下文占用来自 T3 的 `providerThreads[].contextUsage`；若压缩记录的 `afterTokenCount` 更新，则以压缩后的上下文大小为准。
+- **右键快捷复制 Session ID**。在侧边栏会话右键菜单中原生注入「复制 Session ID」（基于只读监听并持久化缓存的底层 Provider `nativeThreadRef`），同时支持在「会话详情」面板内右键复制 Session ID 或 Thread ID。
 - **主聊 / 侧聊独立隔离**。基于 T3 Code 原生 DOM 线程焦点键与侧聊容器绑定，不同会话互不串数据。
 - **主题与多语言自动同步**。复用 T3 Code CSS 变量实时适配浅色、深色与自定义主题；监听 `<html lang>` 自动跟随 T3 界面语言（支持简体中文、繁體中文、English、日本語、한국어）。
 
@@ -87,7 +88,7 @@ npm run build:clean
 
 - `src/core/plugin-host.ts` — 公共 WebSocket RPC 监听、线程追踪、语言同步与展示模式持久化。
 - `src/core/tps-engine.ts` — Decode TPS、TTFT、工具耗时与工具后 TTFT 排除、250 ms 实时采样、60 秒滚动曲线与模型排行。
-- `src/ui/` — React + TypeScript + Radix UI 组件（`App`、`ThreadDetailsCard`、`SessionDetails`、`TurnStatsBar`、`TpsCurveChart`、`ModelInlineBadge`、`SettingsPopover`、`EcgIcon`、`i18n`）。
+- `src/ui/` — React + TypeScript + Radix UI 组件（`App`、`ThreadDetailsCard`、`SessionDetails`、`SessionContextMenu`、`TurnStatsBar`、`TpsCurveChart`、`ModelInlineBadge`、`SettingsPopover`、`EcgIcon`、`i18n`）。
 - `scripts/t3-asar-plugin.ts` & `vite.config.ts` — Vite+ 构建配置、ASAR 解包与带缓存指纹的 HTML 注入插件。
 - `test/` — 插件宿主与 TPS 引擎单元测试。
 

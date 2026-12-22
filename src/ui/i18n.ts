@@ -67,6 +67,16 @@ const ENTRIES = {
   turnStatusRunning: "Running|生成中|生成中|実行中|실행 중",
   turnStatusInterrupted: "Interrupted|已中断|已中斷|中断|중단됨",
   turnStatusFailed: "Failed|失败|失敗|失敗|실패",
+  copySessionId:
+    "Copy Session ID|复制 Session ID|複製 Session ID|セッション ID をコピー|세션 ID 복사",
+  copyThreadId: "Copy Thread ID|复制 Thread ID|複製 Thread ID|スレッド ID をコピー|스레드 ID 복사",
+  sessionIdOpenFirst: "Open first|需先打开|需先開啟|先に開く|먼저 열기",
+  sessionIdUnavailable: "Unavailable|暂无|暫無|なし|없음",
+  copiedSessionId:
+    "Copied Session ID|已复制 Session ID|已複製 Session ID|セッション ID をコピーしました|세션 ID를 복사했습니다",
+  copiedThreadId:
+    "Copied Thread ID|已复制 Thread ID|已複製 Thread ID|スレッド ID をコピーしました|스레드 ID를 복사했습니다",
+  copyFailed: "Copy failed|复制失败|複製失敗|コピーに失敗しました|복사 실패",
 } as const;
 
 export type MessageKey = keyof typeof ENTRIES;
