@@ -6,10 +6,16 @@ import type { MessageKey } from "./i18n.ts";
 
 const TAIL_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SIDEBAR_ITEM_SEL = "[data-thread-item]";
+const CHAT_HEADER_SEL = "[data-chat-header]";
+const TITLE_CHEVRON_SEL = "[data-thread-title-chevron]";
 const DETAILS_SEL = "[data-thread-details-card], [data-thread-details-panel]";
+const HUD_DETAILS_SEL = ".t3p-details-host";
+const CHAT_SURFACE_SEL = "[data-chat-canvas], [data-chat-column], [data-side-chat-pane]";
+const EDITABLE_TARGET_SEL =
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [data-chat-composer-form], [data-chat-composer-surface]';
 const NATIVE_MENU_SEL = '[data-context-menu="true"]';
 const COPY_SUBMENU_LABEL_RE = /^(copy|复制|複製|コピー|복사)$/i;
-const SIDEBAR_CTX_TTL_MS = 1800;
+const NATIVE_CTX_TTL_MS = 1800;
 const TOAST_TTL_MS = 1800;
 
 export function parseThreadIdAttr(raw: string | null | undefined): string | null {
@@ -58,17 +64,21 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function resolveDetailsThreadId(el: Element, fallbackTid: string | null): string | null {
+export function isEditableContextTarget(el: Element | null): boolean {
+  return Boolean(el?.closest(EDITABLE_TARGET_SEL));
+}
+
+export function resolveSurfaceThreadId(el: Element, fallbackTid: string | null): string | null {
+  const pane = el.closest("[data-side-chat-pane]")?.getAttribute("data-side-chat-pane")?.trim();
+  if (pane && pane !== "true") {
+    const parsed = parseThreadIdAttr(pane);
+    if (parsed) return parsed;
+  }
   const focusKey = el
     .closest("[data-workspace-focus-key]")
     ?.getAttribute("data-workspace-focus-key");
   if (focusKey?.startsWith("details:")) {
     const parsed = parseThreadIdAttr(focusKey.slice(8));
-    if (parsed) return parsed;
-  }
-  const pane = el.closest("[data-side-chat-pane]")?.getAttribute("data-side-chat-pane")?.trim();
-  if (pane && pane !== "true") {
-    const parsed = parseThreadIdAttr(pane);
     if (parsed) return parsed;
   }
   return fallbackTid;
@@ -303,8 +313,20 @@ export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContex
     };
   }, []);
 
-  // Capture sidebar thread contextmenu & observe T3 native DOM menu to inject "Copy Session ID"
+  // Capture sidebar/header thread menu triggers & observe T3 native DOM menu to inject "Copy Session ID"
   useEffect(() => {
+    const openCustomMenu = (e: MouseEvent, threadId: string) => {
+      e.preventDefault();
+      sidebarCtxRef.current = null;
+      const identity = store.getSessionIdentity(threadId);
+      setDetailsMenu({
+        x: e.clientX,
+        y: e.clientY,
+        threadId,
+        sessionId: identity?.sessionId ?? null,
+      });
+    };
+
     const tryInject = (node: Node) => {
       if (!(node instanceof HTMLElement)) return;
       const menu = node.matches(`${NATIVE_MENU_SEL}[data-level="0"]`)
@@ -312,7 +334,7 @@ export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContex
         : node.querySelector<HTMLElement>(`${NATIVE_MENU_SEL}[data-level="0"]`);
       if (!menu) return;
       const ctx = sidebarCtxRef.current;
-      if (!ctx || Date.now() - ctx.atMs > SIDEBAR_CTX_TTL_MS) return;
+      if (!ctx || Date.now() - ctx.atMs > NATIVE_CTX_TTL_MS) return;
       const identity = store.getSessionIdentity(ctx.threadId);
       const translate = tRef.current;
       injectSidebarSessionMenuItem({
@@ -333,9 +355,36 @@ export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContex
         sidebarCtxRef.current = tid ? { threadId: tid, atMs: Date.now() } : null;
         return;
       }
+      const header = target.closest(CHAT_HEADER_SEL);
+      if (header) {
+        const tid = resolveSurfaceThreadId(header, fallbackTidRef.current);
+        sidebarCtxRef.current = tid ? { threadId: tid, atMs: Date.now() } : null;
+        return;
+      }
+      const hudDetails = target.closest(HUD_DETAILS_SEL);
+      if (hudDetails) {
+        const selection = window.getSelection?.()?.toString().trim();
+        if (!selection) {
+          const tid = resolveSurfaceThreadId(hudDetails, fallbackTidRef.current);
+          if (tid) {
+            e.stopPropagation();
+            openCustomMenu(e, tid);
+            return;
+          }
+        }
+      }
       if (!target.closest(NATIVE_MENU_SEL)) {
         sidebarCtxRef.current = null;
       }
+    };
+
+    const onCaptureClick = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      const chevron = target.closest(TITLE_CHEVRON_SEL) ?? target.closest(CHAT_HEADER_SEL);
+      if (!chevron || !target.closest(CHAT_HEADER_SEL)) return;
+      const tid = resolveSurfaceThreadId(chevron, fallbackTidRef.current);
+      if (tid) sidebarCtxRef.current = { threadId: tid, atMs: Date.now() };
     };
 
     const onBubbleContextMenu = (e: MouseEvent) => {
@@ -346,21 +395,14 @@ export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContex
         e.preventDefault();
         return;
       }
-      const detailsEl = target.closest(DETAILS_SEL);
-      if (!detailsEl) return;
+      if (isEditableContextTarget(target)) return;
+      const surfaceEl = target.closest(DETAILS_SEL) ?? target.closest(CHAT_SURFACE_SEL);
+      if (!surfaceEl) return;
       const selection = window.getSelection?.()?.toString().trim();
       if (selection) return;
-      const tid = resolveDetailsThreadId(detailsEl, fallbackTidRef.current);
+      const tid = resolveSurfaceThreadId(surfaceEl, fallbackTidRef.current);
       if (!tid) return;
-      e.preventDefault();
-      sidebarCtxRef.current = null;
-      const identity = store.getSessionIdentity(tid);
-      setDetailsMenu({
-        x: e.clientX,
-        y: e.clientY,
-        threadId: tid,
-        sessionId: identity?.sessionId ?? null,
-      });
+      openCustomMenu(e, tid);
     };
 
     const mo =
@@ -373,10 +415,12 @@ export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContex
         : null;
     mo?.observe(document.body, { childList: true });
     document.addEventListener("contextmenu", onCaptureContextMenu, true);
+    document.addEventListener("click", onCaptureClick, true);
     document.addEventListener("contextmenu", onBubbleContextMenu, false);
     return () => {
       mo?.disconnect();
       document.removeEventListener("contextmenu", onCaptureContextMenu, true);
+      document.removeEventListener("click", onCaptureClick, true);
       document.removeEventListener("contextmenu", onBubbleContextMenu, false);
     };
   }, [copyId, store]);
