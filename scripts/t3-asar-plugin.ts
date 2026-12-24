@@ -85,7 +85,7 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
       t0 = Date.now();
       ensureBaseFrontendExtracted(distDir, forceClean || process.env.T3_CLEAN === "1");
       if (isWatch)
-        for (const p of [...CORE.map(([s]) => s), "src/core/types.ts"])
+        for (const p of [...CORE.map(([s]) => s), "src/core/rpc.ts", "src/core/types.ts"])
           this.addWatchFile(path.join(projectRoot, p));
     },
     async closeBundle() {

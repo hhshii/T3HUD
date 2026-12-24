@@ -87,6 +87,7 @@ npm run build:clean
 ### 目录结构
 
 - `src/core/plugin-host.ts` — 公共 WebSocket RPC 监听、线程追踪、语言同步与展示模式持久化。
+- `src/core/rpc.ts` — 宿主与引擎共用的 RPC 帧解析与紧凑 ID 解码。
 - `src/core/tps-engine.ts` — Decode TPS、TTFT、工具耗时与工具后 TTFT 排除、250 ms 实时采样、60 秒滚动曲线与模型排行。
 - `src/ui/` — React + TypeScript + Radix UI 组件（`App`、`ThreadDetailsCard`、`SessionDetails`、`SessionContextMenu`、`TurnStatsBar`、`TpsCurveChart`、`ModelInlineBadge`、`SettingsPopover`、`EcgIcon`、`i18n`）。
 - `scripts/t3-asar-plugin.ts` & `vite.config.ts` — Vite+ 构建配置、ASAR 解包与带缓存指纹的 HTML 注入插件。

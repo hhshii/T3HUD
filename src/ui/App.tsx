@@ -7,6 +7,7 @@ import { ModelInlineBadge } from "./ModelInlineBadge.tsx";
 import { SessionContextMenu } from "./SessionContextMenu.tsx";
 import { SettingsPopover } from "./SettingsPopover.tsx";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
+import { throttle } from "./throttle.ts";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
 
 const TAIL_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,6 +19,10 @@ const TURN_META_BAR_SEL = ":scope > div > div.flex.items-center.text-xs.tabular-
 const ATTRS =
   "hidden aria-hidden data-state style class data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role";
 const MO = { childList: true, subtree: true, attributes: true, attributeFilter: ATTRS.split(" ") };
+const STORE_RENDER_MS = 100;
+/** True when a mutation happened inside HUD-owned DOM and so cannot affect where the HUD mounts. */
+const isOwnMutation = ({ target }: MutationRecord) =>
+  target instanceof Element && target.closest("[data-t3p-mount], .t3p-popover") !== null;
 const q = (s: string) => [...document.querySelectorAll(s)];
 const closestAttr = (el: Element | null, a: string) => el?.closest(`[${a}]`)?.getAttribute(a);
 const getLoc = (host: PluginHost, locale = host.getLocale(), m?: LocaleMeta) => ({
@@ -111,9 +116,12 @@ export function App({ host, engine, store }: AppProps) {
       }
     };
     document.addEventListener("keydown", onKey);
+    // Token streams emit once per WebSocket frame; coalesce them into at most 10 renders a second.
+    const onStore = throttle(bump, STORE_RENDER_MS);
     const unsubs = [
       () => document.removeEventListener("keydown", onKey),
-      store.subscribe(bump),
+      store.subscribe(onStore),
+      onStore.cancel,
       host.onHudModeChange((next) => {
         setHudMode(next);
         setOpenKey(null);
@@ -292,7 +300,12 @@ export function App({ host, engine, store }: AppProps) {
     };
     scheduleRef.current = schedule;
     const b = document.body;
-    const mo = b && typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
+    const mo =
+      b && typeof MutationObserver === "function"
+        ? new MutationObserver((recs) => {
+            if (!recs.every(isOwnMutation)) schedule();
+          })
+        : null;
     mo?.observe(b, MO);
     return () => {
       scheduleRef.current = () => {};

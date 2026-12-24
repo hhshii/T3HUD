@@ -57,8 +57,8 @@ function runTrial() {
   host.registerPlugin({
     id: "bench-tps",
     setup(ctx) {
-      ctx.onRpcOutbound((raw, p) => store.handleOutboundMessage(raw, p ?? undefined));
-      ctx.onRpcInbound((raw, p) => store.handleInboundMessage(raw, p ?? undefined));
+      ctx.onRpcOutbound((raw, p) => store.handleOutboundMessage(raw, p));
+      ctx.onRpcInbound((raw, p) => store.handleInboundMessage(raw, p));
     },
   });
   const snap = () => {

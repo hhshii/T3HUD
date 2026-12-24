@@ -1,5 +1,14 @@
 // T3HUD — Core TPS (Tokens Per Second) calculation & state engine.
+import {
+  decodeCompactIds,
+  isPlainObject as isObj,
+  parseJsonMessages,
+  safeCall,
+  type PlainObject,
+} from "./rpc.ts";
 import type * as T from "./types.ts";
+
+export { decodeCompactIds };
 
 const split = (s: string) => s.split(" ");
 const setOf = (s: string) => new Set(split(s));
@@ -47,7 +56,6 @@ const SERIES_WINDOW_MS = 60_000;
 const SERIES_MAX_POINTS = Math.floor(SERIES_WINDOW_MS / SERIES_SAMPLE_MS) + 2;
 const OUTPUT_TIME_RETENTION = 8192;
 
-type PlainObject = Record<string, unknown>;
 type IntervalTuple = [number, number];
 type UsageBag = { nums: Record<string, number>; cost: T.SessionMetrics["cost"] };
 type PThread = {
@@ -60,8 +68,6 @@ type PThread = {
 };
 type Compaction = { after: number; at: number };
 
-const isObj = (v: unknown): v is PlainObject =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const fin = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 const pos = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
@@ -82,19 +88,15 @@ const round = (v: number, d: number) => Number(v.toFixed(d));
 const isRun = (s: string) => s === "running" || s === "pending";
 const ts = (v: unknown) =>
   typeof v === "number" ? fin(v) : typeof v === "string" && v ? fin(Date.parse(v)) : null;
-const safeCall = <R>(fn: () => R): R | undefined => {
-  try {
-    return fn();
-  } catch {
-    return undefined;
-  }
-};
 type Phase = "gen" | "tool";
 function mkPt(elapsedSec: number, tps: number, cumulativeTokens = 0, phase: Phase = "gen") {
   return { elapsedSec, tps, cumulativeTokens, phase };
 }
 const historyEntryTps = (e: T.HistoryTurnEntry | undefined) =>
   e ? (pos(e.decodeTps) ?? pos(e.genTps) ?? 0) : 0;
+
+const byCompletedAt = (a: T.HistoryTurnEntry, b: T.HistoryTurnEntry) =>
+  (fin(a.completedAtMs) ?? 0) - (fin(b.completedAtMs) ?? 0);
 
 const EMPTY_SESSION = Object.assign(
   objOf(
@@ -169,27 +171,12 @@ const createThread = (threadId: string, now: number) => ({
   pThreads: new Map<string, PThread>(),
   compactions: new Map<string, Compaction>(),
   version: 0,
+  cachedSession: null as { v: number; val: T.SessionMetrics } | null,
   cachedSummary: null as { v: number; now: number; val: T.ThreadSummary } | null,
   updatedAt: now,
 });
 type ThreadState = ReturnType<typeof createThread>;
 
-export function decodeCompactIds<F>(frame: F): F {
-  if (!isObj(frame) || frame.__t3IdsDecoded || !Array.isArray(frame.ids)) return frame;
-  const tbl = frame.ids;
-  const id = (v: unknown) => (typeof v === "number" && v >= 0 && v < tbl.length ? tbl[v] : v);
-  const walk = (o: PlainObject) => {
-    for (const [k, v] of Object.entries(o)) {
-      if (typeof v === "number" && (k === "id" || k.endsWith("Id"))) o[k] = id(v);
-      else if (Array.isArray(v) && k.endsWith("Ids")) v.forEach((x, i) => void (v[i] = id(x)));
-      else if ((k === "item" || k === "payload" || k === "nativeThreadRef") && isObj(v)) walk(v);
-    }
-  };
-  for (const v of Object.values(isObj(frame.projection) ? frame.projection : frame))
-    for (const el of Array.isArray(v) ? v : [v]) if (isObj(el)) walk(el);
-  (frame as PlainObject).__t3IdsDecoded = true;
-  return frame;
-}
 export function estimateTokensFromText(text: string): number {
   if (typeof text !== "string" || !text.length) return 0;
   const cjk = text.match(CJK_RE)?.length ?? 0;
@@ -244,7 +231,8 @@ export function formatModelName(m: string | null | undefined): string {
 }
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "0.0s";
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
+  ms = Math.max(ms, 60_000);
   return `${Math.floor(ms / 60_000)}m ${Math.floor((ms / 1000) % 60)}s`;
 }
 export function formatTtft(ms: number | null | undefined): string {
@@ -720,7 +708,10 @@ export class TpsStore implements T.TpsStoreLike {
     this.autoSwitchOnSubscribe = options.autoSwitchOnSubscribe !== false;
     const parsed = safeCall<unknown>(() => JSON.parse(this.storage?.getItem(STORAGE_KEY) ?? ""));
     if (Array.isArray(parsed))
-      this.history = (parsed as T.HistoryTurnEntry[]).slice(-MAX_HISTORY_TURNS);
+      this.history = (parsed as unknown[])
+        .filter((e): e is T.HistoryTurnEntry => isObj(e) && str(e.turnId) !== null)
+        .sort(byCompletedAt)
+        .slice(-MAX_HISTORY_TURNS);
     const parsedIds = safeCall<unknown>(() =>
       JSON.parse(this.storage?.getItem(SESSION_ID_STORAGE_KEY) ?? ""),
     );
@@ -810,15 +801,15 @@ export class TpsStore implements T.TpsStoreLike {
     this.sessionIds.set(s.threadId, next);
     this._saveSessionIds();
   }
-  private _applyThreadMeta(s: ThreadState, o: PlainObject, bump: boolean): void {
+  private _applyThreadMeta(s: ThreadState, o: PlainObject): void {
     if (typeof o.title === "string") s.title = o.title;
     if (isObj(o.modelSelection) && typeof o.modelSelection.model === "string")
       s.model = o.modelSelection.model;
     if (typeof o.activeProviderThreadId === "string" || o.activeProviderThreadId === null) {
       s.activePtId = o.activeProviderThreadId;
       this._syncThreadSessionIdentity(s);
-      if (bump) s.version += 1;
     }
+    s.version += 1;
   }
   private _upsertProviderThread(s: ThreadState, raw: unknown, fromEvent: boolean): void {
     const id = isObj(raw) ? str(raw.id) : null;
@@ -864,9 +855,13 @@ export class TpsStore implements T.TpsStoreLike {
       if (HISTORY_EQ_KEYS.every((k) => this.history[idx][k] === entry[k])) return;
       this.history[idx] = entry;
     } else {
+      // Snapshots of old threads replay old turns: they must not evict more recent history.
+      const full = this.history.length >= MAX_HISTORY_TURNS;
+      if (full && byCompletedAt(entry, this.history[0]) <= 0) return;
+      if (full) this.history.shift();
       this.history.push(entry);
-      if (this.history.length > MAX_HISTORY_TURNS) this.history.shift();
     }
+    this.history.sort(byCompletedAt);
     this.historyVersion += 1;
     this._lbCache = null;
     this._saveHistory();
@@ -1101,7 +1096,7 @@ export class TpsStore implements T.TpsStoreLike {
     const id = (tObj && str(tObj.id)) || tid;
     if (!id) return;
     const s = this._getOrCreateThread(id);
-    if (tObj) this._applyThreadMeta(s, tObj, false);
+    if (tObj) this._applyThreadMeta(s, tObj);
     if (Array.isArray(proj.providerThreads))
       for (const pt of proj.providerThreads) this._upsertProviderThread(s, pt, false);
     const turns = Array.isArray(proj.providerTurns)
@@ -1125,7 +1120,7 @@ export class TpsStore implements T.TpsStoreLike {
         if (type === "provider-turn.updated") this._upsertTurn(s, p);
         else if (type === "provider-thread.updated") this._upsertProviderThread(s, p, true);
         else if (type === "turn-item.updated") this._upsertItem(s, p);
-        else if (type === "thread.updated" && isObj(p)) this._applyThreadMeta(s, p, true);
+        else if (type === "thread.updated" && isObj(p)) this._applyThreadMeta(s, p);
       }
     } else if (f.kind === "text-delta" && (tid || this.activeThreadId))
       this._applyTextDelta(this._getOrCreateThread((tid || this.activeThreadId)!), f);
@@ -1133,12 +1128,8 @@ export class TpsStore implements T.TpsStoreLike {
     return true;
   }
   private _msgs(raw: string, parsed?: T.RpcMessage[] | null): T.RpcMessage[] {
-    if (parsed !== undefined) return parsed ?? [];
-    if (typeof raw !== "string" || raw.length < 2) return [];
-    const text = raw.charCodeAt(0) <= 32 ? raw.trim() : raw;
-    if (text.charCodeAt(0) !== 123 && text.charCodeAt(0) !== 91) return [];
-    const p = safeCall<unknown>(() => JSON.parse(text));
-    return p === undefined ? [] : Array.isArray(p) ? (p as T.RpcMessage[]) : [p as T.RpcMessage];
+    // `null` means the host already classified this frame as irrelevant; only `undefined` parses.
+    return parsed === undefined ? parseJsonMessages(raw) : (parsed ?? []);
   }
   handleOutboundMessage(raw: string, parsed?: T.RpcMessage[] | null): void {
     for (const m of this._msgs(raw, parsed)) {
@@ -1170,8 +1161,9 @@ export class TpsStore implements T.TpsStoreLike {
         const tid = reqId ? this.requestToThread.get(reqId) || null : null;
         if (m._tag === "Chunk" && Array.isArray(m.values)) {
           for (const v of m.values) if (this._ingestSubscribeFrame(tid, v)) changed = true;
-        } else if (m._tag === "Exit" && isObj(m.exit) && m.exit._tag === "Success") {
-          const val = isObj(m.exit.value) ? decodeCompactIds(m.exit.value) : null;
+        } else if (m._tag === "Exit") {
+          const exit = isObj(m.exit) && m.exit._tag === "Success" ? m.exit.value : null;
+          const val = isObj(exit) ? decodeCompactIds(exit) : null;
           const proj = isObj(val?.projection)
             ? val.projection
             : Array.isArray(val?.providerTurns)
@@ -1287,6 +1279,8 @@ export class TpsStore implements T.TpsStoreLike {
     let latest = spdT || tokT || computed[0] || null;
     const h = !runT && (!latest || latest.displayTps <= 0) && this._findHistory(s.threadId, true);
     if (h) latest = buildTurnMetricsFromHistory(h);
+    if (s.cachedSession?.v !== s.version)
+      s.cachedSession = { v: s.version, val: computeSessionMetrics(s, sorted) };
     const val: T.ThreadSummary = {
       threadId: s.threadId,
       title: s.title,
@@ -1295,7 +1289,7 @@ export class TpsStore implements T.TpsStoreLike {
       driver: identity?.driver ?? null,
       currentTurn: runT || latest,
       turns: computed,
-      session: computeSessionMetrics(s, sorted),
+      session: s.cachedSession.val,
     };
     s.cachedSummary = { v: s.version, now, val };
     return val;

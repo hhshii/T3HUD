@@ -1,3 +1,4 @@
+import { decodeCompactIds, isPlainObject, parseJsonMessages, safeCall } from "./rpc.ts";
 import type * as T from "./types.ts";
 
 const ENABLED_KEY = "t3code-plugin:enabled:v1";
@@ -10,7 +11,6 @@ const IN_HINTS_CSV =
   '"text-delta","provider-turn.updated","provider-thread.updated","turn-item.updated","snapshot","providerThreads","providerTurns","turnItems","visibleTurnItems","thread.updated"';
 const IN_HINTS = IN_HINTS_CSV.split(",");
 const OUT_HINTS = ["subscribeThread", "getThreadProjection", '"Interrupt"'];
-type PlainObject = Record<string, unknown>;
 type Ev = (t: string, fn: () => void, o?: { once?: boolean }) => void;
 type MinimalWindow = {
   location?: { protocol?: string; pathname?: string };
@@ -31,19 +31,10 @@ export type CreatePluginHostOptions = {
   windowObj?: MinimalWindow | null;
   documentObj?: MinimalDocument | null;
 };
-const isPlainObject = (v: unknown): v is PlainObject =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const hasHint = (raw: string, hints: string[]) =>
   typeof raw === "string" && raw.length >= 16 && hints.some((h) => raw.indexOf(h) !== -1);
 const isMonitorRelevantInbound = (raw: string) => hasHint(raw, IN_HINTS);
 const isMonitorRelevantOutbound = (raw: string) => hasHint(raw, OUT_HINTS);
-const safeCall = <R>(fn: () => R): R | undefined => {
-  try {
-    return fn();
-  } catch {
-    return undefined;
-  }
-};
 const emitSet = <A extends unknown[]>(set: Set<(...args: A) => void>, ...args: A) => {
   for (const fn of set) safeCall(() => fn(...args));
 };
@@ -53,30 +44,6 @@ const addListener = <F>(set: Set<F>, fn: F, disposers?: Array<() => void>) => {
   disposers?.push(unsub);
   return unsub;
 };
-export function decodeCompactIdsOnce<F>(frame: F): F {
-  if (!isPlainObject(frame) || frame.__t3IdsDecoded || !Array.isArray(frame.ids)) return frame;
-  const tbl = frame.ids;
-  const id = (v: unknown) => (typeof v === "number" && v >= 0 && v < tbl.length ? tbl[v] : v);
-  const walk = (o: PlainObject) => {
-    for (const [k, v] of Object.entries(o)) {
-      if (typeof v === "number" && (k === "id" || k.endsWith("Id"))) o[k] = id(v);
-      else if (Array.isArray(v) && k.endsWith("Ids")) v.forEach((x, i) => void (v[i] = id(x)));
-      else if ((k === "item" || k === "payload" || k === "nativeThreadRef") && isPlainObject(v))
-        walk(v);
-    }
-  };
-  for (const v of Object.values(isPlainObject(frame.projection) ? frame.projection : frame))
-    for (const el of Array.isArray(v) ? v : [v]) if (isPlainObject(el)) walk(el);
-  (frame as PlainObject).__t3IdsDecoded = true;
-  return frame;
-}
-export function parseJsonMessages(raw: string): T.RpcMessage[] {
-  if (typeof raw !== "string" || raw.length < 2) return [];
-  const s = raw.charCodeAt(0) <= 32 ? raw.trim() : raw;
-  if (s.charCodeAt(0) !== 123 && s.charCodeAt(0) !== 91) return [];
-  const p = safeCall<unknown>(() => JSON.parse(s));
-  return p === undefined ? [] : Array.isArray(p) ? (p as T.RpcMessage[]) : [p as T.RpcMessage];
-}
 function hydrateInboundMessages(messages: T.RpcMessage[]): T.RpcMessage[] {
   for (const m of messages) {
     if (!isPlainObject(m)) continue;
@@ -86,7 +53,7 @@ function hydrateInboundMessages(messages: T.RpcMessage[]): T.RpcMessage[] {
         : m._tag === "Exit" && isPlainObject(m.exit) && m.exit._tag === "Success"
           ? [m.exit.value]
           : [];
-    for (const v of list) decodeCompactIdsOnce(v);
+    for (const v of list) decodeCompactIds(v);
   }
   return messages;
 }
@@ -281,16 +248,23 @@ export function createPluginHost({
       const prev = detectedLocale;
       refreshLocale((detectedLocale = readHostLocale()) !== prev && localePreference === "auto");
     },
-    createTranslator: (dicts) => (key, params) => {
+    createTranslator: (dicts) => {
       const fb = dicts.en ?? {};
-      const d = dicts[resolveDictionaryLocale(currentLocale, dicts)] ?? fb;
-      const s = String(
-        (Object.hasOwn(d, key) ? d[key] : Object.hasOwn(fb, key) ? fb[key] : key) ?? "",
-      );
-      if (!params) return s;
-      return s.replace(/\{(\w+)\}/g, (m, k: string) =>
-        Object.hasOwn(params, k) && params[k] !== undefined ? String(params[k]) : m,
-      );
+      let cachedLocale: string | null = null;
+      let d = fb;
+      return (key, params) => {
+        if (cachedLocale !== currentLocale) {
+          cachedLocale = currentLocale;
+          d = dicts[resolveDictionaryLocale(currentLocale, dicts)] ?? fb;
+        }
+        const s = String(
+          (Object.hasOwn(d, key) ? d[key] : Object.hasOwn(fb, key) ? fb[key] : key) ?? "",
+        );
+        if (!params) return s;
+        return s.replace(/\{(\w+)\}/g, (m, k: string) =>
+          Object.hasOwn(params, k) && params[k] !== undefined ? String(params[k]) : m,
+        );
+      };
     },
     onDomReady(cb) {
       if (!doc || doc.readyState !== "loading") return (cb(), () => {});
@@ -368,7 +342,7 @@ export function createPluginHost({
           safeCall(() => super.addEventListener("message", onMsg));
         }
         override send(data: Parameters<WebSocket["send"]>[0]) {
-          if (typeof data === "string") host.emitOutbound(data);
+          if (typeof data === "string") safeCall(() => host.emitOutbound(data));
           super.send(data);
         }
       }

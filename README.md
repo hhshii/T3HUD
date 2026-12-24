@@ -87,6 +87,7 @@ npm run build:clean
 ### Project Structure
 
 - `src/core/plugin-host.ts` — Shared WebSocket RPC tap, thread tracking, T3-synced i18n, and display mode persistence.
+- `src/core/rpc.ts` — RPC frame parsing and compact-ID decoding shared by the host and the engine.
 - `src/core/tps-engine.ts` — Decode TPS, TTFT, tool-wait and post-tool TTFT exclusion, 250 ms live sampling, 60-second rolling series, and model leaderboard.
 - `src/ui/` — React + TypeScript + Radix UI components (`App`, `ThreadDetailsCard`, `SessionDetails`, `SessionContextMenu`, `TurnStatsBar`, `TpsCurveChart`, `ModelInlineBadge`, `SettingsPopover`, `EcgIcon`, `i18n`).
 - `scripts/t3-asar-plugin.ts` & `vite.config.ts` — Vite+ build configuration, ASAR extractor, cache-busted HTML injector.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { ToolSpan, TpsSeriesPoint } from "../core/types.ts";
 
 const [WIN, H, PT, PB, PL, PR, MIN_BREAK] = [60, 88, 16, 16, 30, 6, 0.15];
@@ -26,10 +26,12 @@ const niceCeil = (v: number) => {
 };
 const fmtAxisTps = (v: number) =>
   !Number.isFinite(v) || v <= 0 ? "0" : v >= 10 ? String(Math.round(v)) : v.toFixed(1);
-const fmtTime = (sec: number, axis = false) => {
+export const fmtTime = (sec: number, axis = false) => {
   if (!Number.isFinite(sec) || (axis ? sec <= 0 : sec < 0)) return "0s";
-  if (sec < 60) return axis ? `${Math.round(sec)}s` : `${sec.toFixed(1)}s`;
-  const [m, s] = [Math.floor(sec / 60), axis ? Math.round(sec % 60) : Math.floor(sec % 60)];
+  // Round before splitting so 119.7s reads "2m", never "1m 60s".
+  const v = axis ? Math.round(sec) : +sec.toFixed(1);
+  if (v < 60) return axis ? `${v}s` : `${v.toFixed(1)}s`;
+  const [m, s] = [Math.floor(v / 60), Math.floor(v % 60)];
   return axis && !s ? `${m}m` : `${m}m ${s}s`;
 };
 const hasTool = (a: number, b: number, spans: ToolSpan[]) =>
@@ -45,6 +47,7 @@ export function TpsCurveChart(props: TpsCurveChartProps) {
   const { series, toolSpans = [], peakTps: obsPeak, isRunning, formatTps, onHoverPoint } = props;
   const { waitingOnTool = false, elapsedSec = 0 } = props;
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const gradId = useId();
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [width, setWidth] = useState(220);
   useEffect(() => {
@@ -147,9 +150,9 @@ export function TpsCurveChart(props: TpsCurveChartProps) {
   };
   const { peakY, endDot: ed } = chart;
   const side = ht && (ht.x / width) * 100 > 52 ? "left" : "right";
-  const grad = isRunning ? "t3p-grad-live" : "t3p-grad-done";
+  const grad = `${gradId}-${isRunning ? "live" : "done"}`;
   const grads = Object.entries(GRADS).map(([id, op]) => (
-    <linearGradient key={id} id={`t3p-grad-${id}`} x1="0" y1="0" x2="0" y2="1">
+    <linearGradient key={id} id={`${gradId}-${id}`} x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stopColor={`var(--t3p-${id}-accent)`} stopOpacity={op} />
       <stop offset="100%" stopColor={`var(--t3p-${id}-accent)`} stopOpacity="0" />
     </linearGradient>

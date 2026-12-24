@@ -1,4 +1,4 @@
-import { Fragment, useState, type SyntheticEvent } from "react";
+import { Fragment, memo, useState, type SyntheticEvent } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import type { TpsEngineApi, TranslatorFn, TurnMetrics } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
@@ -57,7 +57,8 @@ function formatTurnModels(turn: TurnMetrics, engine: TpsEngineApi, fallback: str
   return unique.length > 0 ? unique.join(" · ") : fallback;
 }
 
-export function TurnStatsBar({ turn, engine, t }: TurnStatsBarProps) {
+/** Memoized: finished turns keep a stable metrics object, so live updates skip every settled reply. */
+export const TurnStatsBar = memo(function TurnStatsBar({ turn, engine, t }: TurnStatsBarProps) {
   const [open, setOpen] = useState(false);
   if (!hasMeaningfulTurnStats(turn)) return null;
 
@@ -301,4 +302,4 @@ export function TurnStatsBar({ turn, engine, t }: TurnStatsBarProps) {
       </Popover.Root>
     </>
   );
-}
+});

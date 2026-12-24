@@ -395,7 +395,7 @@ export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContex
         e.preventDefault();
         return;
       }
-      if (isEditableContextTarget(target)) return;
+      if (isEditableContextTarget(target) || target.closest("a[href]")) return;
       const surfaceEl = target.closest(DETAILS_SEL) ?? target.closest(CHAT_SURFACE_SEL);
       if (!surfaceEl) return;
       const selection = window.getSelection?.()?.toString().trim();

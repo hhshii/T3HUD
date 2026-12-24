@@ -18,12 +18,9 @@ import "./styles.css";
       const store = new Engine.TpsStore({ storage: ctx.storage, autoSwitchOnSubscribe: false });
       const tid = ctx.getActiveThreadId();
       if (tid) store.setActiveThreadId(tid);
-      ctx.onRpcOutbound((r, p) =>
-        p ? p.length && store.handleOutboundMessage(r, p) : store.handleOutboundMessage(r),
-      );
-      ctx.onRpcInbound((r, p) =>
-        p ? p.length && store.handleInboundMessage(r, p) : store.handleInboundMessage(r),
-      );
+      // `p` is null for frames the host filtered out as noise; pass it through so they stay unparsed.
+      ctx.onRpcOutbound((r, p) => store.handleOutboundMessage(r, p));
+      ctx.onRpcInbound((r, p) => store.handleInboundMessage(r, p));
       ctx.onThreadChange((id) => store.setActiveThreadId(id));
       globalThis.__T3_TPS__ = {
         store,
