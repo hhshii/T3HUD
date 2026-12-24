@@ -28,7 +28,9 @@ export function ThreadDetailsCard(props: ThreadDetailsCardProps) {
   const cross = Boolean(fb && threadId && fb.threadId !== threadId);
   const [running, wait, pend] = [!!a?.isRunning, !!a?.waitingOnTool, !!a?.ttftPending];
   const series = a?.tpsSeries ?? [];
-  const display = a && !pend && a.displayTps > 0 ? formatTps(a.displayTps) : null;
+  // Settled speeds carry the same "~" as the per-turn stats; live ones are always provisional.
+  const mark = a && !running && a.isSpeedEstimated ? "~" : "";
+  const display = a && !pend && a.displayTps > 0 ? `${mark}${formatTps(a.displayTps)}` : null;
   const showElapsed = Boolean(running && a && display === null);
   const state: EcgState = wait ? "tool" : running && display !== null ? "live" : "idle";
   const ttft = a && !pend && !showElapsed && a.liveTtftMs !== null;

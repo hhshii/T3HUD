@@ -214,8 +214,10 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(doneTurn.genMs).toBe(4000);
     expect(doneTurn.ttftMs).toBe(1000);
     expect(doneTurn.decodeMs).toBe(3000);
-    expect(doneTurn.decodeTps).toBeCloseTo(400 / 3, 2);
-    expect(doneTurn.displayTps).toBeCloseTo(400 / 3, 2);
+    // 120 reasoning tokens were never shown, so neither they nor their time count toward speed
+    expect(doneTurn.decodeTokens).toBe(280);
+    expect(doneTurn.decodeTps).toBeCloseTo(280 / 3, 2);
+    expect(doneTurn.displayTps).toBeCloseTo(280 / 3, 2);
     expect(doneTurn.genTps).toBe(100);
     expect(doneTurn.wallTps).toBe(40);
     expect(doneTurn.tpsSeries.length).toBeGreaterThanOrEqual(2);
@@ -223,7 +225,7 @@ describe("TpsStore end-to-end RPC flow", () => {
     const leaderboard = store.getModelLeaderboard();
     expect(leaderboard).toHaveLength(1);
     expect(leaderboard[0].model).toBe("gpt-6.3-astra");
-    expect(leaderboard[0].avgTps).toBeCloseTo(400 / 3, 2);
+    expect(leaderboard[0].avgTps).toBeCloseTo(280 / 3, 2);
     expect(leaderboard[0].avgTtftMs).toBe(1000);
     expect(leaderboard[0].turns).toBe(1);
   });
@@ -2255,7 +2257,7 @@ describe("TpsStore end-to-end RPC flow", () => {
     // Older history format without new fields remains backward-compatible
     const legacyMem = new Map<string, string>([
       [
-        "t3code-tps:model-history:v1",
+        "t3code-tps:model-history:v2",
         JSON.stringify([
           {
             turnId: "legacy-turn",

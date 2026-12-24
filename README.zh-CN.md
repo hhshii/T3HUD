@@ -26,7 +26,7 @@ T3HUD 通过 T3 Code 官方的 **View → Use Custom Frontend…** 入口，在�
 ## 核心特点
 
 - **标准 Decode TPS + 结束精确值**。采用 Ollama / llama.cpp 口径：输出 Token 除以有效解码时间，扣除首字等待（TTFT）、工具执行耗时，以及工具结束后进入下一模型步骤的首字等待。流式阶段结合文本估算与服务端实时 `tokenUsage` 增量，轮次结束后自动切换为服务端精确上报的 `turnTokenUsage.outputTokens`；无活跃调用时展示本地持久化的历史速度数据。
-- **即时、不回溯的实时图表**。每 250 ms 采样一次最近 1 秒的 Token 速率（覆盖流式思考文本与服务端实时 `tokenUsage` 输出增量），固定展示 60 秒时间窗。工具执行区间自动断线并以浅橙色区带标注，不把解码曲线强行拉到 0；历史点不会被回填或被未来样本平滑，Y 轴使用稳定整数刻度。
+- **即时、不回溯的实时图表**。每 250 ms 采样一次最近 1 秒的 Token 速率（覆盖流式思考文本与服务端实时 `tokenUsage` 输出增量），固定展示 60 秒时间窗。工具执行区间自动断线并以浅橙色区带标注，不把解码曲线强行拉到 0；文本历史点不会被回填或被未来样本平滑；工具参数是一次性到达的，因此会摊回到实际生成它的时间段，Y 轴使用稳定整数刻度。
 - **每轮回复统计**。仅在每轮最终回复的原生时间戳旁同行追加精简统计（Decode `tok/s`、TTFT、输入/输出 Token、缓存命中率、耗时），点击可展开完整明细（推理 Token、缓存读写、工具耗时与次数、模型、部分用量与子 Agent 标记）。可在设置中独立开关，与「会话详情」和「输入框」模式并行共存。
 - **整个 Session 详情**。汇总线程内各轮精确 `turnTokenUsage`，展示输入/输出/总 Token、缓存读写与命中率、推理 Token、服务商账本中的其他用量、工具调用次数、耗时与费用。当前上下文占用来自 T3 的 `providerThreads[].contextUsage`；若压缩记录的 `afterTokenCount` 更新，则以压缩后的上下文大小为准。
 - **右键快捷复制 Session ID**。在侧边栏会话与聊天顶栏标题右键菜单中原生注入「复制 Session ID」（基于只读监听并持久化缓存的底层 Provider `nativeThreadRef`），同时支持在聊天界面（主聊与侧聊）及「会话详情」面板内右键一键复制 Session ID 或 Thread ID（自动避让文本选区、输入框与链接/文件等原生右键菜单）。
@@ -36,10 +36,13 @@ T3HUD 通过 T3 Code 官方的 **View → Use Custom Frontend…** 入口，在�
 ## 统计口径
 
 - **Decode TPS** = 输出 Token ÷ 有效解码时间。排除 TTFT 与工具执行时间，也排除工具完成后到下一模型步骤首个输出 Token 之间的等待时间。
+- **隐藏思考**：服务商上报了思考 Token 但从未展示时，这部分 Token 与对应时间都不计入，速度只反映可见输出。
+- **仅调用工具的步骤**：只生成工具参数的步骤无法得知首个 Token 的时间，其等待时间按同一轮内实测等待的中位数推算；这类步骤占比较大时，速度会带 `~` 标记。
 - **TTFT** = 轮次开始到首个输出 Token。
 - **实时曲线** = 最近 1 秒 Token 速率，每 250 ms 采样一次；固定 60 秒时间窗、线性连线、整数 Y 轴刻度。
 - **Session 累计** = 线程内各轮精确 `turnTokenUsage` 求和；缓存与推理 Token 属于子集，不重复相加；`otherUsage` 单独展示。
-- **参考项目**：Ollama `eval_count / eval_duration`、llama.cpp server `predicted_n / predicted_ms`，以及 T3 Code 的 `turnTokenUsage` / `ThreadTokenUsageSnapshot` 协议字段。
+- **含首字等待的速度** = 输出 Token ÷（轮次总时长 − 工具执行时间），在每轮统计的明细中展示。
+- **与其他工具对比**：Decode TPS 采用本地推理引擎的通行口径，对应 Ollama `eval_count / eval_duration`、llama.cpp `predicted_per_second`，以及 vLLM TPOT 的倒数。OpenRouter 与 Artificial Analysis 公布的速度包含首字等待，应与「含首字等待」一项比较。T3HUD 在客户端测量，包含网络耗时，因此结果接近但不等同于引擎侧数值。
 
 ## 快速上手
 

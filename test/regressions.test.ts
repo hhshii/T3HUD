@@ -5,7 +5,7 @@ import type { StorageLike } from "../src/core/types.ts";
 import { throttle } from "../src/ui/throttle.ts";
 import { fmtTime } from "../src/ui/TpsCurveChart.tsx";
 
-const HISTORY_KEY = "t3code-tps:model-history:v1";
+const HISTORY_KEY = "t3code-tps:model-history:v2";
 const base = Date.parse("2026-12-01T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const memStorage = (seed: Record<string, string> = {}): StorageLike => {

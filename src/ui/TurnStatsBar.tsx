@@ -69,9 +69,14 @@ export const TurnStatsBar = memo(function TurnStatsBar({ turn, engine, t }: Turn
     turn.cacheHitRate !== null && turn.cachedInputTokens !== null && turn.cachedInputTokens > 0;
   const cachePct = hasCacheRate ? formatCacheRate(turn.cacheHitRate!) : null;
 
+  const speedMark = turn.isSpeedEstimated ? "~" : "";
   const inlineParts: InlinePart[] = [];
   if (!turn.ttftPending && turn.displayTps > 0) {
-    inlineParts.push({ key: "tps", text: `${formatTps(turn.displayTps)} tok/s`, isSpeed: true });
+    inlineParts.push({
+      key: "tps",
+      text: `${speedMark}${formatTps(turn.displayTps)} tok/s`,
+      isSpeed: true,
+    });
   }
   if (!turn.ttftPending && turn.ttftMs !== null) {
     inlineParts.push({ key: "ttft", text: `TTFT ${formatTtft(turn.ttftMs)}` });
@@ -106,9 +111,13 @@ export const TurnStatsBar = memo(function TurnStatsBar({ turn, engine, t }: Turn
   if (decodeTps > 0) {
     timingRows.push({
       label: t("turnSpeed"),
-      value: `${formatTps(decodeTps)} tok/s`,
+      value: `${speedMark}${formatTps(decodeTps)} tok/s`,
       emphasis: true,
     });
+  }
+  // The figure OpenRouter and Artificial Analysis publish: waits count, tool execution does not.
+  if (!turn.isRunning && turn.genTps > 0 && turn.decodeTps > 0) {
+    timingRows.push({ label: t("turnEndToEndSpeed"), value: `${formatTps(turn.genTps)} tok/s` });
   }
   if (!turn.ttftPending && turn.ttftMs !== null) {
     timingRows.push({ label: t("turnTtft"), value: formatTtft(turn.ttftMs) });
@@ -190,7 +199,7 @@ export const TurnStatsBar = memo(function TurnStatsBar({ turn, engine, t }: Turn
   if (turn.hasSubagents) {
     tags.push({ key: "subagents", label: t("turnSubagents") });
   }
-  if (isTextEstimated) {
+  if (isTextEstimated || turn.isSpeedEstimated) {
     tags.push({ key: "estimated", label: t("turnEstimated") });
   }
 
@@ -292,9 +301,11 @@ export const TurnStatsBar = memo(function TurnStatsBar({ turn, engine, t }: Turn
                 </div>
               </div>
             )}
-            {isTextEstimated && (
+            {(isTextEstimated || turn.isSpeedEstimated) && (
               <div className="t3p-popover-footer">
-                <span className="t3p-shortcut-note">{t("turnEstimatedNote")}</span>
+                <span className="t3p-shortcut-note">
+                  {t(isTextEstimated ? "turnEstimatedNote" : "turnSpeedEstimatedNote")}
+                </span>
               </div>
             )}
           </Popover.Content>

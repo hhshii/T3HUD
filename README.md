@@ -26,7 +26,7 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 ## Highlights
 
 - **Standard Decode TPS + exact post-turn usage.** Uses the Ollama / llama.cpp definition: output tokens divided by active decode time, excluding TTFT, tool execution, and the next-step TTFT after a tool. Live values estimate from streamed text or live `tokenUsage` deltas, and completed turns lock onto provider-reported `turnTokenUsage.outputTokens`. When idle with no active call, the panel displays persisted historical speed data instead of an empty state.
-- **Immediate, non-retroactive live chart.** Samples the trailing 1-second token rate every 250 ms over a fixed 60-second window (including streamed reasoning text and live `tokenUsage` output deltas). Tool execution intervals break the generation curve and render as shaded amber bands instead of pulling the line to zero; points are never backfilled or smoothed with future samples.
+- **Immediate, non-retroactive live chart.** Samples the trailing 1-second token rate every 250 ms over a fixed 60-second window (including streamed reasoning text and live `tokenUsage` output deltas). Tool execution intervals break the generation curve and render as shaded amber bands instead of pulling the line to zero; text points are never backfilled or smoothed with future samples. Tool arguments arrive in one piece, so they are spread back over the time spent writing them.
 - **Per-turn reply stats.** Appends a compact inline summary (`tok/s`, TTFT, input/output tokens, cache hit rate, duration) beside the native timestamp on each turn's final assistant reply, with a click-to-open breakdown popover (reasoning tokens, cache reads/writes, tool wait & calls, model, partial/subagent indicators). Toggleable independently in Settings alongside either display mode.
 - **Whole-session details.** Aggregates exact per-turn `turnTokenUsage` across the thread for total input/output tokens, cache reads/writes and hit rate, reasoning tokens, provider-ledger “other” usage, tool calls, duration, and cost. Current context occupancy comes from T3's `providerThreads[].contextUsage`, with post-compaction `afterTokenCount` taking precedence when newer.
 - **One-click Copy Session ID.** Injects **Copy Session ID** into the sidebar and chat-header thread context menus (backed by a read-only local cache of provider `nativeThreadRef` IDs), and adds a native-styled right-click menu in the chat canvas (main & side chat) and Thread Details panel to copy either the provider Session ID or T3 Thread ID without interfering with text selection, composer inputs, or native link/file menus.
@@ -36,10 +36,13 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 ## TPS Definition
 
 - **Decode TPS** = output tokens ÷ active decode time. TTFT and tool execution are excluded; time waiting for the first token of a model step after a tool is also excluded.
+- **Hidden reasoning.** When the provider reports reasoning tokens but never shows them, both those tokens and their time are left out, so the speed describes visible output only.
+- **Tool-only steps.** A step that only writes tool arguments never reveals its first token. Its wait is inferred from the median wait observed in the same turn, and the speed is marked with `~` when such steps are a material share.
 - **TTFT** = turn start to first output token.
 - **Live curve** = trailing 1-second token rate sampled every 250 ms, plotted on a fixed 60-second time window with linear interpolation and nice-number Y-axis ticks.
 - **Session totals** = sum of exact `turnTokenUsage` values across the thread. Cache and reasoning tokens are subsets and are never double-counted; `otherUsage` is reported separately.
-- **References:** Ollama `eval_count / eval_duration`, llama.cpp server `predicted_n / predicted_ms`, and T3 Code's `turnTokenUsage` / `ThreadTokenUsageSnapshot` contracts.
+- **Speed including TTFT** = output tokens ÷ (turn duration − tool execution). Shown in the per-turn breakdown.
+- **Comparing with other tools.** Decode TPS follows the local-inference convention: Ollama `eval_count / eval_duration`, llama.cpp `predicted_per_second`, and the inverse of vLLM's TPOT. OpenRouter and Artificial Analysis include the first-token wait in their speeds, so compare those with the “Incl. TTFT” figure instead. T3HUD measures from the client, so network time is included and results are close to, not identical to, engine-side numbers.
 
 ## Quick Start
 

@@ -129,6 +129,7 @@ export type TurnMetrics = TurnCore &
     | "displayTps"
     | "otherTokens"
     | "totalTokens"
+    | "decodeTokens"
     | "toolUses",
     number
   > &
@@ -139,7 +140,8 @@ export type TurnMetrics = TurnCore &
     | "ttftPending"
     | "toolExcluded"
     | "hasSubagents"
-    | "isPartialUsage",
+    | "isPartialUsage"
+    | "isSpeedEstimated",
     boolean
   > &
   Record<
@@ -171,6 +173,9 @@ export type HistoryTurnEntry = TurnCore & {
   reasoningTokens?: Num;
   otherTokens?: number;
   toolUses?: number;
+  /** Output tokens matching `decodeMs`: excludes reasoning that was never shown. */
+  decodeTokens?: number;
+  isSpeedEstimated?: boolean;
   completedAtMs: number;
 };
 export interface ThreadSessionIdentity {
@@ -202,7 +207,7 @@ export type SessionMetrics = Record<
     isPartial: boolean;
   };
 export type ModelLeaderboardEntry = { model: string; avgTtftMs: Num } & Record<
-  "turns" | "totalTokens" | "totalGenMs" | "totalTtftMs",
+  "turns" | "totalTokens" | "totalDecodeTokens" | "totalGenMs" | "totalTtftMs",
   number
 > &
   Record<"ttftCount" | "peakTps" | "lastSeenAtMs" | "avgTps", number>;

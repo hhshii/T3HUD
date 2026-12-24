@@ -37,7 +37,7 @@ const NON_NEG_USAGE_KEYS = split(
 );
 const POS_USAGE_KEYS = ["maxTokens", "autoCompactThreshold"];
 const HISTORY_EQ_KEYS = split(
-  "outputTokens genMs decodeMs toolWaitMs ttftMs decodeTps isEstimated inputTokens cachedInputTokens cacheCreationTokens reasoningTokens otherTokens toolUses",
+  "outputTokens genMs decodeMs toolWaitMs ttftMs decodeTps isEstimated inputTokens cachedInputTokens cacheCreationTokens reasoningTokens otherTokens toolUses decodeTokens isSpeedEstimated",
 ) as (keyof T.HistoryTurnEntry)[];
 const TOOL_TEXT_FIELDS: Record<string, string[]> = {
   command_execution: ["input"],
@@ -46,7 +46,8 @@ const TOOL_TEXT_FIELDS: Record<string, string[]> = {
   subagent: ["prompt"],
 };
 const CJK_RE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/g;
-const STORAGE_KEY = "t3code-tps:model-history:v1";
+// v2: speeds measured with per-step waits and hidden reasoning excluded; v1 entries are not comparable.
+const STORAGE_KEY = "t3code-tps:model-history:v2";
 const SESSION_ID_STORAGE_KEY = "t3code-tps:session-ids:v1";
 const MAX_HISTORY_TURNS = 200;
 const MAX_CACHED_SESSION_IDS = 500;
@@ -55,6 +56,9 @@ const SERIES_SAMPLE_MS = 250;
 const SERIES_WINDOW_MS = 60_000;
 const SERIES_MAX_POINTS = Math.floor(SERIES_WINDOW_MS / SERIES_SAMPLE_MS) + 2;
 const OUTPUT_TIME_RETENTION = 8192;
+const PARALLEL_TOOL_MS = 250;
+const MIN_REASONING_SPAN_MS = 250;
+const SPEED_ESTIMATE_SHARE = 0.1;
 
 type IntervalTuple = [number, number];
 type UsageBag = { nums: Record<string, number>; cost: T.SessionMetrics["cost"] };
@@ -111,7 +115,10 @@ const EMPTY_SESSION = Object.assign(
 ) as T.SessionMetrics;
 const emptySessionMetrics = (turns = 0): T.SessionMetrics => ({ ...EMPTY_SESSION, turns });
 const EMPTY_LB = Object.assign(
-  objOf("turns totalTokens totalGenMs totalTtftMs ttftCount peakTps lastSeenAtMs avgTps", 0),
+  objOf(
+    "turns totalTokens totalDecodeTokens totalGenMs totalTtftMs ttftCount peakTps lastSeenAtMs avgTps",
+    0,
+  ),
   { avgTtftMs: null },
 ) as Omit<T.ModelLeaderboardEntry, "model">;
 const EMPTY_HIST_TURN = Object.assign(
@@ -120,7 +127,7 @@ const EMPTY_HIST_TURN = Object.assign(
     "inputTokens cachedInputTokens cacheCreationTokens cacheHitRate reasoningTokens sparkBars",
     null,
   ),
-  objOf("isRunning waitingOnTool ttftPending hasSubagents isPartialUsage", false),
+  objOf("isRunning waitingOnTool ttftPending isSpeedEstimated hasSubagents isPartialUsage", false),
   { status: "completed", models: [] as string[] },
 );
 
@@ -141,7 +148,12 @@ const createTurn = (id: string, threadId: string, model: string | null, now: num
   firstSeen: now,
   updatedAt: now,
   samples: [] as Array<{ atMs: number; tokens: number }>,
+  /** When visible model text arrived. */
   outputTimes: [] as number[],
+  /** When provider usage counters advanced; these also cover output that is never shown. */
+  usageTimes: [] as number[],
+  /** Latest tool-call arguments, spread over the time spent generating them. */
+  toolBatch: null as { from: number; at: number; tokens: number } | null,
   ratePoints: [] as Array<{ atMs: number; tps: number; cum: number }>,
 });
 type TurnRecord = ReturnType<typeof createTurn>;
@@ -258,8 +270,7 @@ function lowerBound(arr: number[], target: number, strict = false): number {
   }
   return lo;
 }
-function insertOutputTime(turn: TurnRecord, atMs: number): void {
-  const t = turn.outputTimes;
+function insertTime(t: number[], atMs: number): void {
   if (!t.length || atMs > t[t.length - 1]) t.push(atMs);
   else if (atMs < t[t.length - 1]) {
     const i = lowerBound(t, atMs);
@@ -275,6 +286,43 @@ function trailingTokens(turn: TurnRecord, atMs: number): number {
     if (s.atMs <= atMs) tok += s.tokens;
   }
   return tok;
+}
+/** Extra marks let the caller add item start times to the streamed text times. */
+function textMarks(t: TurnRecord, starts: number[]): number[] {
+  return starts.length ? [...t.outputTimes, ...starts].sort((a, b) => a - b) : t.outputTimes;
+}
+/**
+ * Splits a turn into model steps separated by tool runs. Each step is `wait + decode`. The wait is
+ * exact when text shows up in the step. A step that only writes tool arguments never reveals its
+ * first token, so its wait is taken as the typical (median) wait observed in the same turn.
+ */
+function measureSteps(marks: number[], tools: IntervalTuple[], start: number, end: number) {
+  const waits: number[] = [];
+  const blind: number[] = [];
+  let decodeMs = 0;
+  let lo = start;
+  for (const [a, b] of tools) {
+    const f = marks[lowerBound(marks, lo)];
+    if (f !== undefined && f < a) {
+      waits.push(f - lo);
+      decodeMs += a - f;
+    } else if (a > lo) blind.push(a - lo);
+    lo = b;
+  }
+  const f = marks[lowerBound(marks, lo)];
+  const tailFirst = f !== undefined && f <= end ? f : null;
+  if (tailFirst !== null) {
+    waits.push(tailFirst - lo);
+    decodeMs += end - tailFirst;
+  }
+  waits.sort((a, b) => a - b);
+  const typicalWait = waits.length ? waits[(waits.length - 1) >> 1] : 0;
+  let blindMs = 0;
+  for (const len of blind) {
+    blindMs += len;
+    decodeMs += len - Math.min(len, typicalWait);
+  }
+  return { decodeMs, blindMs, typicalWait, tailStart: lo, tailFirst };
 }
 function refreshRatePoints(t: TurnRecord, now: number, createIfEmpty: boolean): void {
   const pts = t.ratePoints;
@@ -315,7 +363,7 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
   const end = run ? floor : (t.completedAt ?? t.updatedAt ?? floor);
   const wallMs = Math.max(0, end - start);
   const [toolIvs, starts]: [T.TimeInterval[], number[]] = [[], []];
-  let [actTools, toolUses] = [0, 0];
+  let [actTools, toolUses, reasoningMs] = [0, 0, 0];
   const liveFirst = typeof t.firstTok === "number";
   let firstTok = liveFirst ? t.firstTok : null;
   for (const it of items ?? []) {
@@ -324,7 +372,8 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
     if (s0 !== null && s0 >= start) {
       if ((isOut || it.isTool) && (!run || it.textLen > 0 || it.inTok > 0))
         firstTok = firstTok === null ? s0 : Math.min(firstTok, s0);
-      if (isOut && s0 <= end) starts.push(s0);
+      if (isOut && s0 <= end && (!run || it.textLen > 0)) starts.push(s0);
+      if (it.type === "reasoning") reasoningMs += Math.max(0, (it.completedAt ?? end) - s0);
     }
     if (!it.isTool) continue;
     toolUses += 1;
@@ -335,10 +384,19 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
     const te0 = it.completedAt ?? (act ? now : it.updatedAt);
     if (te0 !== null && te0 > ts0) toolIvs.push({ startMs: ts0, endMs: te0 });
   }
+  const reas = num(t.turnTokenUsage?.reasoningTokens) ?? num(t.tokenUsage?.reasoningOutputTokens);
+  const marks = textMarks(t, starts);
+  // Reasoning that was never shown happens before the first visible token, so its time is part of
+  // the wait. Its tokens must then leave the numerator too. Live usage updates do cover that time.
+  const reasoningTimed =
+    reasoningMs >= MIN_REASONING_SPAN_MS ||
+    (run && t.usageTimes.length > 0 && t.usageTimes[0] < (marks[0] ?? Infinity));
+  const hiddenTokens = reasoningTimed ? 0 : (reas ?? 0);
   if (firstTok !== null) {
     firstTok = clamp(firstTok, start, end);
     const dt = firstTok - start;
-    const exOut = fin(t.turnTokenUsage?.outputTokens) ?? fin(t.tokenUsage?.outputTokens) ?? 0;
+    const allOut = fin(t.turnTokenUsage?.outputTokens) ?? fin(t.tokenUsage?.outputTokens) ?? 0;
+    const exOut = Math.max(0, allOut - hiddenTokens);
     const tail = exOut / (Math.max(1, end - firstTok) / 1000);
     if (!liveFirst && !run && dt > 30_000 && (tail > 800 || dt > wallMs * 0.5)) firstTok = null;
   }
@@ -349,21 +407,19 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
   const rawGen = Math.max(0, wallMs - toolWaitMs);
   const tooShort = rawGen < 200 && wallMs >= 200;
   const genMs = tooShort ? wallMs : rawGen;
-  if (starts.length > 1) starts.sort((a, b) => a - b);
   let decodeMs: number | null = null;
+  let isSpeedEstimated = false;
   if (firstTok !== null) {
-    const mk = t.outputTimes.length ? t.outputTimes : starts;
-    let d = Math.max(0, end - firstTok);
-    for (let i = 0; i < tools.length; i++) {
-      const [a, b] = tools[i];
-      d -= Math.max(0, b - Math.max(a, firstTok));
-      if (b < firstTok || b >= end) continue;
-      const nxt = tools[i + 1]?.[0] ?? end;
-      const f = mk[lowerBound(mk, b, true)];
-      const fallback = run && i === tools.length - 1 ? Math.min(end, nxt) : b;
-      d -= Math.max(0, (f !== undefined && f <= nxt ? f : fallback) - b);
+    const steps = measureSteps(marks, tools, start, end);
+    decodeMs = steps.decodeMs;
+    if (steps.tailFirst === null) {
+      // No text after the last tool (or at all): fall back to usage updates, else to whole-gap rules.
+      const u = t.usageTimes[lowerBound(t.usageTimes, steps.tailStart)];
+      if (!tools.length) decodeMs += end - firstTok;
+      else if (!run) decodeMs += end - steps.tailStart;
+      else if (u !== undefined && u <= end) decodeMs += end - u;
     }
-    decodeMs = Math.max(0, d);
+    isSpeedEstimated = steps.blindMs > 0 && steps.blindMs >= decodeMs * SPEED_ESTIMATE_SHARE;
   }
   const exT = pos(t.turnTokenUsage?.outputTokens);
   const exL = pos(t.accExact) ?? fin(t.tokenUsage?.outputTokens);
@@ -379,7 +435,6 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
             ? [est, true, "textDeltaEstimate"]
             : [0, false, "none"];
   const u = t.turnTokenUsage;
-  const reas = num(u?.reasoningTokens) ?? num(t.tokenUsage?.reasoningOutputTokens);
   const rawIn = num(u?.inputTokens) ?? num(t.tokenUsage?.inputTokens);
   const inputTokens = rawIn !== null ? Math.round(rawIn) : null;
   const rawCached = num(u?.cachedInputTokens) ?? num(t.tokenUsage?.cachedInputTokens);
@@ -410,11 +465,13 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
       : [];
   const hasSubagents = Boolean(u?.hasSubagents);
   const isPartialUsage = u?.usageStatus === "partial" || u?.usageStatus === "unavailable";
+  const decodeTokens =
+    tokenSource === "textDeltaEstimate" ? out : Math.max(0, out - Math.min(out, hiddenTokens));
   const rate = (ms: number) => (ms >= 150 && out > 0 ? out / (ms / 1000) : 0);
   const genTps = rate(genMs);
   const decodeTps =
-    decodeMs !== null && out > 0 && (run || decodeMs >= 150)
-      ? out / ((run ? Math.max(decodeMs, 1000) : decodeMs) / 1000)
+    decodeMs !== null && decodeTokens > 0 && (run || decodeMs >= 150)
+      ? decodeTokens / ((run ? Math.max(decodeMs, 1000) : decodeMs) / 1000)
       : 0;
   const tps = decodeTps > 0 ? decodeTps : genTps;
   if (run) refreshRatePoints(t, end, t.samples.length > t.sHead);
@@ -482,6 +539,8 @@ function computeTurnMetrics(t: TurnRecord, items: Iterable<ItemRecord> | null, n
     models,
     isPartialUsage,
     isEstimated,
+    decodeTokens: Math.round(decodeTokens),
+    isSpeedEstimated: isSpeedEstimated && decodeTps > 0,
     tokenSource,
     wallMs,
     toolWaitMs,
@@ -572,6 +631,8 @@ function buildTurnMetricsFromHistory(e: T.HistoryTurnEntry): T.TurnMetrics {
     totalTokens,
     toolUses,
     isEstimated: Boolean(e.isEstimated),
+    decodeTokens: Math.round(num(e.decodeTokens) ?? out),
+    isSpeedEstimated: Boolean(e.isSpeedEstimated),
     tokenSource: e.isEstimated ? "textDeltaEstimate" : "turnTokenUsage",
     wallMs,
     toolWaitMs,
@@ -843,7 +904,7 @@ export class TpsStore implements T.TpsStoreLike {
     const entry = {
       ...pick(
         m,
-        "turnId threadId model outputTokens genMs decodeMs wallMs toolWaitMs ttftMs isEstimated inputTokens cachedInputTokens cacheCreationTokens reasoningTokens otherTokens toolUses",
+        "turnId threadId model outputTokens genMs decodeMs wallMs toolWaitMs ttftMs isEstimated inputTokens cachedInputTokens cacheCreationTokens reasoningTokens otherTokens toolUses decodeTokens isSpeedEstimated",
       ),
       genTps: round(m.genTps, 2),
       decodeTps: round(m.decodeTps, 2),
@@ -917,7 +978,7 @@ export class TpsStore implements T.TpsStoreLike {
           const [obs, delta] = [ts(updAt) ?? now, t.accExact - t.sampled];
           if (delta > 0) this._addTokens(s, t, delta, obs, obs, "exact");
           else if (t.firstTok === null)
-            insertOutputTime(t, (t.firstTok = clamp(obs, t.startedAt ?? -Infinity, now)));
+            insertTime(t.usageTimes, (t.firstTok = clamp(obs, t.startedAt ?? -Infinity, now)));
         }
       }
       t.tokenUsage = raw.tokenUsage;
@@ -1002,11 +1063,13 @@ export class TpsStore implements T.TpsStoreLike {
       s.msgToTurn.set(id, nextTid);
     }
     const turn = s.turns.get(nextTid ?? "") ?? null;
-    const delta = nextText - prevText + (nextIn - prevIn);
-    if (turn && isRun(turn.status) && delta > 0) {
+    const [textDelta, inDelta] = [nextText - prevText, nextIn - prevIn];
+    if (turn && isRun(turn.status)) {
       const t0 = rec.updatedAt ?? rec.completedAt ?? rec.startedAt;
       const at = t0 ?? (snap ? turn.startedAt : null) ?? this.now();
-      this._addTokens(s, turn, delta, at, rec.startedAt ?? at, snap ? "snap" : "");
+      const from = rec.startedAt ?? at;
+      if (textDelta > 0) this._addTokens(s, turn, textDelta, at, from, snap ? "snap" : "");
+      if (inDelta > 0) this._addToolInput(s, turn, inDelta, at, from, snap);
     }
     s.version += 1;
   }
@@ -1034,7 +1097,7 @@ export class TpsStore implements T.TpsStoreLike {
     t.firstTok = t.firstTok === null ? fAt : Math.min(t.firstTok, fAt);
     if (mode !== "exact") t.est += est;
     t.sampled += est;
-    insertOutputTime(t, at);
+    insertTime(mode === "exact" ? t.usageTimes : t.outputTimes, at);
     if (!snap) {
       t.lastSample = at;
       t.samples.push({ atMs: at, tokens: est });
@@ -1044,6 +1107,75 @@ export class TpsStore implements T.TpsStoreLike {
       t.sHead += 1;
     if (t.sHead > 64 && t.sHead * 2 >= t.samples.length)
       [t.samples, t.sHead] = [t.samples.slice(t.sHead), 0];
+    t.updatedAt = s.updatedAt = at;
+    t.cachedMetrics = null;
+    s.version += 1;
+  }
+  /**
+   * Tool arguments arrive in one piece when the call is issued. Spread them back over the time the
+   * model spent writing them, otherwise a large edit shows up as a one-second burst.
+   */
+  private _addToolInput(
+    s: ThreadState,
+    t: TurnRecord,
+    est: number,
+    at0: number,
+    issued0: number,
+    snap: boolean,
+  ): void {
+    const now = this.now();
+    const start = t.startedAt ?? t.firstSeen;
+    const at = clamp(at0, start, Math.max(start, now));
+    const issued = clamp(issued0, start, at);
+    t.firstTok = t.firstTok === null ? issued : Math.min(t.firstTok, issued);
+    t.est += est;
+    t.sampled += est;
+    const prev = t.toolBatch;
+    const last = t.lastSample ?? -Infinity;
+    let batch: typeof prev = null;
+    if (prev && last === prev.at && Math.abs(issued - prev.at) <= PARALLEL_TOOL_MS) {
+      // Parallel calls come from one step: respread their combined arguments.
+      batch = { from: prev.from, at: Math.max(prev.at, issued), tokens: prev.tokens + est };
+    } else if (issued > last) {
+      const toolIvs: T.TimeInterval[] = [];
+      const starts: number[] = [];
+      for (const it of s.itemsByTurn.get(t.id)?.values() ?? []) {
+        if (it.startedAt === null) continue;
+        if (it.isTool && it.completedAt !== null && it.completedAt <= issued)
+          toolIvs.push({ startMs: it.startedAt, endMs: it.completedAt });
+        else if (it.type && MODEL_OUT_TYPES.has(it.type) && it.textLen > 0)
+          if (it.startedAt >= start) starts.push(it.startedAt);
+      }
+      const tools = mergeIntervals(toolIvs, start, issued);
+      const stepStart = tools[tools.length - 1]?.[1] ?? start;
+      let from = last;
+      if (last < stepStart || !Number.isFinite(last)) {
+        const { typicalWait } = measureSteps(textMarks(t, starts), tools, start, issued);
+        from = stepStart + Math.min(typicalWait, (issued - stepStart) / 2);
+      }
+      batch = { from, at: issued, tokens: est };
+    }
+    if (batch && !snap) {
+      const { from, at: to, tokens } = batch;
+      const pts = t.ratePoints;
+      while (t.samples.length > t.sHead && t.samples[t.samples.length - 1].atMs > from)
+        t.samples.pop();
+      while (pts.length && pts[pts.length - 1].atMs > from) pts.pop();
+      const total = Math.max(Math.round(t.est), Math.round(t.accExact));
+      refreshRatePoints(t, from, true);
+      if (pts.length) pts[pts.length - 1].cum = Math.max(0, Math.round(total - tokens));
+      const n = Math.max(1, Math.round((to - from) / SERIES_SAMPLE_MS));
+      for (let i = 1; i <= n; i++) {
+        const x = from + ((to - from) * i) / n;
+        t.samples.push({ atMs: x, tokens: tokens / n });
+        const tps = round(trailingTokens(t, x) / (ROLLING_WINDOW_MS / 1000), 1);
+        pts.push({ atMs: x, tps, cum: Math.max(0, Math.round(total - tokens * (1 - i / n))) });
+        t.peakTps = Math.max(t.peakTps, tps);
+      }
+      t.toolBatch = batch;
+      t.lastSample = to;
+      refreshRatePoints(t, Math.max(at, to), true);
+    }
     t.updatedAt = s.updatedAt = at;
     t.cachedMetrics = null;
     s.version += 1;
@@ -1300,10 +1432,12 @@ export class TpsStore implements T.TpsStoreLike {
     for (const e of this.history) {
       const tps = historyEntryTps(e);
       if (!e?.model || tps <= 0) continue;
-      const ms = (fin(e.decodeMs) ?? 0) >= 150 ? e.decodeMs! : e.genMs;
+      const decoded = (fin(e.decodeMs) ?? 0) >= 150 && pos(e.decodeTps) !== null;
+      const ms = decoded ? e.decodeMs! : e.genMs;
       const a = getOrSet(byModel, e.model, () => ({ model: e.model, ...EMPTY_LB }));
       a.turns += 1;
       a.totalTokens += e.outputTokens || 0;
+      a.totalDecodeTokens += (decoded ? num(e.decodeTokens) : null) ?? (e.outputTokens || 0);
       a.totalGenMs += ms || 0;
       const ttft = fin(e.ttftMs);
       if (ttft !== null) [a.totalTtftMs, a.ttftCount] = [a.totalTtftMs + ttft, a.ttftCount + 1];
@@ -1312,7 +1446,7 @@ export class TpsStore implements T.TpsStoreLike {
     }
     const list = [...byModel.values()];
     for (const a of list) {
-      a.avgTps = a.totalGenMs > 0 ? a.totalTokens / (a.totalGenMs / 1000) : 0;
+      a.avgTps = a.totalGenMs > 0 ? a.totalDecodeTokens / (a.totalGenMs / 1000) : 0;
       a.avgTtftMs = a.ttftCount > 0 ? a.totalTtftMs / a.ttftCount : null;
     }
     list.sort((a, b) => b.avgTps - a.avgTps);

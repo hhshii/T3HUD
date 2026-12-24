@@ -48,7 +48,8 @@ const ENTRIES = {
   turnStatsAria: "Turn statistics|本轮统计|本輪統計|ターン統計|턴 통계",
   turnCacheShort: "{rate}% cache|命中 {rate}%|命中 {rate}%|キャッシュ {rate}%|캐시 {rate}%",
   turnStatsTitle: "Turn Details|本轮详情|本輪詳情|ターン詳細|턴 상세",
-  turnSpeed: "Speed|生成速度|生成速度|生成速度|생성 속도",
+  turnSpeed: "Decode speed|解码速度|解碼速度|デコード速度|디코드 속도",
+  turnEndToEndSpeed: "Incl. TTFT|含首字等待|含首字等待|初回待ち込み|첫 토큰 포함",
   turnTtft: "TTFT|首字延迟|首字延遲|初回応答|첫 토큰",
   turnDuration: "Duration|总耗时|總耗時|合計時間|총 소요",
   turnDecodeDuration: "Decode|生成耗时|生成耗時|生成時間|생성 시간",
@@ -64,6 +65,8 @@ const ENTRIES = {
   turnEstimated: "Estimated|估算|估算|推定|추정",
   turnEstimatedNote:
     "Output tokens estimated from streamed text|输出 Token 根据流式文本估算|輸出 Token 依據串流文字估算|出力トークンはストリームから推定|출력 토큰은 스트림 텍스트로 추정됨",
+  turnSpeedEstimatedNote:
+    "Speed estimated: some steps only wrote tool arguments, so their wait is inferred|速度为估算：部分步骤只生成了工具参数，其等待时间为推算值|速度為估算：部分步驟只產生工具參數，其等待時間為推算值|速度は推定：ツール引数のみのステップは待ち時間を推測しています|속도는 추정치: 도구 인자만 생성한 단계의 대기 시간은 추론값입니다",
   turnStatusRunning: "Running|生成中|生成中|実行中|실행 중",
   turnStatusInterrupted: "Interrupted|已中断|已中斷|中断|중단됨",
   turnStatusFailed: "Failed|失败|失敗|失敗|실패",
