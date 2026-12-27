@@ -1,157 +1,104 @@
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
-import * as Popover from "@radix-ui/react-popover";
-import { Settings2, Trash2 } from "lucide-react";
-import type { HudMode, LocalePreference } from "../core/types.ts";
-import type { ModelLeaderboardEntry, TranslatorFn } from "../core/types.ts";
-import { LOCALE_OPTIONS, type MessageKey } from "./i18n.ts";
+import { h, type ComponentChildren, type ComponentProps } from "preact";
+import { useState } from "preact/hooks";
+import type { Hud } from "./App.tsx";
+import { Icon } from "./EcgIcon.tsx";
+import { LOCALE_OPTIONS } from "./i18n.ts";
 
-export interface SettingsSharedProps {
-  hudMode: HudMode;
-  onSelectHudMode: (mode: HudMode) => void;
-  showTurnStats: boolean;
-  onToggleShowTurnStats: (enabled: boolean) => void;
-  localePref: LocalePreference;
-  detectedLocale: string;
-  onSelectLocale: (pref: LocalePreference) => void;
-  leaderboard: ModelLeaderboardEntry[];
-  onClearHistory: () => void;
-  t: TranslatorFn<MessageKey>;
+export const surface =
+  "rounded-xl bg-popover text-popover-foreground shadow-xl ring-1 ring-border outline-none";
+export const buttonStyle = "t3p-btn text-muted-foreground cursor-pointer rounded-md";
+export const tagStyle = "t3p-tag rounded-full px-1.5 py-0.5 bg-foreground/10";
+const row = "flex items-center justify-between gap-2";
+export const box = (cls: string, ...c: ComponentChildren[]) => h("div", { class: cls }, ...c);
+const between = (...c: ComponentChildren[]) => box(row, ...c);
+const sec = "px-3 py-2 border-b border-border";
+const field = "bg-muted ring-1 ring-border rounded-md px-2 h-7 cursor-pointer";
+const primary =
+  "bg-foreground text-background rounded-md h-6 px-2.5 cursor-pointer disabled:cursor-default disabled:opacity-60";
+const panelCls = `${surface} t3p-popover w-72 overflow-auto text-left font-sans`;
+const stop = (e: Event) => e.stopPropagation();
+let seq = 0;
+export const useDomId = () => useState(() => `t3p-${++seq}`)[0];
+
+type PanelProps = ComponentProps<"button"> & { content: () => ComponentChildren };
+export function Panel({ content, children, ...btn }: PanelProps) {
+  const id = useDomId();
+  const [open, setOpen] = useState(false);
+  const onToggle = (e: ToggleEvent) => setOpen(e.newState === "open");
+  const dlg = { id, class: panelCls, role: "dialog" as const, "aria-label": btn.title };
+  const trig = { type: "button", onClick: stop, "aria-haspopup": "dialog" } as const;
+  return [
+    h("button", { ...btn, ...trig, popovertarget: id }, children),
+    h("div", { ...dlg, popover: "auto", onToggle, onClick: stop }, open && content()),
+  ];
 }
 
-export interface SettingsPopoverProps extends SettingsSharedProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  trigger?: ReactNode;
-  side?: "top" | "right" | "bottom" | "left";
-  align?: "start" | "center" | "end";
-  formatTps: (tps: number) => string;
-  formatTtft: (ms: number | null | undefined) => string;
-}
-
-export function SettingsPopover(props: SettingsPopoverProps) {
-  const { open, onOpenChange, trigger, side = "left", align = "end", hudMode, localePref } = props;
-  const { showTurnStats, detectedLocale, leaderboard, onClearHistory, t, formatTps, formatTtft } =
-    props;
-  const [{ mode, locale, turnStats }, setDraft] = useState({
-    mode: hudMode,
-    locale: localePref,
-    turnStats: showTurnStats,
-  });
-  useEffect(() => {
-    if (open) setDraft({ mode: hudMode, locale: localePref, turnStats: showTurnStats });
-  }, [open, hudMode, localePref, showTurnStats]);
-  const dirty = mode !== hudMode || locale !== localePref || turnStats !== showTurnStats;
-  const save = () => {
-    if (locale !== localePref) props.onSelectLocale(locale);
-    if (mode !== hudMode) props.onSelectHudMode(mode);
-    if (turnStats !== showTurnStats) props.onToggleShowTurnStats(turnStats);
-    onOpenChange(false);
+function SettingsForm({ host, t, store, engine }: Hud) {
+  const [mode, setMode] = useState<string>(host.getHudMode);
+  const [locale, setLocale] = useState(host.getLocalePreference);
+  const [stats, setStats] = useState(host.getShowTurnStats);
+  const [, bump] = useState(0);
+  const dirty =
+    mode !== host.getHudMode() ||
+    locale !== host.getLocalePreference() ||
+    stats !== host.getShowTurnStats();
+  const save = (e: Event) => {
+    if (e.currentTarget instanceof Element)
+      e.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+    host.setLocalePreference(locale);
+    host.setShowTurnStats(stats);
+    host.setHudMode(mode);
   };
-  const set = (k: "mode" | "locale") => (e: ChangeEvent<HTMLSelectElement>) =>
-    setDraft((d) => ({ ...d, [k]: e.target.value }));
-  const popProps = { side, align, sideOffset: 8, collisionPadding: 12, className: "t3p-popover" };
-  const modeRow = (
-    <div className="t3p-popover-section t3p-row-between">
-      <label className="t3p-field-label" htmlFor="t3p-mode-select">
-        {t("displayMode")}
-      </label>
-      <select id="t3p-mode-select" className="t3p-select" value={mode} onChange={set("mode")}>
-        <option value="thread-details">{t("modeThreadDetails")}</option>
-        <option value="model-inline">{t("modeModelInline")}</option>
-      </select>
-    </div>
-  );
-  const turnStatsRow = (
-    <div className="t3p-popover-section t3p-row-between">
-      <label className="t3p-field-label" htmlFor="t3p-turn-stats-switch">
-        {t("turnStatsToggle")}
-      </label>
-      <button
-        id="t3p-turn-stats-switch"
-        type="button"
-        role="switch"
-        aria-checked={turnStats}
-        className={`t3p-switch${turnStats ? " is-checked" : ""}`}
-        onClick={() => setDraft((d) => ({ ...d, turnStats: !d.turnStats }))}
-      >
-        <span className="t3p-switch-thumb" aria-hidden="true" />
-      </button>
-    </div>
-  );
-  const localeRow = (
-    <div className="t3p-popover-section t3p-row-between">
-      <label className="t3p-field-label" htmlFor="t3p-locale-select">
-        {t("language")}
-      </label>
-      <select id="t3p-locale-select" className="t3p-select" value={locale} onChange={set("locale")}>
-        {LOCALE_OPTIONS.map((o) => {
-          const lbl = o.labelKey ? t(o.labelKey, { locale: detectedLocale }) : o.label;
-          return (
-            <option key={o.value} value={o.value}>
-              {lbl}
-            </option>
-          );
-        })}
-      </select>
-    </div>
-  );
-  const clearBtn = (
-    <button type="button" className="t3p-ghost-btn" onClick={onClearHistory} title={t("clear")}>
-      <Trash2 className="t3p-icon-xs" />
-      <span>{t("clear")}</span>
-    </button>
-  );
-  const historyRows = leaderboard?.slice(0, 4).map((m) => {
-    const meta =
-      m.avgTtftMs !== null
-        ? t("turnsMeta", { turns: m.turns, ttft: formatTtft(m.avgTtftMs) })
-        : t("turnsMetaNoTtft", { turns: m.turns });
-    return (
-      <div key={m.model} className="t3p-history-row">
-        <div className="t3p-history-left">
-          <span className="t3p-history-model" title={m.model}>
-            {m.model}
-          </span>
-          <span className="t3p-history-meta t3p-mono">{meta}</span>
-        </div>
-        <span className="t3p-history-tps t3p-mono">{formatTps(m.avgTps)} tok/s</span>
-      </div>
-    );
+  const label = (name: string, ctrl: ComponentChildren) =>
+    h("label", { class: `${row} ${sec}` }, name, ctrl);
+  const sel = (value: string, set: (s: string) => void, opts: Record<string, string>) => {
+    const onChange = (e: Event) => set((e.currentTarget as HTMLSelectElement).value);
+    const options = Object.entries(opts).map(([v, c]) => h("option", { value: v }, c));
+    return h("select", { class: field, style: { minWidth: "120px" }, value, onChange }, options);
+  };
+  const modes = { "thread-details": t("modeThreadDetails"), "model-inline": t("modeModelInline") };
+  const locales = { auto: t("followT3", { locale: host.getDetectedLocale() }), ...LOCALE_OPTIONS };
+  const sw = { role: "switch", type: "checkbox", checked: stats } as const;
+  const track = "t3p-switch appearance-none w-8 rounded-full cursor-pointer";
+  const toggle = h("input", { ...sw, class: track, onChange: () => setStats(!stats) });
+  const models = store.getModelLeaderboard().slice(0, 4);
+  const entries = models.map(({ avgTtftMs, avgTps, model, turns }) => {
+    const k = avgTtftMs === null ? "sessionTurns" : "turnsMeta";
+    const meta = t(k, { turns, ttft: engine.formatTtft(avgTtftMs) });
+    const name = h("span", { class: "truncate", title: model }, model);
+    const info = box("flex flex-col min-w-0", name, h("small", null, meta));
+    const rate = h("strong", { class: "font-mono shrink-0" }, `${engine.formatTps(avgTps)} tok/s`);
+    return box(`${row} bg-muted rounded-md px-2 py-1.5`, info, rate);
   });
-  return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
-      {trigger && <Popover.Trigger asChild>{trigger}</Popover.Trigger>}
-      <Popover.Portal>
-        <Popover.Content {...popProps} onOpenAutoFocus={(e) => e.preventDefault()}>
-          <div className="t3p-popover-header">
-            <div className="t3p-popover-header-top">
-              <div className="t3p-popover-title-row">
-                <Settings2 className="t3p-icon-sm" />
-                <span className="t3p-popover-title">{t("settings")}</span>
-              </div>
-              <button type="button" className="t3p-save-btn" disabled={!dirty} onClick={save}>
-                {t("save")}
-              </button>
-            </div>
-            <span className="t3p-popover-sub">{t("settingsDesc")}</span>
-          </div>
-          {modeRow}
-          {turnStatsRow}
-          {localeRow}
-          {leaderboard?.length > 0 && (
-            <div className="t3p-popover-section">
-              <div className="t3p-row-between t3p-section-head">
-                <span className="t3p-field-label">{t("modelHistory")}</span>
-                {clearBtn}
-              </div>
-              <div className="t3p-history-list">{historyRows}</div>
-            </div>
-          )}
-          <div className="t3p-popover-footer">
-            <span className="t3p-shortcut-note">{t("shortcutHint")}</span>
-          </div>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
+  const onClear = () => {
+    store.clearHistory();
+    bump(store.getHistoryVersion());
+  };
+  const clearStyle = `${buttonStyle} inline-flex items-center gap-1 px-1`;
+  const clearProps = { type: "button", class: clearStyle, onClick: onClear } as const;
+  const clearBtn = h("button", clearProps, h(Icon, { name: "trash", size: 12 }), t("clear"));
+  const saveProps = { type: "button", class: primary, disabled: !dirty, onClick: save } as const;
+  const saveBtn = h("button", saveProps, t("save"));
+  const desc = h("span", { class: "text-muted-foreground" }, t("settingsDesc"));
+  const hist =
+    !!models.length &&
+    box(`${sec} flex flex-col gap-1`, between(t("modelHistory"), clearBtn), entries);
+  return [
+    box(sec, between(h("strong", null, t("settings")), saveBtn), desc),
+    label(t("displayMode"), sel(mode, setMode, modes)),
+    label(t("turnStatsToggle"), toggle),
+    label(t("language"), sel(locale, setLocale, locales)),
+    hist,
+    h("footer", { class: "px-3 py-2 text-muted-foreground" }, t("shortcutHint")),
+  ];
+}
+
+export function Settings({ children, ...hud }: Hud & { children?: ComponentChildren }) {
+  const inline = hud.host.getHudMode() === "model-inline";
+  const title = hud.t(inline ? "inlineTooltip" : "settings");
+  const badge = "t3p-inline-badge gap-1 font-mono px-1.5 h-6 whitespace-nowrap justify-end";
+  const cls = `${buttonStyle} t3p-settings inline-flex items-center ${children ? (inline ? badge : "size-6 justify-center shrink-0") : "fixed right-4 bottom-4"}`;
+  const style = inline && children ? { width: "calc(12ch + 26px)" } : undefined;
+  const btn = { title, "aria-label": title, class: cls, style, tabIndex: children ? 0 : -1 };
+  return h(Panel, { ...btn, content: () => h(SettingsForm, hud) }, children);
 }

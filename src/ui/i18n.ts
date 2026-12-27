@@ -1,4 +1,3 @@
-const LOCALES = ["en", "zh", "zh-TW", "ja", "ko"] as const;
 const ENTRIES = {
   title: "TPS|TPS|TPS|TPS|TPS",
   settings: "Settings|设置|設定|設定|설정",
@@ -19,7 +18,6 @@ const ENTRIES = {
   outputLabel: "{tokens} tok|输出 {tokens}|輸出 {tokens}|出力 {tokens}|출력 {tokens}",
   turnsMeta:
     "{turns} turns · TTFT {ttft}|{turns} 轮 · TTFT {ttft}|{turns} 輪 · TTFT {ttft}|{turns} ターン · TTFT {ttft}|{turns} 턴 · TTFT {ttft}",
-  turnsMetaNoTtft: "{turns} turns|{turns} 轮|{turns} 輪|{turns} ターン|{turns} 턴",
   shortcutHint:
     "Option+T opens settings anytime|任意界面按 Option+T 可打开设置|任意畫面按 Option+T 可開啟設定|Option+T でいつでも設定を開けます|Option+T로 언제든 설정 열기",
   inlineTooltip:
@@ -83,23 +81,17 @@ const ENTRIES = {
 } as const;
 
 export type MessageKey = keyof typeof ENTRIES;
-export interface LocaleOption {
-  value: string;
-  label?: string;
-  labelKey?: MessageKey;
-}
-export const LOCALE_OPTIONS: readonly LocaleOption[] = [
-  { value: "auto", labelKey: "followT3" },
-  ...(["zh:简体中文", "zh-TW:繁體中文", "en:English", "ja:日本語", "ko:한국어"] as const).map(
-    (s) => {
-      const [value, label] = s.split(":");
-      return { value, label };
-    },
-  ),
-];
+export const LOCALE_OPTIONS = {
+  en: "English",
+  zh: "简体中文",
+  "zh-TW": "繁體中文",
+  ja: "日本語",
+  ko: "한국어",
+};
+const columns = Object.entries(ENTRIES).map(([key, values]) => [key, values.split("|")] as const);
 export const MESSAGES = Object.fromEntries(
-  LOCALES.map((loc, idx) => [
+  Object.keys(LOCALE_OPTIONS).map((loc, i) => [
     loc,
-    Object.fromEntries(Object.entries(ENTRIES).map(([k, v]) => [k, v.split("|")[idx]])),
+    Object.fromEntries(columns.map(([key, text]) => [key, text[i]])),
   ]),
 ) as Record<string, Record<MessageKey, string>>;

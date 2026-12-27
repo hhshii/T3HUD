@@ -1,42 +1,74 @@
-// Shared RPC frame helpers. Bundled into both the plugin host and the TPS engine.
 import type { RpcMessage } from "./types.ts";
 
-export type PlainObject = Record<string, unknown>;
-
+export type PlainObject = RpcMessage;
 export const isPlainObject = (v: unknown): v is PlainObject =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-export const safeCall = <R>(fn: () => R): R | undefined => {
+  v !== null && typeof v === "object" && !Array.isArray(v);
+export function safeCall<R>(fn: () => R): R | undefined {
   try {
     return fn();
   } catch {
     return undefined;
   }
-};
+}
 
-/** Replaces compact numeric IDs with entries from the frame's `ids` table, in place and at most once. */
+const decoded = Symbol.for("T3HUD.decodedIds");
 export function decodeCompactIds<F>(frame: F): F {
-  if (!isPlainObject(frame) || frame.__t3IdsDecoded || !Array.isArray(frame.ids)) return frame;
-  const tbl = frame.ids;
-  const id = (v: unknown) => (typeof v === "number" && v >= 0 && v < tbl.length ? tbl[v] : v);
-  const walk = (o: PlainObject) => {
-    for (const [k, v] of Object.entries(o)) {
-      if (typeof v === "number" && (k === "id" || k.endsWith("Id"))) o[k] = id(v);
-      else if (Array.isArray(v) && k.endsWith("Ids")) v.forEach((x, i) => void (v[i] = id(x)));
+  if (!isPlainObject(frame) || !Array.isArray(frame.ids) || decoded in frame) return frame;
+  const ids: unknown[] = frame.ids;
+  const dec = (x: unknown) =>
+    typeof x === "number" && Number.isInteger(x) && typeof ids[x] === "string" ? ids[x] : x;
+  const visit = (row: PlainObject) => {
+    for (const k in row) {
+      const v = row[k];
+      if (k === "id" || k.endsWith("Id")) row[k] = dec(v);
+      else if (k.endsWith("Ids") && Array.isArray(v)) row[k] = v.map(dec);
       else if ((k === "item" || k === "payload" || k === "nativeThreadRef") && isPlainObject(v))
-        walk(v);
+        visit(v);
     }
   };
-  for (const v of Object.values(isPlainObject(frame.projection) ? frame.projection : frame))
-    for (const el of Array.isArray(v) ? v : [v]) if (isPlainObject(el)) walk(el);
-  (frame as PlainObject).__t3IdsDecoded = true;
-  return frame;
+  const root = isPlainObject(frame.projection) ? frame.projection : frame;
+  visit(root);
+  for (const k in root) {
+    const v = root[k];
+    if (isPlainObject(v)) visit(v);
+    else if (k !== "ids" && Array.isArray(v)) for (const r of v) if (isPlainObject(r)) visit(r);
+  }
+  return Object.defineProperty(frame, decoded, { value: true });
 }
+
+const requestType =
+  /^(?:orchestration\.(?:getThreadProjection|subscribeThread)|peerLinks\.subscribeThread)$/;
+export function threadRequest({ _tag, tag, payload }: RpcMessage) {
+  if (_tag !== "Request" || typeof tag !== "string" || !requestType.test(tag)) return null;
+  return isPlainObject(payload) && typeof payload.threadId === "string" ? payload.threadId : null;
+}
+export const rpcValues = (m: RpcMessage): unknown[] =>
+  m._tag === "Chunk" && Array.isArray(m.values)
+    ? m.values
+    : m._tag === "Exit" && isPlainObject(m.exit) && m.exit._tag === "Success"
+      ? [m.exit.value]
+      : [];
 
 export function parseJsonMessages(raw: string): RpcMessage[] {
   if (typeof raw !== "string" || raw.length < 2) return [];
-  const s = raw.charCodeAt(0) <= 32 ? raw.trim() : raw;
-  if (s.charCodeAt(0) !== 123 && s.charCodeAt(0) !== 91) return [];
-  const p = safeCall<unknown>(() => JSON.parse(s));
-  return p === undefined ? [] : Array.isArray(p) ? (p as RpcMessage[]) : [p as RpcMessage];
+  const p: unknown = safeCall(() => JSON.parse(raw));
+  const list = Array.isArray(p) ? p.filter(isPlainObject) : isPlainObject(p) ? [p] : [];
+  if (raw.includes('"ids"')) for (const m of list) rpcValues(m).forEach(decodeCompactIds);
+  return list;
+}
+
+export function channel<A extends unknown[]>() {
+  const listeners = new Set<(...args: A) => void>();
+  return {
+    get active() {
+      return listeners.size > 0;
+    },
+    on(listener: (...args: A) => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    emit(...args: A) {
+      for (const listener of listeners) safeCall(() => listener(...args));
+    },
+  };
 }

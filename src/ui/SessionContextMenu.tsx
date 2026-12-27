@@ -1,562 +1,183 @@
-import { Check, Copy, Hash } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import type { TpsStoreLike, TranslatorFn } from "../core/types.ts";
-import type { MessageKey } from "./i18n.ts";
+import { debounce } from "es-toolkit/function/debounce";
+import { safeCall } from "../core/rpc.ts";
+import { h, render } from "preact";
+import type { Hud } from "./App.tsx";
+import { Icon } from "./EcgIcon.tsx";
+import { surface } from "./SettingsPopover.tsx";
 
-const TAIL_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SIDEBAR_ITEM_SEL = "[data-thread-item]";
-const CHAT_HEADER_SEL = "[data-chat-header]";
-const TITLE_CHEVRON_SEL = "[data-thread-title-chevron]";
-const DETAILS_SEL = "[data-thread-details-card], [data-thread-details-panel]";
-const HUD_DETAILS_SEL = ".t3p-details-host";
-const CHAT_SURFACE_SEL = "[data-chat-canvas], [data-chat-column], [data-side-chat-pane]";
-const EDITABLE_TARGET_SEL =
-  'input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [data-chat-composer-form], [data-chat-composer-surface]';
-const NATIVE_MENU_SEL = '[data-context-menu="true"]';
-const COPY_SUBMENU_LABEL_RE = /^(copy|复制|複製|コピー|복사)$/i;
-const NATIVE_CTX_TTL_MS = 1800;
-const TOAST_TTL_MS = 1800;
+const EDITABLE =
+  'input,textarea,select,[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],[data-chat-composer-form],[data-chat-composer-surface]';
+const SURFACE =
+  "[data-thread-details-card],[data-thread-details-panel],[data-chat-canvas],[data-chat-column],[data-side-chat-pane]";
+const MENU = '[data-context-menu="true"][data-level="0"]';
+const COPY = /^(copy|复制|複製|コピー|복사)$/i;
+const tailId = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const attr = (el: Element, name: string) => el.closest(`[${name}]`)?.getAttribute(name)?.trim();
+export const isEditableContextTarget = (target: Element | null) => !!target?.closest(EDITABLE);
 
-export function parseThreadIdAttr(raw: string | null | undefined): string | null {
-  const s = typeof raw === "string" ? raw.trim() : "";
-  if (!s) return null;
-  const tailUuid = s.match(TAIL_UUID_RE)?.[0];
-  if (tailUuid) return tailUuid;
-  const idx = s.lastIndexOf(":");
-  if (idx >= 0) {
-    const rest = s.slice(idx + 1).trim();
-    if (rest) return rest;
-  }
-  return s;
+export function parseThreadIdAttr(raw?: string | null) {
+  const v = raw?.trim();
+  return v?.match(tailId)?.[0] || v?.split(":").at(-1)?.trim() || v || null;
 }
-
-export function formatShortId(id: string | null | undefined): string {
-  const s = typeof id === "string" ? id.trim() : "";
-  if (!s) return "";
-  return s.length <= 12 ? s : `${s.slice(0, 8)}…`;
+export function resolveSurfaceThreadId(el: Element, fallback: string | null) {
+  const pane = attr(el, "data-side-chat-pane");
+  if (pane && pane !== "true") return parseThreadIdAttr(pane);
+  const key = attr(el, "data-workspace-focus-key");
+  return (key?.startsWith("details:") && parseThreadIdAttr(key.slice(8))) || fallback;
 }
+export const formatShortId = (id?: string | null) => {
+  const v = id?.trim() ?? "";
+  return v.length > 12 ? `${v.slice(0, 8)}…` : v;
+};
 
-export async function copyTextToClipboard(text: string): Promise<boolean> {
+export async function copyTextToClipboard(text: string) {
   if (!text) return false;
   try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
+    await navigator.clipboard.writeText(text);
+    return true;
   } catch {
-    // Fall through to execCommand fallback
+    if (typeof document === "undefined" || !document.body) return false;
   }
-  if (typeof document === "undefined" || !document.body) return false;
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.setAttribute("readonly", "");
-  ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none;";
-  document.body.appendChild(ta);
-  try {
-    ta.focus();
-    ta.select();
+  const focused = document.activeElement;
+  const el = document.createElement("textarea");
+  Object.assign(el, { value: text, readOnly: true, className: "sr-only" });
+  document.body.append(el);
+  const copied = safeCall(() => {
+    el.select();
     return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    ta.remove();
-  }
+  });
+  el.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  return copied ?? false;
 }
 
-export function isEditableContextTarget(el: Element | null): boolean {
-  return Boolean(el?.closest(EDITABLE_TARGET_SEL));
-}
+export function installMenus({ store, host, t }: Hud) {
+  const ctrl = new AbortController();
+  const { signal } = ctrl;
+  const menu = document.createElement("div");
+  menu.className = `${surface} t3p-ctx-menu dropdown-glass fixed m-0 p-1`;
+  Object.assign(menu, { role: "menu", popover: "auto", tabIndex: -1 });
+  document.body.append(menu);
+  const toast = document.createElement("div");
+  toast.role = "status";
+  toast.style.zIndex = "2147483002";
+  const clearToast = debounce(() => toast.remove(), 1800, { signal });
+  const hide = () => menu.hidePopover();
+  let injected: HTMLButtonElement | undefined;
+  let pending: string | null = null;
 
-export function resolveSurfaceThreadId(el: Element, fallbackTid: string | null): string | null {
-  const pane = el.closest("[data-side-chat-pane]")?.getAttribute("data-side-chat-pane")?.trim();
-  if (pane && pane !== "true") {
-    const parsed = parseThreadIdAttr(pane);
-    if (parsed) return parsed;
-  }
-  const focusKey = el
-    .closest("[data-workspace-focus-key]")
-    ?.getAttribute("data-workspace-focus-key");
-  if (focusKey?.startsWith("details:")) {
-    const parsed = parseThreadIdAttr(focusKey.slice(8));
-    if (parsed) return parsed;
-  }
-  return fallbackTid;
-}
-
-function createCopySvgIcon(): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.9");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "size-4 shrink-0 text-muted-foreground");
-  svg.style.cssText = "width:1rem;height:1rem;flex-shrink:0;opacity:0.8;";
-
-  const rect = document.createElementNS(ns, "rect");
-  rect.setAttribute("width", "14");
-  rect.setAttribute("height", "14");
-  rect.setAttribute("x", "8");
-  rect.setAttribute("y", "8");
-  rect.setAttribute("rx", "2");
-  rect.setAttribute("ry", "2");
-
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2");
-
-  svg.append(rect, path);
-  return svg;
-}
-
-function dismissNativeContextMenu(menu: HTMLElement, focusedBtn: HTMLButtonElement): void {
-  try {
-    focusedBtn.focus({ preventScroll: true });
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
-  } catch {
-    // Ignore synthetic event failures
-  }
-  if (menu.isConnected) {
-    try {
-      document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-    } catch {
-      menu.remove();
-    }
-  }
-}
-
-export interface SidebarMenuInjectOptions {
-  menu: HTMLElement;
-  sessionId: string | null;
-  label: string;
-  unavailableHint: string;
-  onCopy: (sessionId: string) => void;
-}
-
-export function injectSidebarSessionMenuItem({
-  menu,
-  sessionId,
-  label,
-  unavailableHint,
-  onCopy,
-}: SidebarMenuInjectOptions): boolean {
-  if (menu.querySelector('[data-t3p-menu-item="copy-session-id"]')) return false;
-  const list = menu.firstElementChild;
-  if (!(list instanceof HTMLElement)) return false;
-  const buttons = [...list.querySelectorAll<HTMLButtonElement>(':scope > button[role="menuitem"]')];
-  if (!buttons.length) return false;
-
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.dataset.t3pMenuItem = "copy-session-id";
-  btn.tabIndex = -1;
-  btn.setAttribute("role", "menuitem");
-
-  const disabled = !sessionId;
-  btn.disabled = disabled;
-  btn.setAttribute("aria-disabled", String(disabled));
-  if (sessionId) btn.title = sessionId;
-
-  const baseCls =
-    "flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-1 text-left outline-none transition-colors sm:min-h-7 sm:text-sm min-h-8 text-base";
-  btn.className = disabled
-    ? `${baseCls} pointer-events-none cursor-not-allowed text-muted-foreground opacity-64`
-    : `${baseCls} text-foreground hover:bg-accent hover:text-accent-foreground`;
-  btn.style.cssText =
-    "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-sm);background:transparent;padding:0.25rem 0.5rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:left;cursor:default;";
-  if (disabled) {
-    btn.style.color = "var(--contrast-muted-foreground)";
-    btn.style.opacity = "0.64";
-    btn.style.pointerEvents = "none";
+  async function copy(value: string, session: boolean) {
+    const ok = await copyTextToClipboard(value);
+    if (signal.aborted) return;
+    const label = t(ok ? (session ? "copiedSessionId" : "copiedThreadId") : "copyFailed");
+    const cls = `${surface} t3p-toast fixed bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 pointer-events-none`;
+    toast.className = ok ? cls : `${cls} text-destructive`;
+    const check = ok && h(Icon, { name: "check", size: 13 });
+    render([check, ok ? `${label} ${formatShortId(value)}` : label], toast);
+    document.body.append(toast);
+    clearToast();
   }
 
-  btn.appendChild(createCopySvgIcon());
-
-  const labelEl = document.createElement("span");
-  labelEl.className = "min-w-0 flex-1 truncate";
-  labelEl.textContent = label;
-  btn.appendChild(labelEl);
-
-  const detailText = sessionId ? formatShortId(sessionId) : unavailableHint;
-  if (detailText) {
-    btn.setAttribute("aria-label", `${label}, ${detailText}`);
-    const detailEl = document.createElement("span");
-    detailEl.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
-    detailEl.style.cssText =
-      "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-muted-foreground);font-size:0.75rem;font-family:var(--font-mono,ui-monospace,monospace);";
-    detailEl.textContent = detailText;
-    btn.appendChild(detailEl);
-  }
-
-  if (!disabled && sessionId) {
-    let hovered = false;
-    let focused = false;
-    const syncHighlight = () => {
-      const active = hovered || focused;
-      btn.style.background = active ? "var(--accent)" : "transparent";
-      btn.style.color = active ? "var(--contrast-accent-foreground)" : "var(--contrast-foreground)";
+  function choice(thread: string, session: boolean, native = false) {
+    const value = session ? store.getSessionIdentity(thread)?.sessionId : thread;
+    const label = t(session ? "copySessionId" : "copyThreadId");
+    const hintKey = native ? "sessionIdOpenFirst" : "sessionIdUnavailable";
+    const detail = value ? formatShortId(value) : t(hintKey);
+    const className =
+      "t3p-ctx-item flex items-center rounded-md w-full gap-2 px-2 py-1 font-sans text-sm text-foreground disabled:opacity-60";
+    const btn = document.createElement("button");
+    const attrs = { type: "button", role: "menuitem", tabIndex: -1, className, disabled: !value };
+    Object.assign(btn, attrs, { title: value ?? "", ariaLabel: `${label}, ${detail}` });
+    btn.onmouseenter = () => btn.focus({ preventScroll: true });
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (!value) return;
+      const escape = { key: "Escape", bubbles: true, cancelable: true };
+      if (native) btn.dispatchEvent(new KeyboardEvent("keydown", escape));
+      else hide();
+      void copy(value, session);
     };
-    btn.addEventListener("mouseenter", () => {
-      hovered = true;
-      btn.focus({ preventScroll: true });
-      syncHighlight();
-    });
-    btn.addEventListener("mouseleave", () => {
-      hovered = false;
-      syncHighlight();
-    });
-    btn.addEventListener("focus", () => {
-      focused = true;
-      syncHighlight();
-    });
-    btn.addEventListener("blur", () => {
-      focused = false;
-      syncHighlight();
-    });
-    btn.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      onCopy(sessionId);
-      dismissNativeContextMenu(menu, btn);
-    });
+    const hint = h("small", { class: "ml-auto ps-4 text-muted-foreground font-mono" }, detail);
+    render([h(Icon, { name: session ? "copy" : "hash", size: 16 }), label, hint], btn);
+    return btn;
   }
 
-  const copySubmenuBtn = buttons.find((b) => {
-    if (b.getAttribute("aria-haspopup") !== "menu") return false;
-    const text = b.querySelector("span")?.textContent?.trim() ?? b.textContent?.trim() ?? "";
-    return COPY_SUBMENU_LABEL_RE.test(text);
+  const stop = () => {
+    observer.disconnect();
+    pending = null;
+  };
+  const expire = debounce(stop, 1800, { signal });
+  const observer = new MutationObserver(() => {
+    const root = document.querySelector<HTMLElement>(MENU);
+    const list = root?.firstElementChild;
+    if (!root || !list || !pending) return;
+    injected?.remove();
+    injected = choice(pending, true, true);
+    stop();
+    injected.dataset.t3pMenuItem = "copy-session-id";
+    const submenus = list.querySelectorAll('[aria-haspopup="menu"]');
+    const sub = [...submenus].find((el) =>
+      COPY.test((el.querySelector("span") ?? el).textContent.trim()),
+    );
+    const sep = [...list.querySelectorAll("[data-context-menu-separator]")].at(-1);
+    list.insertBefore(injected, sub ? sub.nextSibling : (sep ?? null));
+    const rect = root.getBoundingClientRect();
+    if (rect.bottom > innerHeight - 4)
+      root.style.top = `${Math.max(4, innerHeight - rect.height - 4)}px`;
   });
 
-  if (copySubmenuBtn) {
-    copySubmenuBtn.insertAdjacentElement("afterend", btn);
-  } else {
-    const seps = [
-      ...list.querySelectorAll<HTMLElement>(':scope > [data-context-menu-separator="true"]'),
-    ];
-    const lastSep = seps[seps.length - 1];
-    if (lastSep) lastSep.insertAdjacentElement("beforebegin", btn);
-    else list.appendChild(btn);
+  function onMenu(e: MouseEvent) {
+    const el = e.target;
+    if (!(el instanceof Element) || e.defaultPrevented) return;
+    const header = el.closest("[data-chat-header]");
+    if (e.type === "click" && !header) return;
+    if (el.closest(".t3p-ctx-menu,[data-context-menu],a[href]")) return;
+    if (isEditableContextTarget(el) || window.getSelection()?.toString().trim()) return;
+    const thread = resolveSurfaceThreadId(el, host.getActiveThreadId() || store.activeThreadId);
+    if (e.eventPhase === Event.CAPTURING_PHASE) {
+      stop();
+      pending = parseThreadIdAttr(attr(el, "data-thread-item")) || (header ? thread : null);
+      if (pending) {
+        observer.observe(document.body, { childList: true });
+        expire();
+        return;
+      }
+      if (!el.closest(".t3p-details-host")) return;
+      e.stopPropagation();
+    }
+    if (pending || !thread || !el.closest(SURFACE)) return;
+    e.preventDefault();
+    menu.setAttribute("aria-label", t("sessionTitle"));
+    menu.replaceChildren(choice(thread, true), choice(thread, false));
+    menu.showPopover();
+    menu.style.left = `${Math.max(6, Math.min(e.clientX, innerWidth - menu.offsetWidth - 6))}px`;
+    menu.style.top = `${Math.max(6, Math.min(e.clientY, innerHeight - menu.offsetHeight - 6))}px`;
+    menu.focus({ preventScroll: true });
   }
 
-  if (typeof window !== "undefined") {
-    const rect = menu.getBoundingClientRect();
-    if (rect.height > 0 && rect.bottom > window.innerHeight - 4) {
-      const nextTop = Math.max(4, rect.top - (rect.bottom - (window.innerHeight - 4)));
-      menu.style.top = `${Math.round(nextTop)}px`;
-    }
-  }
-  return true;
-}
-
-interface DetailsMenuState {
-  x: number;
-  y: number;
-  threadId: string;
-  sessionId: string | null;
-}
-
-interface ToastState {
-  id: number;
-  message: string;
-  detail: string;
-  ok: boolean;
-}
-
-export interface SessionContextMenuProps {
-  store: TpsStoreLike;
-  fallbackThreadId: string | null;
-  t: TranslatorFn<MessageKey>;
-}
-
-export function SessionContextMenu({ store, fallbackThreadId, t }: SessionContextMenuProps) {
-  const [detailsMenu, setDetailsMenu] = useState<DetailsMenuState | null>(null);
-  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
-  const [toast, setToast] = useState<ToastState | null>(null);
-  const detailsMenuRef = useRef<HTMLDivElement | null>(null);
-  const sidebarCtxRef = useRef<{ threadId: string; atMs: number } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastSeqRef = useRef(0);
-  const fallbackTidRef = useRef(fallbackThreadId);
-  const tRef = useRef(t);
-  fallbackTidRef.current = fallbackThreadId;
-  tRef.current = t;
-
-  const showToast = useCallback((message: string, detail: string, ok: boolean) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ id: ++toastSeqRef.current, message, detail, ok });
-    toastTimerRef.current = setTimeout(() => {
-      toastTimerRef.current = null;
-      setToast(null);
-    }, TOAST_TTL_MS);
-  }, []);
-
-  const copyId = useCallback(
-    async (value: string, kind: "session" | "thread") => {
-      const ok = await copyTextToClipboard(value);
-      const translate = tRef.current;
-      const msg = ok
-        ? translate(kind === "session" ? "copiedSessionId" : "copiedThreadId")
-        : translate("copyFailed");
-      showToast(msg, ok ? formatShortId(value) : "", ok);
-    },
-    [showToast],
-  );
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
-  // Capture sidebar/header thread menu triggers & observe T3 native DOM menu to inject "Copy Session ID"
-  useEffect(() => {
-    const openCustomMenu = (e: MouseEvent, threadId: string) => {
-      e.preventDefault();
-      sidebarCtxRef.current = null;
-      const identity = store.getSessionIdentity(threadId);
-      setDetailsMenu({
-        x: e.clientX,
-        y: e.clientY,
-        threadId,
-        sessionId: identity?.sessionId ?? null,
-      });
-    };
-
-    const tryInject = (node: Node) => {
-      if (!(node instanceof HTMLElement)) return;
-      const menu = node.matches(`${NATIVE_MENU_SEL}[data-level="0"]`)
-        ? node
-        : node.querySelector<HTMLElement>(`${NATIVE_MENU_SEL}[data-level="0"]`);
-      if (!menu) return;
-      const ctx = sidebarCtxRef.current;
-      if (!ctx || Date.now() - ctx.atMs > NATIVE_CTX_TTL_MS) return;
-      const identity = store.getSessionIdentity(ctx.threadId);
-      const translate = tRef.current;
-      injectSidebarSessionMenuItem({
-        menu,
-        sessionId: identity?.sessionId ?? null,
-        label: translate("copySessionId"),
-        unavailableHint: translate("sessionIdOpenFirst"),
-        onCopy: (sid) => void copyId(sid, "session"),
-      });
-    };
-
-    const onCaptureContextMenu = (e: MouseEvent) => {
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target) return;
-      const item = target.closest(SIDEBAR_ITEM_SEL);
-      if (item) {
-        const tid = parseThreadIdAttr(item.getAttribute("data-thread-item"));
-        sidebarCtxRef.current = tid ? { threadId: tid, atMs: Date.now() } : null;
-        return;
-      }
-      const header = target.closest(CHAT_HEADER_SEL);
-      if (header) {
-        const tid = resolveSurfaceThreadId(header, fallbackTidRef.current);
-        sidebarCtxRef.current = tid ? { threadId: tid, atMs: Date.now() } : null;
-        return;
-      }
-      const hudDetails = target.closest(HUD_DETAILS_SEL);
-      if (hudDetails) {
-        const selection = window.getSelection?.()?.toString().trim();
-        if (!selection) {
-          const tid = resolveSurfaceThreadId(hudDetails, fallbackTidRef.current);
-          if (tid) {
-            e.stopPropagation();
-            openCustomMenu(e, tid);
-            return;
-          }
-        }
-      }
-      if (!target.closest(NATIVE_MENU_SEL)) {
-        sidebarCtxRef.current = null;
-      }
-    };
-
-    const onCaptureClick = (e: MouseEvent) => {
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target) return;
-      const chevron = target.closest(TITLE_CHEVRON_SEL) ?? target.closest(CHAT_HEADER_SEL);
-      if (!chevron || !target.closest(CHAT_HEADER_SEL)) return;
-      const tid = resolveSurfaceThreadId(chevron, fallbackTidRef.current);
-      if (tid) sidebarCtxRef.current = { threadId: tid, atMs: Date.now() };
-    };
-
-    const onBubbleContextMenu = (e: MouseEvent) => {
-      if (e.defaultPrevented) return;
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target) return;
-      if (target.closest("[data-t3p-context-menu]")) {
-        e.preventDefault();
-        return;
-      }
-      if (isEditableContextTarget(target) || target.closest("a[href]")) return;
-      const surfaceEl = target.closest(DETAILS_SEL) ?? target.closest(CHAT_SURFACE_SEL);
-      if (!surfaceEl) return;
-      const selection = window.getSelection?.()?.toString().trim();
-      if (selection) return;
-      const tid = resolveSurfaceThreadId(surfaceEl, fallbackTidRef.current);
-      if (!tid) return;
-      openCustomMenu(e, tid);
-    };
-
-    const mo =
-      document.body && typeof MutationObserver === "function"
-        ? new MutationObserver((records) => {
-            for (const rec of records) {
-              for (const node of rec.addedNodes) tryInject(node);
-            }
-          })
-        : null;
-    mo?.observe(document.body, { childList: true });
-    document.addEventListener("contextmenu", onCaptureContextMenu, true);
-    document.addEventListener("click", onCaptureClick, true);
-    document.addEventListener("contextmenu", onBubbleContextMenu, false);
-    return () => {
-      mo?.disconnect();
-      document.removeEventListener("contextmenu", onCaptureContextMenu, true);
-      document.removeEventListener("click", onCaptureClick, true);
-      document.removeEventListener("contextmenu", onBubbleContextMenu, false);
-    };
-  }, [copyId, store]);
-
-  // Clamp details context menu inside viewport and handle outside click / keyboard
-  useLayoutEffect(() => {
-    if (!detailsMenu || !detailsMenuRef.current) {
-      setMenuPos(null);
-      return;
-    }
-    const rect = detailsMenuRef.current.getBoundingClientRect();
-    const pad = 6;
-    const left = Math.max(pad, Math.min(detailsMenu.x, window.innerWidth - rect.width - pad));
-    const top = Math.max(pad, Math.min(detailsMenu.y, window.innerHeight - rect.height - pad));
-    setMenuPos({ left: Math.round(left), top: Math.round(top) });
-    detailsMenuRef.current.focus({ preventScroll: true });
-  }, [detailsMenu]);
-
-  useEffect(() => {
-    if (!detailsMenu) return;
-    const close = () => setDetailsMenu(null);
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target instanceof Node ? e.target : null;
-      if (target && detailsMenuRef.current?.contains(target)) return;
-      close();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      const el = detailsMenuRef.current;
-      if (!el) return;
-      if (e.key === "Escape" || e.key === "Tab") {
-        e.preventDefault();
-        close();
-        return;
-      }
-      const items = [...el.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].filter(
-        (b) => !b.disabled,
-      );
-      if (!items.length) return;
-      const cur = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        items[(cur + 1) % items.length]?.focus({ preventScroll: true });
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        items[cur <= 0 ? items.length - 1 : cur - 1]?.focus({ preventScroll: true });
-      } else if (e.key === "Enter" || e.key === " ") {
-        if (cur >= 0) {
-          e.preventDefault();
-          items[cur]?.click();
-        }
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", close);
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", close);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
-    };
-  }, [detailsMenu]);
-
-  if (typeof document === "undefined" || !document.body) return null;
-
-  return createPortal(
-    <>
-      {detailsMenu && (
-        <div
-          ref={detailsMenuRef}
-          data-t3p-context-menu="true"
-          role="menu"
-          tabIndex={-1}
-          aria-label={t("sessionTitle")}
-          className="t3p-ctx-menu dropdown-glass"
-          style={{
-            left: `${menuPos?.left ?? detailsMenu.x}px`,
-            top: `${menuPos?.top ?? detailsMenu.y}px`,
-            visibility: menuPos ? "visible" : "hidden",
-          }}
-        >
-          <div className="t3p-ctx-menu-inner">
-            <button
-              type="button"
-              role="menuitem"
-              className="t3p-ctx-item"
-              disabled={!detailsMenu.sessionId}
-              aria-disabled={!detailsMenu.sessionId}
-              title={detailsMenu.sessionId ?? undefined}
-              onClick={() => {
-                if (!detailsMenu.sessionId) return;
-                void copyId(detailsMenu.sessionId, "session");
-                setDetailsMenu(null);
-              }}
-            >
-              <Copy className="t3p-ctx-icon" aria-hidden="true" />
-              <span className="t3p-ctx-label">{t("copySessionId")}</span>
-              <span className="t3p-ctx-detail t3p-mono">
-                {detailsMenu.sessionId
-                  ? formatShortId(detailsMenu.sessionId)
-                  : t("sessionIdUnavailable")}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="t3p-ctx-item"
-              title={detailsMenu.threadId}
-              onClick={() => {
-                void copyId(detailsMenu.threadId, "thread");
-                setDetailsMenu(null);
-              }}
-            >
-              <Hash className="t3p-ctx-icon" aria-hidden="true" />
-              <span className="t3p-ctx-label">{t("copyThreadId")}</span>
-              <span className="t3p-ctx-detail t3p-mono">{formatShortId(detailsMenu.threadId)}</span>
-            </button>
-          </div>
-        </div>
-      )}
-      {toast && (
-        <div
-          key={toast.id}
-          role="status"
-          aria-live="polite"
-          className={`t3p-toast${toast.ok ? "" : " is-error"}`}
-        >
-          {toast.ok && <Check className="t3p-toast-icon" aria-hidden="true" />}
-          <span className="t3p-toast-msg">{toast.message}</span>
-          {toast.detail && <span className="t3p-toast-detail t3p-mono">{toast.detail}</span>}
-        </div>
-      )}
-    </>,
-    document.body,
-  );
+  menu.oncontextmenu = (e) => e.preventDefault();
+  menu.onkeydown = (e) => {
+    if (e.key === "Tab" || e.key === "Escape") hide();
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const btns = [...menu.querySelectorAll<HTMLButtonElement>("button:enabled")];
+      const pos = btns.findIndex((b) => b === document.activeElement);
+      const next = e.key === "ArrowDown" ? pos + 1 : Math.max(0, pos) - 1;
+      btns.at(next % btns.length)?.focus();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const capture = { signal, capture: true };
+  document.addEventListener("contextmenu", onMenu, capture);
+  document.addEventListener("contextmenu", onMenu, { signal });
+  document.addEventListener("click", onMenu, capture);
+  for (const ev of ["blur", "resize", "scroll"])
+    window.addEventListener(ev, hide, { signal, capture: ev === "scroll" });
+  signal.onabort = () => {
+    stop();
+    injected?.remove();
+    menu.remove();
+    toast.remove();
+  };
+  return ctrl;
 }

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  T3 Code Desktop (macOS) · Vite+ · TypeScript · React + Radix UI
+  T3 Code Desktop (macOS) · Vite+ · TypeScript · Preact
 </p>
 
 ## About
@@ -63,7 +63,7 @@ To return to the stock UI at any time, choose **View → Restore Bundled Fronten
 
 ## Privacy
 
-T3HUD runs entirely locally inside your T3 Code Desktop window. It makes no external network requests, never writes to T3 Code's database or `.app` bundle, and stores only your model speed history and display preferences in browser `localStorage`.
+T3HUD runs entirely locally inside your T3 Code Desktop window. It makes no external network requests, never writes to T3 Code's database or `.app` bundle, and stores model speed history, session IDs, and display preferences in browser `localStorage`.
 
 ## Development
 
@@ -77,7 +77,7 @@ npm run typecheck
 # Run unit tests (Vitest via Vite+)
 npm test
 
-# Run ingestion & rendering benchmark
+# Benchmark RPC ingestion, session summaries and tool history
 npm run bench
 
 # Watch src/ and rebuild dist/ automatically
@@ -92,7 +92,7 @@ npm run build:clean
 - `src/core/plugin-host.ts` — Shared WebSocket RPC tap, thread tracking, T3-synced i18n, and display mode persistence.
 - `src/core/rpc.ts` — RPC frame parsing and compact-ID decoding shared by the host and the engine.
 - `src/core/tps-engine.ts` — Decode TPS, TTFT, tool-wait and post-tool TTFT exclusion, 250 ms live sampling, 60-second rolling series, and model leaderboard.
-- `src/ui/` — React + TypeScript + Radix UI components (`App`, `ThreadDetailsCard`, `SessionDetails`, `SessionContextMenu`, `TurnStatsBar`, `TpsCurveChart`, `ModelInlineBadge`, `SettingsPopover`, `EcgIcon`, `i18n`).
+- `src/ui/` — Preact components with TypeScript and native popovers (`App`, `ThreadDetailsCard`, `SessionDetails`, `SessionContextMenu`, `TurnStatsBar`, `TpsCurveChart`, `SettingsPopover`, `EcgIcon`, `i18n`).
 - `scripts/t3-asar-plugin.ts` & `vite.config.ts` — Vite+ build configuration, ASAR extractor, cache-busted HTML injector.
 - `test/` — Vitest unit tests for the plugin host and TPS engine.
 

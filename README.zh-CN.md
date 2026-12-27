@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  支持 T3 Code 桌面端（macOS） · Vite+ · TypeScript · React + Radix UI
+  支持 T3 Code 桌面端（macOS） · Vite+ · TypeScript · Preact
 </p>
 
 ## 关于 T3HUD
@@ -63,7 +63,7 @@ npm run build
 
 ## 隐私与安全
 
-T3HUD 完全在你的本机 T3 Code 桌面窗口内运行，不发起任何外部网络请求，不改写 T3 Code 数据库或应用本体；模型速度历史和展示偏好仅保存在本地 `localStorage` 中。
+T3HUD 完全在你的本机 T3 Code 桌面窗口内运行，不发起任何外部网络请求，不改写 T3 Code 数据库或应用本体；模型速度历史、Session ID 和展示偏好仅保存在本地 `localStorage` 中。
 
 ## 本地开发
 
@@ -92,7 +92,7 @@ npm run build:clean
 - `src/core/plugin-host.ts` — 公共 WebSocket RPC 监听、线程追踪、语言同步与展示模式持久化。
 - `src/core/rpc.ts` — 宿主与引擎共用的 RPC 帧解析与紧凑 ID 解码。
 - `src/core/tps-engine.ts` — Decode TPS、TTFT、工具耗时与工具后 TTFT 排除、250 ms 实时采样、60 秒滚动曲线与模型排行。
-- `src/ui/` — React + TypeScript + Radix UI 组件（`App`、`ThreadDetailsCard`、`SessionDetails`、`SessionContextMenu`、`TurnStatsBar`、`TpsCurveChart`、`ModelInlineBadge`、`SettingsPopover`、`EcgIcon`、`i18n`）。
+- `src/ui/` — 使用 TypeScript 编写的 Preact 组件和原生弹出层（`App`、`ThreadDetailsCard`、`SessionDetails`、`SessionContextMenu`、`TurnStatsBar`、`TpsCurveChart`、`SettingsPopover`、`EcgIcon`、`i18n`）。
 - `scripts/t3-asar-plugin.ts` & `vite.config.ts` — Vite+ 构建配置、ASAR 解包与带缓存指纹的 HTML 注入插件。
 - `test/` — 插件宿主与 TPS 引擎单元测试。
 

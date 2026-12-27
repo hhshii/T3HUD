@@ -1,6 +1,7 @@
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import { TpsStore } from "../src/core/tps-engine.ts";
 import type { StorageLike } from "../src/core/types.ts";
+import assert from "node:assert/strict";
 
 const baseMs = Date.parse("2026-12-16T10:00:00.000Z");
 const threadId = "thread-bench";
@@ -42,7 +43,7 @@ const time = (n: number, fn: () => void) => {
   for (let i = 0; i < n; i++) fn();
   return performance.now() - t0;
 };
-function runTrial() {
+function setup(now?: () => number) {
   const map = new Map<string, string>();
   let storageWrites = 0;
   const storage: StorageLike = {
@@ -53,14 +54,18 @@ function runTrial() {
     },
   };
   const host = createPluginHost({ storage, windowObj: null, documentObj: null });
-  const store = new TpsStore({ storage });
+  const store = new TpsStore({ storage, now });
   host.registerPlugin({
     id: "bench-tps",
     setup(ctx) {
-      ctx.onRpcOutbound((raw, p) => store.handleOutboundMessage(raw, p));
-      ctx.onRpcInbound((raw, p) => store.handleInboundMessage(raw, p));
+      ctx.onRpcOutbound(store.handleOutboundMessage.bind(store));
+      ctx.onRpcInbound(store.handleInboundMessage.bind(store));
     },
   });
+  return { host, store, writes: () => storageWrites };
+}
+function runTrial() {
+  const { host, store, writes } = setup();
   const snap = () => {
     host.emitOutbound(subFrame);
     host.emitInbound(snapFrame);
@@ -69,14 +74,96 @@ function runTrial() {
     store.getThreadSummary();
     store.getModelLeaderboard();
   };
-  return [
+  const measurements = [
     time(1, snap),
     time(1000, () => host.emitInbound(noiseFrame)),
     time(1, () => deltaFrames.forEach(host.emitInbound)),
     time(100, read),
-    storageWrites,
+    writes(),
   ] as const;
+  const { currentTurn, session } = store.getThreadSummary();
+  assert.equal(currentTurn?.outputTokens, Math.round((deltaFrames.length * body.length) / 4));
+  assert.equal(session.turns, turns.length);
+  assert.equal(session.toolUses, items.length);
+  assert.ok(store.getModelLeaderboard().length);
+  return measurements;
 }
+
+// A long session streamed into an open details card. Each sample advances the clock
+// and adds new text, so the read measures a live refresh rather than a cache hit.
+const liveStart = baseMs + 1000 * 20000;
+const history = Array.from({ length: 1000 }, (_, i) => ({
+  ...rec(`past-${i}`, i, baseMs + i * 20000, 15000),
+  tokenUsage: { ...u, updatedAt: iso(baseMs + i * 20000 + 15000) },
+  turnTokenUsage: u,
+}));
+const active = { ...rec("active", history.length, liveStart, null), status: "running" };
+const snapshot = (providerTurns: object[], turnItems: object[]) =>
+  chunk("req-1", [
+    { kind: "snapshot", projection: { thread: proj.thread, providerTurns, turnItems } },
+  ]);
+const longFrame = snapshot(
+  [...history, active],
+  history.flatMap((turn, i) =>
+    items.slice(0, 15).map((item, j) => ({
+      ...rec(`past-${i}-${j}`, j, baseMs + i * 20000 + 1000 + j * 700, 500),
+      providerTurnId: turn.id,
+      type: item.type,
+    })),
+  ),
+);
+const liveFrames = Array.from({ length: 100 }, (_, i) =>
+  chunk("req-1", [{ ...d0, offset: i * body.length, occurredAt: iso(liveStart + 500 + i * 100) }]),
+);
+function streamLongSession() {
+  let now = liveStart + 400;
+  const { host, store } = setup(() => now);
+  host.emitOutbound(subFrame);
+  host.emitInbound(longFrame);
+  const initial = store.getThreadSummary();
+  assert.equal(initial.session.toolUses, 15000);
+  const elapsed = time(1, () => {
+    for (const frame of liveFrames) {
+      now += 100;
+      host.emitInbound(frame);
+      const { currentTurn, session } = store.getThreadSummary();
+      assert.equal(session.totalTokens, 2800000);
+      assert.ok(currentTurn?.tpsSeries.length);
+    }
+  });
+  assert.equal(
+    store.getThreadSummary().currentTurn?.outputTokens,
+    Math.round((100 * body.length) / 4),
+  );
+  return elapsed;
+}
+
+// Joining a running agent midway must ingest tool arguments without replaying
+// every earlier tool for each item. Time parsing through the first summary read.
+const editCount = 2000;
+const edits = Array.from({ length: editCount }, (_, i) => ({
+  ...rec(`edit-${i}`, i, liveStart + i * 3000 + 2000, 500),
+  type: "file_change",
+  providerTurnId: active.id,
+  newStr: "abcd".repeat(40),
+}));
+const editFrame = snapshot([active], edits);
+function joinAgentRun() {
+  const { host, store } = setup(() => liveStart + editCount * 3000);
+  host.emitOutbound(subFrame);
+  return time(1, () => {
+    host.emitInbound(editFrame);
+    const { currentTurn } = store.getThreadSummary();
+    assert.equal(currentTurn?.outputTokens, editCount * 40);
+    assert.equal(currentTurn.toolWaitMs, editCount * 500);
+    assert.equal(currentTurn.toolSpans.length, editCount);
+  });
+}
+const median = (fn: () => number) => {
+  fn();
+  const times = Array.from({ length: 5 }, fn).sort((a, b) => a - b);
+  return Number(times[2].toFixed(3));
+};
 runTrial();
 const runs = Array.from({ length: 5 }, runTrial);
 const avg = (i: 0 | 1 | 2 | 3) => Number((runs.reduce((s, r) => s + r[i], 0) / 5).toFixed(2));
@@ -86,5 +173,7 @@ const out = {
   streaming300DeltasMs: avg(2),
   reads100xMs: avg(3),
   snapshotStorageWrites: runs[4][4],
+  live100Refreshes1000TurnsMs: median(streamLongSession),
+  joinRunning2000ToolsMs: median(joinAgentRun),
 };
 console.log(JSON.stringify(out, null, 2));

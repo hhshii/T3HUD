@@ -1,190 +1,81 @@
-import { Fragment, type ReactNode } from "react";
-import type { SessionMetrics, TranslatorFn, TpsEngineApi } from "../core/types.ts";
+import { h, type ComponentChildren } from "preact";
+import type { SessionMetrics } from "../core/types.ts";
+import type { Hud } from "./App.tsx";
 import type { MessageKey } from "./i18n.ts";
-import { RollingNumber, renderAnimatedTemplate } from "./RollingNumber.tsx";
+import { RollingNumber } from "./RollingNumber.tsx";
+import { box, tagStyle } from "./SettingsPopover.tsx";
 
-export interface SessionDetailsProps {
-  session: SessionMetrics | null;
-  threadId?: string | null;
-  isRunning?: boolean;
-  t: TranslatorFn<MessageKey>;
-  engine: TpsEngineApi;
-}
+export const grid = "t3p-grid grid gap-x-2 gap-y-1 items-baseline";
+export const formatCacheRate = (r: number) =>
+  Math.min(r < 1 ? 99.9 : 100, Math.max(0, Math.round(r * 1000) / 10)).toFixed(1);
+export const separated = (...items: ComponentChildren[]) =>
+  items.filter(Boolean).map((item) => h("span", null, item));
 
-const fmtCost = ({ amount, currency }: NonNullable<SessionMetrics["cost"]>) => {
-  const v = amount.toFixed(amount > 0 && amount < 0.01 ? 4 : 2);
-  return currency.toUpperCase() === "USD" ? `$${v}` : `${v} ${currency}`;
-};
-const joinNodes = (xs: Array<ReactNode | false | null | undefined>): ReactNode | undefined => {
-  const items = xs.filter((x): x is ReactNode => Boolean(x));
-  if (!items.length) return undefined;
-  return items.map((item, idx) => (
-    <Fragment key={idx}>
-      {idx > 0 && " · "}
-      {item}
-    </Fragment>
-  ));
-};
-const BAR_ARIA = { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100 };
-
-export const formatCacheRate = (rate: number): string => {
-  const pct = Math.max(0, Math.min(100, rate * 100));
-  const rounded = Math.round(pct * 10) / 10;
-  return (rate < 1 && rounded >= 100 ? 99.9 : rounded).toFixed(1);
-};
-
-export const hasSessionDetails = (s: SessionMetrics | null): boolean =>
-  Boolean(
-    s &&
-    (s.contextUsedTokens !== null ||
-      s.cost !== null ||
-      (s.durationMs ?? 0) > 0 ||
-      s.totalTokens + s.inputTokens + s.outputTokens + s.turns + (s.toolUses ?? 0) + s.otherTokens >
-        0),
-  );
-
-export function SessionDetails({
-  session: s,
-  threadId = null,
-  isRunning = false,
-  t,
-  engine,
-}: SessionDetailsProps) {
-  if (!s || !hasSessionDetails(s)) return null;
+type Props = Pick<Hud, "engine" | "t"> & { session: SessionMetrics; live: boolean };
+export function SessionDetails({ session: s, engine, t, live }: Props) {
+  const { contextUsedTokens: used, contextMaxTokens: max, cost } = s;
+  const auto = s.contextAutoCompactTokens;
+  if (used === null && !s.totalTokens && !s.turns && !s.toolUses && !s.durationMs && !cost)
+    return null;
   const f = engine.formatTokens;
-  const sessionThrottleMs = isRunning ? 1000 : 0;
-  const roll = (text: string, numericValue?: number | null) => (
-    <RollingNumber
-      text={text}
-      numericValue={numericValue}
-      resetKey={threadId}
-      throttleMs={sessionThrottleMs}
-    />
-  );
-  const {
-    contextUsedTokens: cu,
-    contextMaxTokens: cm,
-    contextAutoCompactTokens: ca,
-    contextUsedPercent: cp,
-  } = s;
-  const pct = cp !== null ? Math.round(Math.max(0, Math.min(100, cp))) : null;
-  const auto = cm !== null && ca !== null && ca > 0 && ca < cm ? (ca / cm) * 100 : null;
-  const tone = pct === null ? "" : pct >= 90 ? " is-danger" : pct >= 80 ? " is-warn" : "";
-  const tip = auto !== null && ca !== null ? t("sessionAutoCompact", { tokens: f(ca) }) : undefined;
-  const barCls = `t3p-session-bar${tone}`;
-  const barProps = {
-    ...BAR_ARIA,
-    "aria-valuenow": pct ?? 0,
-    "aria-label": t("sessionContext"),
-    title: tip,
+  const roll = (value: number, text = f(value), key?: MessageKey) =>
+    h(RollingNumber, { text, value, live, template: key && t(key) });
+  const tok = (key: MessageKey, v: number) => v > 0 && roll(v, f(v), key);
+  const row = (key: MessageKey, main: ComponentChildren, ...parts: ComponentChildren[]) => {
+    const sub = separated(...parts);
+    if (!main && !sub.length) return;
+    const head = main && box("text-foreground font-medium truncate", main);
+    const tail = !!sub.length && box("t3p-sub truncate", sub);
+    return [h("dt", null, t(key)), h("dd", { class: "font-mono min-w-0" }, head, tail)];
   };
-  const bar = cm !== null && pct !== null && (
-    <div className={barCls} {...barProps}>
-      <div className="t3p-session-bar-track">
-        <span className="t3p-session-bar-fill" style={{ width: `${pct}%` }} />
-      </div>
-      {auto !== null && (
-        <span className="t3p-session-bar-tick" style={{ left: `${auto}%` }} aria-hidden="true" />
-      )}
-    </div>
+  const ctx = () => {
+    if (used === null || !max) return used === null ? null : roll(used);
+    const pct = Math.round(s.contextUsedPercent ?? 0);
+    const thr = auto && auto < max ? (auto / max) * 100 : null;
+    const title = auto && thr ? t("sessionAutoCompact", { tokens: f(auto) }) : undefined;
+    const background = pct >= 90 ? "#ef4444" : pct >= 80 ? "#f59e0b" : "#10b981";
+    const style = { width: `${pct}%`, background };
+    const fill = h("div", { class: "h-full rounded-full", style });
+    const tickStyle = { left: `${thr}%`, insetBlock: "-2px" };
+    const tick = thr && h("i", { class: "absolute w-px bg-muted-foreground", style: tickStyle });
+    const attrs = {
+      "aria-label": t("sessionContext"),
+      "aria-valuenow": pct,
+      role: "progressbar",
+    } as const;
+    const track = "relative rounded-full bg-muted mt-1";
+    const bar = h("div", { ...attrs, title, class: track, style: { height: "3px" } }, fill, tick);
+    return [roll(used), " / ", roll(max), " · ", roll(pct, `${pct}%`), bar];
+  };
+  const total = tok("sessionTotal", s.totalTokens);
+  const input = tok("sessionInput", s.inputTokens);
+  const output = tok("sessionOutput", s.outputTokens);
+  const reasoning = tok("sessionReasoning", s.reasoningTokens);
+  const cache =
+    s.cacheHitRate !== null &&
+    roll(s.cacheHitRate, formatCacheRate(s.cacheHitRate), "sessionCached");
+  const read = roll(s.cachedInputTokens, f(s.cachedInputTokens), "sessionCacheRead");
+  const written = tok("sessionCacheWrite", s.cacheCreationTokens);
+  const act = separated(
+    s.turns > 0 && roll(s.turns, String(s.turns), "sessionTurns"),
+    !!s.toolUses && roll(s.toolUses, String(s.toolUses), "sessionTools"),
   );
-  const rows: Array<{ label: string; main?: ReactNode; sub?: ReactNode; extra?: ReactNode }> = [];
-  const add = (key: MessageKey, main?: ReactNode, sub?: ReactNode, extra?: ReactNode) =>
-    rows.push({ label: t(key), main, sub, extra });
-  if (cu !== null) {
-    const val =
-      cm !== null ? (
-        <>
-          {roll(f(cu), cu)} / {roll(f(cm), cm)}
-        </>
-      ) : (
-        roll(f(cu), cu)
-      );
-    add(
-      "sessionContext",
-      pct !== null ? (
-        <>
-          {val} · {roll(`${pct}%`, pct)}
-        </>
-      ) : (
-        val
-      ),
-      undefined,
-      bar,
-    );
-  }
-  if (s.totalTokens > 0 || s.inputTokens > 0 || s.outputTokens > 0) {
-    const sub = joinNodes([
-      s.inputTokens > 0 &&
-        renderAnimatedTemplate(t("sessionInput"), {
-          tokens: roll(f(s.inputTokens), s.inputTokens),
-        }),
-      s.outputTokens > 0 &&
-        renderAnimatedTemplate(t("sessionOutput"), {
-          tokens: roll(f(s.outputTokens), s.outputTokens),
-        }),
-      s.reasoningTokens > 0 &&
-        renderAnimatedTemplate(t("sessionReasoning"), {
-          tokens: roll(f(s.reasoningTokens), s.reasoningTokens),
-        }),
-    ]);
-    add(
-      "sessionTokens",
-      renderAnimatedTemplate(t("sessionTotal"), { tokens: roll(f(s.totalTokens), s.totalTokens) }),
-      sub,
-    );
-  }
-  if (s.inputTokens > 0 || s.cachedInputTokens > 0 || s.cacheCreationTokens > 0) {
-    const hit = s.cacheHitRate !== null;
-    const read = renderAnimatedTemplate(t("sessionCacheRead"), {
-      tokens: roll(f(s.cachedInputTokens), s.cachedInputTokens),
-    });
-    const main = hit
-      ? renderAnimatedTemplate(t("sessionCached"), {
-          rate: roll(formatCacheRate(s.cacheHitRate!), s.cacheHitRate!),
-        })
-      : read;
-    const write =
-      s.cacheCreationTokens > 0 &&
-      renderAnimatedTemplate(t("sessionCacheWrite"), {
-        tokens: roll(f(s.cacheCreationTokens), s.cacheCreationTokens),
-      });
-    add("sessionCache", main, joinNodes([hit && read, write]));
-  }
-  const actMain = joinNodes([
-    s.turns > 0 &&
-      renderAnimatedTemplate(t("sessionTurns"), { turns: roll(String(s.turns), s.turns) }),
-    (s.toolUses ?? 0) > 0 &&
-      renderAnimatedTemplate(t("sessionTools"), {
-        tools: roll(String(s.toolUses ?? 0), s.toolUses ?? 0),
-      }),
-  ]);
-  const actSub = joinNodes([
-    s.otherTokens > 0 &&
-      renderAnimatedTemplate(t("sessionOther"), { tokens: roll(f(s.otherTokens), s.otherTokens) }),
-    (s.durationMs ?? 0) > 0 && roll(engine.formatDuration(s.durationMs!), s.durationMs!),
-    s.cost && roll(fmtCost(s.cost), s.cost.amount),
-  ]);
-  if (actMain || actSub) add("sessionActivity", actMain, actSub);
-  if (!rows.length) return null;
-  return (
-    <section className="t3p-session" aria-label={t("sessionTitle")}>
-      <div className="t3p-session-head">
-        <span className="t3p-session-title">{t("sessionTitle")}</span>
-        {s.isPartial && <span className="t3p-pill-tag is-est">{t("sessionPartial")}</span>}
-      </div>
-      <div className="t3p-session-grid">
-        {rows.map((r) => (
-          <div key={r.label} className="t3p-session-row">
-            <span className="t3p-session-label">{r.label}</span>
-            <div className="t3p-session-value">
-              {r.main && <span className="t3p-session-main t3p-mono">{r.main}</span>}
-              {r.sub && <span className="t3p-session-sub t3p-mono">{r.sub}</span>}
-              {r.extra}
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
+  const amt = cost?.amount.toFixed(cost.amount > 0 && cost.amount < 0.01 ? 4 : 2);
+  const price =
+    cost && (cost.currency.toUpperCase() === "USD" ? `$${amt}` : `${amt} ${cost.currency}`);
+  const time = !!s.durationMs && roll(s.durationMs, engine.formatDuration(s.durationMs));
+  const title = t("sessionTitle");
+  const tag = s.isPartial && h("span", { class: tagStyle }, t("sessionPartial"));
+  const head = box("flex items-center justify-between mb-1", h("strong", null, title), tag);
+  const activity = !!act.length && h("span", { class: "t3p-sub" }, act);
+  const other = tok("sessionOther", s.otherTokens);
+  const rows = [
+    row("sessionContext", ctx()),
+    row("sessionTokens", total, input, output, reasoning),
+    (input || s.cachedInputTokens > 0 || written) &&
+      row("sessionCache", cache || read, cache && read, written),
+    row("sessionActivity", activity, other, time, price && roll(cost.amount, price)),
+  ];
+  const sec = { class: "t3p-session border-t border-border pt-2", "aria-label": title };
+  return h("section", sec, head, h("dl", { class: grid }, rows));
 }

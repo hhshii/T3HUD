@@ -106,7 +106,7 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
         ? `    <link rel="stylesheet" href="/t3-plugin/ui/t3-plugin-ui.css${v}" />\n`
         : "";
       const block = [
-        "    <!-- T3HUD Host & React UI (built with Vite+ & TypeScript) -->",
+        "    <!-- T3HUD Host & Preact UI (built with Vite+ & TypeScript) -->",
         ...CORE.map(([, out]) => `    <script src="/t3-plugin/core/${out}${v}"></script>`),
         `${css}    <script defer src="/t3-plugin/ui/t3-plugin-ui.js${v}"></script>`,
       ].join("\n");
@@ -118,7 +118,7 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
       if (patched === html)
         throw new Error('Could not find <script type="module"> or </head> in base index.html');
       fs.writeFileSync(path.join(distDir, "index.html"), patched, "utf8");
-      const label = "[T3HUD] Built custom frontend (Vite+ · React · TypeScript)";
+      const label = "[T3HUD] Built custom frontend (Vite+ · Preact · TypeScript)";
       console.log(`${label} in ${Date.now() - t0}ms -> ${distDir}`);
     },
   };

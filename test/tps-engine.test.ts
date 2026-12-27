@@ -62,79 +62,72 @@ describe("decodeCompactIds", () => {
   });
 });
 
+function subscribe(store: TpsStore, id: string, threadId: string) {
+  store.handleOutboundMessage(
+    JSON.stringify({
+      _tag: "Request",
+      id,
+      tag: "orchestration.subscribeThread",
+      payload: { threadId },
+    }),
+  );
+  return (...values: unknown[]) =>
+    store.handleInboundMessage(JSON.stringify({ _tag: "Chunk", requestId: id, values }));
+}
+const iso = (time: number) => new Date(time).toISOString();
+const snapshot = (projection: object, extra: object = {}) => ({
+  kind: "snapshot",
+  ...extra,
+  projection,
+});
+const update = (type: string) => (sequence: number, payload: object) => ({
+  kind: "event",
+  sequence,
+  event: { type, payload },
+});
+const turnUpdate = update("provider-turn.updated");
+const itemUpdate = update("turn-item.updated");
+const providerUpdate = update("provider-thread.updated");
+const threadUpdate = update("thread.updated");
+const messageDelta = (
+  sequence: number,
+  id: string,
+  chunk: string,
+  occurredAt: string,
+  extra: object = {},
+) => ({
+  kind: "text-delta",
+  target: "message",
+  sequence,
+  id,
+  chunk,
+  occurredAt,
+  ...extra,
+});
+
 describe("TpsStore end-to-end RPC flow", () => {
   it("computes live estimated TPS during streaming and exact tool-excluded TPS on completion", () => {
     let clock = Date.parse("2026-12-16T10:00:00.000Z");
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-1",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-abc" },
-      }),
-    );
+    const send = subscribe(store, "req-1", "thread-abc");
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-1",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-1",
-                threadId: "thread-abc",
-                ordinal: 1,
-                status: "running",
-                model: "openai/gpt-6.3-astra",
-                startedAt: "2026-12-16T10:00:00.000Z",
-                completedAt: null,
-              },
-            },
-          },
-        ],
+    send(
+      turnUpdate(1, {
+        id: "turn-1",
+        threadId: "thread-abc",
+        ordinal: 1,
+        status: "running",
+        model: "openai/gpt-6.3-astra",
+        startedAt: "2026-12-16T10:00:00.000Z",
+        completedAt: null,
       }),
     );
 
     clock += 1000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-1",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 2,
-            target: "message",
-            id: "msg-1",
-            chunk: "a".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
-    );
+    send(messageDelta(2, "msg-1", "a".repeat(200), iso(clock)));
     clock += 1000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-1",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 3,
-            target: "message",
-            id: "msg-1",
-            chunk: "b".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
-    );
+    send(messageDelta(3, "msg-1", "b".repeat(200), iso(clock)));
 
     const liveTurn = store.getThreadSummary().currentTurn!;
     expect(liveTurn.isRunning).toBe(true);
@@ -145,62 +138,36 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(liveTurn.ttftPending).toBe(false);
     expect(liveTurn.displayTps).toBeGreaterThan(40);
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-1",
-        values: [
-          {
-            kind: "event",
-            sequence: 4,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "cmd-1",
-                threadId: "thread-abc",
-                providerTurnId: "turn-1",
-                type: "command_execution",
-                status: "completed",
-                startedAt: "2026-12-16T10:00:02.000Z",
-                completedAt: "2026-12-16T10:00:08.000Z",
-              },
-            },
-          },
-        ],
+    send(
+      itemUpdate(4, {
+        id: "cmd-1",
+        threadId: "thread-abc",
+        providerTurnId: "turn-1",
+        type: "command_execution",
+        status: "completed",
+        startedAt: "2026-12-16T10:00:02.000Z",
+        completedAt: "2026-12-16T10:00:08.000Z",
       }),
     );
 
     clock = Date.parse("2026-12-16T10:00:10.000Z");
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-1",
-        values: [
-          {
-            kind: "event",
-            sequence: 5,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-1",
-                threadId: "thread-abc",
-                ordinal: 1,
-                status: "completed",
-                model: "openai/gpt-6.3-astra",
-                startedAt: "2026-12-16T10:00:00.000Z",
-                completedAt: "2026-12-16T10:00:10.000Z",
-                turnTokenUsage: {
-                  usageScope: "main_agent",
-                  usageStatus: "complete",
-                  inputTokens: 1200,
-                  outputTokens: 400,
-                  reasoningTokens: 120,
-                  hasSubagents: false,
-                },
-              },
-            },
-          },
-        ],
+    send(
+      turnUpdate(5, {
+        id: "turn-1",
+        threadId: "thread-abc",
+        ordinal: 1,
+        status: "completed",
+        model: "openai/gpt-6.3-astra",
+        startedAt: "2026-12-16T10:00:00.000Z",
+        completedAt: "2026-12-16T10:00:10.000Z",
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 1200,
+          outputTokens: 400,
+          reasoningTokens: 120,
+          hasSubagents: false,
+        },
       }),
     );
 
@@ -234,37 +201,17 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = Date.parse("2026-12-16T11:00:00.000Z");
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-2",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-ttft" },
-      }),
-    );
+    const send = subscribe(store, "req-2", "thread-ttft");
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-2",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-pending",
-                threadId: "thread-ttft",
-                ordinal: 1,
-                status: "running",
-                model: "claude-opus-4-6",
-                startedAt: "2026-12-16T11:00:00.000Z",
-                completedAt: null,
-              },
-            },
-          },
-        ],
+    send(
+      turnUpdate(1, {
+        id: "turn-pending",
+        threadId: "thread-ttft",
+        ordinal: 1,
+        status: "running",
+        model: "claude-opus-4-6",
+        startedAt: "2026-12-16T11:00:00.000Z",
+        completedAt: null,
       }),
     );
 
@@ -276,49 +223,42 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(formatTtft(850)).toBe("850ms");
     expect(formatTtft(1460)).toBe("1.5s");
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-2",
-        values: [
-          {
-            kind: "snapshot",
-            snapshotSequence: 10,
-            projection: {
-              thread: { id: "thread-snap", title: "Snap" },
-              turnItems: [
-                {
-                  id: "item-a",
-                  threadId: "thread-snap",
-                  providerTurnId: "turn-snap",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: "2026-12-16T12:00:00.620Z",
-                  completedAt: "2026-12-16T12:00:03.620Z",
-                },
-              ],
-              providerTurns: [
-                {
-                  id: "turn-snap",
-                  threadId: "thread-snap",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "claude-opus-4-6",
-                  startedAt: "2026-12-16T12:00:00.000Z",
-                  completedAt: "2026-12-16T12:00:03.620Z",
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 500,
-                    outputTokens: 300,
-                    hasSubagents: false,
-                  },
-                },
-              ],
+    send(
+      snapshot(
+        {
+          thread: { id: "thread-snap", title: "Snap" },
+          turnItems: [
+            {
+              id: "item-a",
+              threadId: "thread-snap",
+              providerTurnId: "turn-snap",
+              type: "assistant_message",
+              status: "completed",
+              startedAt: "2026-12-16T12:00:00.620Z",
+              completedAt: "2026-12-16T12:00:03.620Z",
             },
-          },
-        ],
-      }),
+          ],
+          providerTurns: [
+            {
+              id: "turn-snap",
+              threadId: "thread-snap",
+              ordinal: 1,
+              status: "completed",
+              model: "claude-opus-4-6",
+              startedAt: "2026-12-16T12:00:00.000Z",
+              completedAt: "2026-12-16T12:00:03.620Z",
+              turnTokenUsage: {
+                usageScope: "main_agent",
+                usageStatus: "complete",
+                inputTokens: 500,
+                outputTokens: 300,
+                hasSubagents: false,
+              },
+            },
+          ],
+        },
+        { snapshotSequence: 10 },
+      ),
     );
 
     const snap = store.getThreadSummary("thread-snap").currentTurn!;
@@ -344,106 +284,36 @@ describe("TpsStore end-to-end RPC flow", () => {
     const store = new TpsStore({ now: () => clock, autoSwitchOnSubscribe: false });
     store.setActiveThreadId("thread-main");
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-main",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-main" },
-      }),
-    );
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-side",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-side" },
-      }),
-    );
+    const sendMain = subscribe(store, "req-main", "thread-main");
+    const sendSide = subscribe(store, "req-side", "thread-side");
     expect(store.activeThreadId).toBe("thread-main");
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-main",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-main-1",
-                threadId: "thread-main",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    sendMain(
+      turnUpdate(1, {
+        id: "turn-main-1",
+        threadId: "thread-main",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(clock),
       }),
     );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-side",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-side-1",
-                threadId: "thread-side",
-                ordinal: 1,
-                status: "running",
-                model: "anthropic/claude-sonnet-4-6",
-                startedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    sendSide(
+      turnUpdate(1, {
+        id: "turn-side-1",
+        threadId: "thread-side",
+        ordinal: 1,
+        status: "running",
+        model: "anthropic/claude-sonnet-4-6",
+        startedAt: iso(clock),
       }),
     );
 
     for (let i = 1; i <= 125; i++) {
       clock += 1000;
-      store.handleInboundMessage(
-        JSON.stringify({
-          _tag: "Chunk",
-          requestId: "req-main",
-          values: [
-            {
-              kind: "text-delta",
-              sequence: i + 1,
-              target: "message",
-              id: "msg-main",
-              chunk: "a".repeat(80),
-              occurredAt: new Date(clock).toISOString(),
-            },
-          ],
-        }),
-      );
+      sendMain(messageDelta(i + 1, "msg-main", "a".repeat(80), iso(clock)));
       if (i <= 3) {
-        store.handleInboundMessage(
-          JSON.stringify({
-            _tag: "Chunk",
-            requestId: "req-side",
-            values: [
-              {
-                kind: "text-delta",
-                sequence: i + 1,
-                target: "message",
-                id: "msg-side",
-                chunk: "b".repeat(200),
-                occurredAt: new Date(clock).toISOString(),
-              },
-            ],
-          }),
-        );
+        sendSide(messageDelta(i + 1, "msg-side", "b".repeat(200), iso(clock)));
       }
     }
 
@@ -470,57 +340,22 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = turnStart + 115000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-mid",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-mid" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-mid",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-mid",
-                threadId: "thread-mid",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(turnStart).toISOString(),
-              },
-            },
-          },
-        ],
+    const send = subscribe(store, "req-mid", "thread-mid");
+    send(
+      turnUpdate(1, {
+        id: "turn-mid",
+        threadId: "thread-mid",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(turnStart),
       }),
     );
 
     const offsets = [115000, 116000, 114000, 117000, 118000];
     offsets.forEach((off, idx) => {
       clock = Math.max(clock, turnStart + off);
-      store.handleInboundMessage(
-        JSON.stringify({
-          _tag: "Chunk",
-          requestId: "req-mid",
-          values: [
-            {
-              kind: "text-delta",
-              sequence: idx + 2,
-              target: "message",
-              id: "m-mid",
-              chunk: "x".repeat(200),
-              occurredAt: new Date(turnStart + off).toISOString(),
-            },
-          ],
-        }),
-      );
+      send(messageDelta(idx + 2, "m-mid", "x".repeat(200), iso(turnStart + off)));
     });
 
     const pts = store.getThreadSummary("thread-mid").currentTurn!.tpsSeries;
@@ -536,62 +371,29 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-reas",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-reas" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-reas",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-reas",
-                threadId: "thread-reas",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-        ],
+    const send = subscribe(store, "req-reas", "thread-reas");
+    send(
+      turnUpdate(1, {
+        id: "turn-reas",
+        threadId: "thread-reas",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
       }),
     );
 
     clock = start + 2000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-reas",
-        values: [
-          {
-            kind: "event",
-            sequence: 2,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "reas-1",
-                threadId: "thread-reas",
-                providerTurnId: "turn-reas",
-                type: "reasoning",
-                status: "running",
-                text: "a".repeat(400),
-                startedAt: new Date(start + 1000).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    send(
+      itemUpdate(2, {
+        id: "reas-1",
+        threadId: "thread-reas",
+        providerTurnId: "turn-reas",
+        type: "reasoning",
+        status: "running",
+        text: "a".repeat(400),
+        startedAt: iso(start + 1000),
+        updatedAt: iso(clock),
       }),
     );
 
@@ -604,88 +406,46 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(afterReas.tpsSeries[0].tps).toBeCloseTo(100, 1);
 
     clock = start + 3000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-reas",
-        values: [
-          {
-            kind: "event",
-            sequence: 3,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "cmd-1",
-                threadId: "thread-reas",
-                providerTurnId: "turn-reas",
-                type: "command_execution",
-                status: "completed",
-                input: "b".repeat(400),
-                output: "c".repeat(4000),
-                startedAt: new Date(start + 2500).toISOString(),
-                completedAt: new Date(clock).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    send(
+      itemUpdate(3, {
+        id: "cmd-1",
+        threadId: "thread-reas",
+        providerTurnId: "turn-reas",
+        type: "command_execution",
+        status: "completed",
+        input: "b".repeat(400),
+        output: "c".repeat(4000),
+        startedAt: iso(start + 2500),
+        completedAt: iso(clock),
+        updatedAt: iso(clock),
       }),
     );
 
     expect(store.getThreadSummary("thread-reas").currentTurn!.outputTokens).toBe(200);
 
     clock = start + 4000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-reas",
-        values: [
-          {
-            kind: "event",
-            sequence: 4,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "msg-item-1",
-                threadId: "thread-reas",
-                providerTurnId: "turn-reas",
-                type: "assistant_message",
-                status: "running",
-                text: "",
-                startedAt: new Date(clock).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "text-delta",
-            sequence: 5,
-            target: "message",
-            id: "m1",
-            mirrorItemId: "msg-item-1",
-            offset: 0,
-            chunk: "d".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-          {
-            kind: "event",
-            sequence: 6,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "msg-item-1",
-                threadId: "thread-reas",
-                providerTurnId: "turn-reas",
-                type: "assistant_message",
-                status: "completed",
-                text: "d".repeat(200),
-                startedAt: new Date(clock).toISOString(),
-                completedAt: new Date(clock).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    send(
+      itemUpdate(4, {
+        id: "msg-item-1",
+        threadId: "thread-reas",
+        providerTurnId: "turn-reas",
+        type: "assistant_message",
+        status: "running",
+        text: "",
+        startedAt: iso(clock),
+        updatedAt: iso(clock),
+      }),
+      messageDelta(5, "m1", "d".repeat(200), iso(clock), { mirrorItemId: "msg-item-1", offset: 0 }),
+      itemUpdate(6, {
+        id: "msg-item-1",
+        threadId: "thread-reas",
+        providerTurnId: "turn-reas",
+        type: "assistant_message",
+        status: "completed",
+        text: "d".repeat(200),
+        startedAt: iso(clock),
+        completedAt: iso(clock),
+        updatedAt: iso(clock),
       }),
     );
 
@@ -697,68 +457,54 @@ describe("TpsStore end-to-end RPC flow", () => {
     const end = start + 546000; // 9m 6s
     const store = new TpsStore({ now: () => end });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-partial",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-partial" },
-      }),
-    );
+    const send = subscribe(store, "req-partial", "thread-partial");
 
     // Partial snapshot only includes items near the end (tool at 8m55s, final message at 9m00s)
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-partial",
-        values: [
-          {
-            kind: "snapshot",
-            snapshotSequence: 99,
-            projection: {
-              thread: { id: "thread-partial", title: "Long Turn" },
-              visibleTurnItems: [
-                {
-                  id: "tool-tail",
-                  threadId: "thread-partial",
-                  providerTurnId: "turn-long",
-                  type: "command_execution",
-                  status: "completed",
-                  startedAt: new Date(start + 535000).toISOString(),
-                  completedAt: new Date(start + 538000).toISOString(),
-                },
-                {
-                  id: "msg-tail",
-                  threadId: "thread-partial",
-                  providerTurnId: "turn-long",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(start + 540000).toISOString(),
-                  completedAt: new Date(end).toISOString(),
-                },
-              ],
-              providerTurns: [
-                {
-                  id: "turn-long",
-                  threadId: "thread-partial",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "google/gemini-4-neon",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(end).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 50000,
-                    outputTokens: 68200,
-                    hasSubagents: false,
-                  },
-                },
-              ],
+    send(
+      snapshot(
+        {
+          thread: { id: "thread-partial", title: "Long Turn" },
+          visibleTurnItems: [
+            {
+              id: "tool-tail",
+              threadId: "thread-partial",
+              providerTurnId: "turn-long",
+              type: "command_execution",
+              status: "completed",
+              startedAt: iso(start + 535000),
+              completedAt: iso(start + 538000),
             },
-          },
-        ],
-      }),
+            {
+              id: "msg-tail",
+              threadId: "thread-partial",
+              providerTurnId: "turn-long",
+              type: "assistant_message",
+              status: "completed",
+              startedAt: iso(start + 540000),
+              completedAt: iso(end),
+            },
+          ],
+          providerTurns: [
+            {
+              id: "turn-long",
+              threadId: "thread-partial",
+              ordinal: 1,
+              status: "completed",
+              model: "google/gemini-4-neon",
+              startedAt: iso(start),
+              completedAt: iso(end),
+              turnTokenUsage: {
+                usageScope: "main_agent",
+                usageStatus: "complete",
+                inputTokens: 50000,
+                outputTokens: 68200,
+                hasSubagents: false,
+              },
+            },
+          ],
+        },
+        { snapshotSequence: 99 },
+      ),
     );
 
     const turn = store.getThreadSummary("thread-partial").currentTurn!;
@@ -777,44 +523,17 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 1000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-tick",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-tick" },
+    const send = subscribe(store, "req-tick", "thread-tick");
+    send(
+      turnUpdate(1, {
+        id: "turn-tick",
+        threadId: "thread-tick",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
       }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-tick",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-tick",
-                threadId: "thread-tick",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "text-delta",
-            sequence: 2,
-            target: "message",
-            id: "m-tick",
-            chunk: "a".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
+      messageDelta(2, "m-tick", "a".repeat(200), iso(clock)),
     );
 
     // First token is visible immediately; no closed 1-second bucket is required.
@@ -839,22 +558,7 @@ describe("TpsStore end-to-end RPC flow", () => {
 
     // A later burst changes only the live edge, never the already-published history.
     clock = start + 2000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-tick",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 3,
-            target: "message",
-            id: "m-tick",
-            chunk: "a".repeat(400),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
-    );
+    send(messageDelta(3, "m-tick", "a".repeat(400), iso(clock)));
     const t3 = store.getThreadSummary("thread-tick").currentTurn!;
     expect(t3.tpsSeries[0]).toEqual(t1.tpsSeries[0]);
     expect(t3.tpsSeries[t3.tpsSeries.length - 1].tps).toBeCloseTo(100, 1);
@@ -871,68 +575,34 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 15000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-empty-item",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-empty-item" },
+    const send = subscribe(store, "req-empty-item", "thread-empty-item");
+    send(
+      turnUpdate(1, {
+        id: "turn-empty-item",
+        threadId: "thread-empty-item",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
       }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-empty-item",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-empty-item",
-                threadId: "thread-empty-item",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "event",
-            sequence: 2,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "item-compaction",
-                threadId: "thread-empty-item",
-                providerTurnId: "turn-empty-item",
-                type: "compaction",
-                status: "running",
-                startedAt: new Date(start + 200).toISOString(),
-                updatedAt: new Date(start + 1000).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "event",
-            sequence: 3,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "item-reas-placeholder",
-                threadId: "thread-empty-item",
-                providerTurnId: "turn-empty-item",
-                type: "reasoning",
-                status: "running",
-                text: "",
-                startedAt: new Date(start + 500).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+      itemUpdate(2, {
+        id: "item-compaction",
+        threadId: "thread-empty-item",
+        providerTurnId: "turn-empty-item",
+        type: "compaction",
+        status: "running",
+        startedAt: iso(start + 200),
+        updatedAt: iso(start + 1000),
+      }),
+      itemUpdate(3, {
+        id: "item-reas-placeholder",
+        threadId: "thread-empty-item",
+        providerTurnId: "turn-empty-item",
+        type: "reasoning",
+        status: "running",
+        text: "",
+        startedAt: iso(start + 500),
+        updatedAt: iso(clock),
       }),
     );
 
@@ -949,66 +619,50 @@ describe("TpsStore end-to-end RPC flow", () => {
     const clock = start + 123000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-mid-snap",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-mid-snap" },
-      }),
-    );
+    const send = subscribe(store, "req-mid-snap", "thread-mid-snap");
 
-    const snapshotPayload = JSON.stringify({
-      _tag: "Chunk",
-      requestId: "req-mid-snap",
-      values: [
+    const snapshotPayload = snapshot({
+      thread: { id: "thread-mid-snap", title: "Reloaded mid-turn" },
+      providerTurns: [
         {
-          kind: "snapshot",
-          projection: {
-            thread: { id: "thread-mid-snap", title: "Reloaded mid-turn" },
-            providerTurns: [
-              {
-                id: "turn-mid-snap",
-                ordinal: 2,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-                tokenUsage: null,
-                turnTokenUsage: null,
-              },
-            ],
-            visibleTurnItems: [
-              {
-                item: {
-                  id: "mid-reas",
-                  providerTurnId: "turn-mid-snap",
-                  type: "reasoning",
-                  status: "completed",
-                  text: "Discrepancy identified between the metric display refresh rate and the underlying time-series aggregation bucket interval.",
-                  startedAt: new Date(start + 2000).toISOString(),
-                  updatedAt: new Date(start + 6000).toISOString(),
-                },
-              },
-              {
-                item: {
-                  id: "mid-tool",
-                  providerTurnId: "turn-mid-snap",
-                  type: "dynamic_tool",
-                  toolName: "read_file",
-                  status: "completed",
-                  input: { Path: "/src/core/tps-engine.ts", StartLine: 1, EndLine: 200 },
-                  startedAt: new Date(start + 8000).toISOString(),
-                  completedAt: new Date(start + 9000).toISOString(),
-                  updatedAt: new Date(start + 9000).toISOString(),
-                },
-              },
-            ],
+          id: "turn-mid-snap",
+          ordinal: 2,
+          status: "running",
+          model: "google/gemini-4-neon",
+          startedAt: iso(start),
+          tokenUsage: null,
+          turnTokenUsage: null,
+        },
+      ],
+      visibleTurnItems: [
+        {
+          item: {
+            id: "mid-reas",
+            providerTurnId: "turn-mid-snap",
+            type: "reasoning",
+            status: "completed",
+            text: "Discrepancy identified between the metric display refresh rate and the underlying time-series aggregation bucket interval.",
+            startedAt: iso(start + 2000),
+            updatedAt: iso(start + 6000),
+          },
+        },
+        {
+          item: {
+            id: "mid-tool",
+            providerTurnId: "turn-mid-snap",
+            type: "dynamic_tool",
+            toolName: "read_file",
+            status: "completed",
+            input: { Path: "/src/core/tps-engine.ts", StartLine: 1, EndLine: 200 },
+            startedAt: iso(start + 8000),
+            completedAt: iso(start + 9000),
+            updatedAt: iso(start + 9000),
           },
         },
       ],
     });
 
-    store.handleInboundMessage(snapshotPayload);
+    send(snapshotPayload);
     const first = store.getThreadSummary("thread-mid-snap").currentTurn!;
     expect(first.isRunning).toBe(true);
     expect(first.outputTokens).toBeGreaterThan(20);
@@ -1017,7 +671,7 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(first.tpsSeries).toHaveLength(0);
 
     // Re-receiving the exact same snapshot must be idempotent
-    store.handleInboundMessage(snapshotPayload);
+    send(snapshotPayload);
     const second = store.getThreadSummary("thread-mid-snap").currentTurn!;
     expect(second.outputTokens).toBe(first.outputTokens);
     expect(second.tpsSeries).toHaveLength(0);
@@ -1028,120 +682,52 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 1000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-post-tool-ttft",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-post-tool-ttft" },
+    const send = subscribe(store, "req-post-tool-ttft", "thread-post-tool-ttft");
+    send(
+      turnUpdate(1, {
+        id: "turn-post-tool-ttft",
+        threadId: "thread-post-tool-ttft",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
       }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-post-tool-ttft",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-post-tool-ttft",
-                threadId: "thread-post-tool-ttft",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "text-delta",
-            sequence: 2,
-            target: "message",
-            id: "m-post-tool-ttft",
-            chunk: "a".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
+      messageDelta(2, "m-post-tool-ttft", "a".repeat(200), iso(clock)),
     );
 
     clock = start + 8000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-post-tool-ttft",
-        values: [
-          {
-            kind: "event",
-            sequence: 3,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "tool-post-ttft",
-                threadId: "thread-post-tool-ttft",
-                providerTurnId: "turn-post-tool-ttft",
-                type: "command_execution",
-                status: "completed",
-                startedAt: new Date(start + 2000).toISOString(),
-                completedAt: new Date(start + 8000).toISOString(),
-              },
-            },
-          },
-        ],
+    send(
+      itemUpdate(3, {
+        id: "tool-post-ttft",
+        threadId: "thread-post-tool-ttft",
+        providerTurnId: "turn-post-tool-ttft",
+        type: "command_execution",
+        status: "completed",
+        startedAt: iso(start + 2000),
+        completedAt: iso(start + 8000),
       }),
     );
 
     clock = start + 9000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-post-tool-ttft",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 4,
-            target: "message",
-            id: "m-post-tool-ttft-2",
-            chunk: "b".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
-    );
+    send(messageDelta(4, "m-post-tool-ttft-2", "b".repeat(200), iso(clock)));
 
     clock = start + 10000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-post-tool-ttft",
-        values: [
-          {
-            kind: "event",
-            sequence: 5,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-post-tool-ttft",
-                threadId: "thread-post-tool-ttft",
-                ordinal: 1,
-                status: "completed",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-                completedAt: new Date(clock).toISOString(),
-                turnTokenUsage: {
-                  usageScope: "main_agent",
-                  usageStatus: "complete",
-                  inputTokens: 1000,
-                  outputTokens: 400,
-                  hasSubagents: false,
-                },
-              },
-            },
-          },
-        ],
+    send(
+      turnUpdate(5, {
+        id: "turn-post-tool-ttft",
+        threadId: "thread-post-tool-ttft",
+        ordinal: 1,
+        status: "completed",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
+        completedAt: iso(clock),
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 1000,
+          outputTokens: 400,
+          hasSubagents: false,
+        },
       }),
     );
 
@@ -1158,35 +744,15 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 1000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-duplicate-delta",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-duplicate-delta" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-duplicate-delta",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-duplicate-delta",
-                threadId: "thread-duplicate-delta",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-        ],
+    const send = subscribe(store, "req-duplicate-delta", "thread-duplicate-delta");
+    send(
+      turnUpdate(1, {
+        id: "turn-duplicate-delta",
+        threadId: "thread-duplicate-delta",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
       }),
     );
 
@@ -1197,21 +763,9 @@ describe("TpsStore end-to-end RPC flow", () => {
       offset: 0,
       chunk: "a".repeat(200),
     };
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-duplicate-delta",
-        values: [{ ...delta, sequence: 2, occurredAt: new Date(clock).toISOString() }],
-      }),
-    );
+    send({ ...delta, sequence: 2, occurredAt: iso(clock) });
     clock = start + 2000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-duplicate-delta",
-        values: [{ ...delta, sequence: 3, occurredAt: new Date(clock).toISOString() }],
-      }),
-    );
+    send({ ...delta, sequence: 3, occurredAt: iso(clock) });
 
     expect(store.getThreadSummary("thread-duplicate-delta").currentTurn!.outputTokens).toBe(50);
   });
@@ -1221,84 +775,68 @@ describe("TpsStore end-to-end RPC flow", () => {
     const clock = start + 100000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-session",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-session" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-session",
-        values: [
+    const send = subscribe(store, "req-session", "thread-session");
+    send(
+      snapshot({
+        thread: { id: "thread-session", title: "Session" },
+        providerThreads: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-session", title: "Session" },
-              providerThreads: [
-                {
-                  id: "provider-thread-1",
-                  lastRunOrdinal: 2,
-                  updatedAt: new Date(start + 99000).toISOString(),
-                  contextUsage: {
-                    usedTokens: 12000,
-                    maxTokens: 200000,
-                    autoCompactThreshold: 160000,
-                    inputTokens: 3000,
-                    cachedInputTokens: 2100,
-                    outputTokens: 500,
-                    reasoningOutputTokens: 150,
-                    toolUses: 7,
-                    durationMs: 65000,
-                    cost: { amount: 0.12, currency: "USD" },
-                  },
-                },
-              ],
-              providerTurns: [
-                {
-                  id: "turn-session-1",
-                  threadId: "thread-session",
-                  providerThreadId: "provider-thread-1",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(start + 40000).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 1000,
-                    cachedInputTokens: 600,
-                    cacheCreationTokens: 100,
-                    outputTokens: 200,
-                    reasoningTokens: 50,
-                    hasSubagents: false,
-                  },
-                },
-                {
-                  id: "turn-session-2",
-                  threadId: "thread-session",
-                  providerThreadId: "provider-thread-1",
-                  ordinal: 2,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start + 45000).toISOString(),
-                  completedAt: new Date(start + 90000).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 2000,
-                    cachedInputTokens: 1500,
-                    outputTokens: 300,
-                    reasoningTokens: 100,
-                    otherUsage: { inputTokens: 100, outputTokens: 50 },
-                    hasSubagents: true,
-                  },
-                },
-              ],
+            id: "provider-thread-1",
+            lastRunOrdinal: 2,
+            updatedAt: iso(start + 99000),
+            contextUsage: {
+              usedTokens: 12000,
+              maxTokens: 200000,
+              autoCompactThreshold: 160000,
+              inputTokens: 3000,
+              cachedInputTokens: 2100,
+              outputTokens: 500,
+              reasoningOutputTokens: 150,
+              toolUses: 7,
+              durationMs: 65000,
+              cost: { amount: 0.12, currency: "USD" },
+            },
+          },
+        ],
+        providerTurns: [
+          {
+            id: "turn-session-1",
+            threadId: "thread-session",
+            providerThreadId: "provider-thread-1",
+            ordinal: 1,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start),
+            completedAt: iso(start + 40000),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 1000,
+              cachedInputTokens: 600,
+              cacheCreationTokens: 100,
+              outputTokens: 200,
+              reasoningTokens: 50,
+              hasSubagents: false,
+            },
+          },
+          {
+            id: "turn-session-2",
+            threadId: "thread-session",
+            providerThreadId: "provider-thread-1",
+            ordinal: 2,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start + 45000),
+            completedAt: iso(start + 90000),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 2000,
+              cachedInputTokens: 1500,
+              outputTokens: 300,
+              reasoningTokens: 100,
+              otherUsage: { inputTokens: 100, outputTokens: 50 },
+              hasSubagents: true,
             },
           },
         ],
@@ -1332,57 +870,41 @@ describe("TpsStore end-to-end RPC flow", () => {
     const clock = start + 20000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-compaction-session",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-compaction-session" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-compaction-session",
-        values: [
+    const send = subscribe(store, "req-compaction-session", "thread-compaction-session");
+    send(
+      snapshot({
+        thread: { id: "thread-compaction-session", title: "Compacted" },
+        providerThreads: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-compaction-session", title: "Compacted" },
-              providerThreads: [
-                {
-                  id: "provider-thread-compact",
-                  updatedAt: new Date(start + 10000).toISOString(),
-                  contextUsage: { usedTokens: 50000, maxTokens: 200000 },
-                },
-              ],
-              providerTurns: [
-                {
-                  id: "turn-compact",
-                  threadId: "thread-compaction-session",
-                  providerThreadId: "provider-thread-compact",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(start + 9000).toISOString(),
-                },
-              ],
-              visibleTurnItems: [
-                {
-                  item: {
-                    id: "compaction-1",
-                    providerTurnId: "turn-compact",
-                    type: "compaction",
-                    status: "completed",
-                    beforeTokenCount: 50000,
-                    afterTokenCount: 12000,
-                    startedAt: new Date(start + 11000).toISOString(),
-                    completedAt: new Date(start + 12000).toISOString(),
-                    updatedAt: new Date(start + 12000).toISOString(),
-                  },
-                },
-              ],
+            id: "provider-thread-compact",
+            updatedAt: iso(start + 10000),
+            contextUsage: { usedTokens: 50000, maxTokens: 200000 },
+          },
+        ],
+        providerTurns: [
+          {
+            id: "turn-compact",
+            threadId: "thread-compaction-session",
+            providerThreadId: "provider-thread-compact",
+            ordinal: 1,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start),
+            completedAt: iso(start + 9000),
+          },
+        ],
+        visibleTurnItems: [
+          {
+            item: {
+              id: "compaction-1",
+              providerTurnId: "turn-compact",
+              type: "compaction",
+              status: "completed",
+              beforeTokenCount: 50000,
+              afterTokenCount: 12000,
+              startedAt: iso(start + 11000),
+              completedAt: iso(start + 12000),
+              updatedAt: iso(start + 12000),
             },
           },
         ],
@@ -1401,74 +923,34 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 5000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-provider-thread",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-provider-thread" },
+    const send = subscribe(store, "req-provider-thread", "thread-provider-thread");
+    send(
+      turnUpdate(1, {
+        id: "turn-provider-thread",
+        threadId: "thread-provider-thread",
+        providerThreadId: "provider-thread-live",
+        ordinal: 1,
+        status: "running",
+        model: "openai/gpt-6.3-astra",
+        startedAt: iso(start),
       }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-provider-thread",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-provider-thread",
-                threadId: "thread-provider-thread",
-                providerThreadId: "provider-thread-live",
-                ordinal: 1,
-                status: "running",
-                model: "openai/gpt-6.3-astra",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "event",
-            sequence: 2,
-            event: {
-              type: "provider-thread.updated",
-              payload: {
-                id: "provider-thread-live",
-                lastRunOrdinal: 1,
-                updatedAt: new Date(clock).toISOString(),
-                contextUsage: { usedTokens: 5000, maxTokens: 100000 },
-              },
-            },
-          },
-        ],
+      providerUpdate(2, {
+        id: "provider-thread-live",
+        lastRunOrdinal: 1,
+        updatedAt: iso(clock),
+        contextUsage: { usedTokens: 5000, maxTokens: 100000 },
       }),
     );
 
     expect(store.getThreadSummary("thread-provider-thread").session.contextUsedTokens).toBe(5000);
 
     clock = start + 7000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-provider-thread",
-        values: [
-          {
-            kind: "event",
-            sequence: 3,
-            event: {
-              type: "provider-thread.updated",
-              payload: {
-                id: "provider-thread-live",
-                lastRunOrdinal: 1,
-                updatedAt: new Date(clock).toISOString(),
-                contextUsage: { usedTokens: 6500, maxTokens: 100000 },
-              },
-            },
-          },
-        ],
+    send(
+      providerUpdate(3, {
+        id: "provider-thread-live",
+        lastRunOrdinal: 1,
+        updatedAt: iso(clock),
+        contextUsage: { usedTokens: 6500, maxTokens: 100000 },
       }),
     );
 
@@ -1482,84 +964,68 @@ describe("TpsStore end-to-end RPC flow", () => {
     const clock = start + 15000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-multi-tool-snap",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-multi-tool-snap" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-multi-tool-snap",
-        values: [
+    const send = subscribe(store, "req-multi-tool-snap", "thread-multi-tool-snap");
+    send(
+      snapshot({
+        thread: { id: "thread-multi-tool-snap", title: "Multi-tool snapshot" },
+        providerTurns: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-multi-tool-snap", title: "Multi-tool snapshot" },
-              providerTurns: [
-                {
-                  id: "turn-multi-tool",
-                  threadId: "thread-multi-tool-snap",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(start + 10000).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 1000,
-                    outputTokens: 300,
-                    hasSubagents: false,
-                  },
-                },
-              ],
-              turnItems: [
-                {
-                  id: "msg-1",
-                  providerTurnId: "turn-multi-tool",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(start + 1000).toISOString(),
-                  completedAt: new Date(start + 2000).toISOString(),
-                },
-                {
-                  id: "tool-1",
-                  providerTurnId: "turn-multi-tool",
-                  type: "command_execution",
-                  status: "completed",
-                  startedAt: new Date(start + 2000).toISOString(),
-                  completedAt: new Date(start + 4000).toISOString(),
-                },
-                {
-                  id: "msg-2",
-                  providerTurnId: "turn-multi-tool",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(start + 5000).toISOString(),
-                  completedAt: new Date(start + 6000).toISOString(),
-                },
-                {
-                  id: "tool-2",
-                  providerTurnId: "turn-multi-tool",
-                  type: "command_execution",
-                  status: "completed",
-                  startedAt: new Date(start + 6000).toISOString(),
-                  completedAt: new Date(start + 8000).toISOString(),
-                },
-                {
-                  id: "msg-3",
-                  providerTurnId: "turn-multi-tool",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(start + 9000).toISOString(),
-                  completedAt: new Date(start + 10000).toISOString(),
-                },
-              ],
+            id: "turn-multi-tool",
+            threadId: "thread-multi-tool-snap",
+            ordinal: 1,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start),
+            completedAt: iso(start + 10000),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 1000,
+              outputTokens: 300,
+              hasSubagents: false,
             },
+          },
+        ],
+        turnItems: [
+          {
+            id: "msg-1",
+            providerTurnId: "turn-multi-tool",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(start + 1000),
+            completedAt: iso(start + 2000),
+          },
+          {
+            id: "tool-1",
+            providerTurnId: "turn-multi-tool",
+            type: "command_execution",
+            status: "completed",
+            startedAt: iso(start + 2000),
+            completedAt: iso(start + 4000),
+          },
+          {
+            id: "msg-2",
+            providerTurnId: "turn-multi-tool",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(start + 5000),
+            completedAt: iso(start + 6000),
+          },
+          {
+            id: "tool-2",
+            providerTurnId: "turn-multi-tool",
+            type: "command_execution",
+            status: "completed",
+            startedAt: iso(start + 6000),
+            completedAt: iso(start + 8000),
+          },
+          {
+            id: "msg-3",
+            providerTurnId: "turn-multi-tool",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(start + 9000),
+            completedAt: iso(start + 10000),
           },
         ],
       }),
@@ -1584,86 +1050,34 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 1000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-gap",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-gap" },
+    const send = subscribe(store, "req-gap", "thread-gap");
+    send(
+      turnUpdate(1, {
+        id: "turn-gap",
+        threadId: "thread-gap",
+        ordinal: 1,
+        status: "running",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
       }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-gap",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-gap",
-                threadId: "thread-gap",
-                ordinal: 1,
-                status: "running",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "event",
-            sequence: 2,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "item-gap-1",
-                providerTurnId: "turn-gap",
-                messageId: "msg-gap-1",
-                type: "assistant_message",
-                status: "running",
-                text: "a".repeat(200),
-                startedAt: new Date(clock).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-          // Replayed text-delta without mirrorItemId after turn-item.updated must not double-count
-          {
-            kind: "text-delta",
-            sequence: 3,
-            target: "message",
-            id: "msg-gap-1",
-            offset: 0,
-            chunk: "a".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
+      itemUpdate(2, {
+        id: "item-gap-1",
+        providerTurnId: "turn-gap",
+        messageId: "msg-gap-1",
+        type: "assistant_message",
+        status: "running",
+        text: "a".repeat(200),
+        startedAt: iso(clock),
+        updatedAt: iso(clock),
+      }), // Replayed text-delta without mirrorItemId after turn-item.updated must not double-count
+      messageDelta(3, "msg-gap-1", "a".repeat(200), iso(clock), { offset: 0 }),
     );
 
     expect(store.getThreadSummary("thread-gap").currentTurn!.outputTokens).toBe(50);
 
     // Jump 6 seconds forward (e.g. backgrounded tab / tool wait) and emit another burst
     clock = start + 7000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-gap",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 4,
-            target: "message",
-            id: "msg-gap-2",
-            offset: 0,
-            chunk: "b".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
-    );
+    send(messageDelta(4, "msg-gap-2", "b".repeat(200), iso(clock), { offset: 0 }));
 
     const series = store.getThreadSummary("thread-gap").currentTurn!.tpsSeries;
     // Must contain a zero-rate point during the 6-second silence rather than bridging 50 tok/s
@@ -1674,49 +1088,20 @@ describe("TpsStore end-to-end RPC flow", () => {
 
     // Complete turn; late text-delta arriving afterward must be ignored
     clock = start + 8000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-gap",
-        values: [
-          {
-            kind: "event",
-            sequence: 5,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-gap",
-                threadId: "thread-gap",
-                ordinal: 1,
-                status: "completed",
-                model: "google/gemini-4-neon",
-                startedAt: new Date(start).toISOString(),
-                completedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    send(
+      turnUpdate(5, {
+        id: "turn-gap",
+        threadId: "thread-gap",
+        ordinal: 1,
+        status: "completed",
+        model: "google/gemini-4-neon",
+        startedAt: iso(start),
+        completedAt: iso(clock),
       }),
     );
     const doneBeforeLate = store.getThreadSummary("thread-gap").currentTurn!;
     clock = start + 9000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-gap",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 6,
-            target: "message",
-            id: "msg-gap-2",
-            offset: 200,
-            chunk: "c".repeat(400),
-            occurredAt: new Date(clock).toISOString(),
-          },
-        ],
-      }),
-    );
+    send(messageDelta(6, "msg-gap-2", "c".repeat(400), iso(clock), { offset: 200 }));
     const doneAfterLate = store.getThreadSummary("thread-gap").currentTurn!;
     expect(doneAfterLate.outputTokens).toBe(doneBeforeLate.outputTokens);
     expect(doneAfterLate.tpsSeries).toEqual(doneBeforeLate.tpsSeries);
@@ -1727,105 +1112,89 @@ describe("TpsStore end-to-end RPC flow", () => {
     const clock = start + 30000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-session-edge",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-session-edge" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-session-edge",
-        values: [
+    const send = subscribe(store, "req-session-edge", "thread-session-edge");
+    send(
+      snapshot({
+        thread: {
+          id: "thread-session-edge",
+          title: "Edge Session",
+          activeProviderThreadId: "pt-new",
+        },
+        providerThreads: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: {
-                id: "thread-session-edge",
-                title: "Edge Session",
-                activeProviderThreadId: "pt-new",
-              },
-              providerThreads: [
-                {
-                  id: "pt-old",
-                  updatedAt: new Date(start + 5000).toISOString(),
-                  contextUsage: { usedTokens: 90000, maxTokens: 200000 },
-                },
-                {
-                  id: "pt-new",
-                  updatedAt: new Date(start + 10000).toISOString(),
-                  contextUsage: {
-                    usedTokens: 14000,
-                    maxTokens: 200000,
-                    toolUses: 4,
-                    durationMs: 22000,
-                    cost: { amount: 0.0042, currency: "USD" },
-                  },
-                },
-              ],
-              providerTurns: [
-                {
-                  id: "turn-1",
-                  threadId: "thread-session-edge",
-                  providerThreadId: "pt-new",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(start + 9000).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 4000,
-                    cachedInputTokens: 3000,
-                    outputTokens: 500,
-                    hasSubagents: false,
-                  },
-                },
-                {
-                  id: "turn-2-missing-usage",
-                  threadId: "thread-session-edge",
-                  providerThreadId: "pt-new",
-                  ordinal: 2,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start + 12000).toISOString(),
-                  completedAt: new Date(start + 20000).toISOString(),
-                  tokenUsage: {
-                    usedTokens: 26000,
-                    autoCompactThreshold: 170000,
-                    updatedAt: new Date(start + 20000).toISOString(),
-                  },
-                },
-                {
-                  id: "turn-3-dropped",
-                  threadId: "thread-session-edge",
-                  providerThreadId: "pt-new",
-                  ordinal: 3,
-                  status: "cancelled",
-                  promptDropped: true,
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(start + 21000).toISOString(),
-                  completedAt: new Date(start + 21500).toISOString(),
-                },
-              ],
-              visibleTurnItems: [
-                {
-                  // Newer compaction on pt-old must NOT override pt-new context usage
-                  item: {
-                    id: "compaction-old-pt",
-                    providerThreadId: "pt-old",
-                    type: "compaction",
-                    status: "completed",
-                    beforeTokenCount: 90000,
-                    afterTokenCount: 8000,
-                    completedAt: new Date(start + 25000).toISOString(),
-                  },
-                },
-              ],
+            id: "pt-old",
+            updatedAt: iso(start + 5000),
+            contextUsage: { usedTokens: 90000, maxTokens: 200000 },
+          },
+          {
+            id: "pt-new",
+            updatedAt: iso(start + 10000),
+            contextUsage: {
+              usedTokens: 14000,
+              maxTokens: 200000,
+              toolUses: 4,
+              durationMs: 22000,
+              cost: { amount: 0.0042, currency: "USD" },
+            },
+          },
+        ],
+        providerTurns: [
+          {
+            id: "turn-1",
+            threadId: "thread-session-edge",
+            providerThreadId: "pt-new",
+            ordinal: 1,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start),
+            completedAt: iso(start + 9000),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 4000,
+              cachedInputTokens: 3000,
+              outputTokens: 500,
+              hasSubagents: false,
+            },
+          },
+          {
+            id: "turn-2-missing-usage",
+            threadId: "thread-session-edge",
+            providerThreadId: "pt-new",
+            ordinal: 2,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start + 12000),
+            completedAt: iso(start + 20000),
+            tokenUsage: {
+              usedTokens: 26000,
+              autoCompactThreshold: 170000,
+              updatedAt: iso(start + 20000),
+            },
+          },
+          {
+            id: "turn-3-dropped",
+            threadId: "thread-session-edge",
+            providerThreadId: "pt-new",
+            ordinal: 3,
+            status: "cancelled",
+            promptDropped: true,
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(start + 21000),
+            completedAt: iso(start + 21500),
+          },
+        ],
+        visibleTurnItems: [
+          {
+            // Newer compaction on pt-old must NOT override pt-new context usage
+            item: {
+              id: "compaction-old-pt",
+              providerThreadId: "pt-old",
+              type: "compaction",
+              status: "completed",
+              beforeTokenCount: 90000,
+              afterTokenCount: 8000,
+              completedAt: iso(start + 25000),
             },
           },
         ],
@@ -1854,43 +1223,23 @@ describe("TpsStore end-to-end RPC flow", () => {
     let clock = start + 1000;
     const store = new TpsStore({ now: () => clock });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-hidden-think",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-hidden-think" },
-      }),
-    );
+    const send = subscribe(store, "req-hidden-think", "thread-hidden-think");
 
     // Running turn starts with hidden reasoning: no text-delta, only live tokenUsage.outputTokens
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-hidden-think",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-hidden-think",
-                threadId: "thread-hidden-think",
-                ordinal: 1,
-                status: "running",
-                model: "openai/gpt-6.3-astra",
-                startedAt: new Date(start).toISOString(),
-                tokenUsage: {
-                  usedTokens: 5000,
-                  outputTokens: 80,
-                  reasoningOutputTokens: 80,
-                  updatedAt: new Date(clock).toISOString(),
-                },
-              },
-            },
-          },
-        ],
+    send(
+      turnUpdate(1, {
+        id: "turn-hidden-think",
+        threadId: "thread-hidden-think",
+        ordinal: 1,
+        status: "running",
+        model: "openai/gpt-6.3-astra",
+        startedAt: iso(start),
+        tokenUsage: {
+          usedTokens: 5000,
+          outputTokens: 80,
+          reasoningOutputTokens: 80,
+          updatedAt: iso(clock),
+        },
       }),
     );
 
@@ -1903,42 +1252,21 @@ describe("TpsStore end-to-end RPC flow", () => {
 
     // Visible assistant message streams 50 estimated tokens, then tokenUsage reconciles to 130 total
     clock = start + 2000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-hidden-think",
-        values: [
-          {
-            kind: "text-delta",
-            sequence: 2,
-            target: "message",
-            id: "msg-hidden-1",
-            offset: 0,
-            chunk: "a".repeat(200),
-            occurredAt: new Date(clock).toISOString(),
-          },
-          {
-            kind: "event",
-            sequence: 3,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-hidden-think",
-                threadId: "thread-hidden-think",
-                ordinal: 1,
-                status: "running",
-                model: "openai/gpt-6.3-astra",
-                startedAt: new Date(start).toISOString(),
-                tokenUsage: {
-                  usedTokens: 5130,
-                  outputTokens: 130,
-                  reasoningOutputTokens: 80,
-                  updatedAt: new Date(clock).toISOString(),
-                },
-              },
-            },
-          },
-        ],
+    send(
+      messageDelta(2, "msg-hidden-1", "a".repeat(200), iso(clock), { offset: 0 }),
+      turnUpdate(3, {
+        id: "turn-hidden-think",
+        threadId: "thread-hidden-think",
+        ordinal: 1,
+        status: "running",
+        model: "openai/gpt-6.3-astra",
+        startedAt: iso(start),
+        tokenUsage: {
+          usedTokens: 5130,
+          outputTokens: 130,
+          reasoningOutputTokens: 80,
+          updatedAt: iso(clock),
+        },
       }),
     );
 
@@ -1949,27 +1277,14 @@ describe("TpsStore end-to-end RPC flow", () => {
 
     // Active tool call produces an explicit toolSpan on TurnMetrics
     clock = start + 5000;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-hidden-think",
-        values: [
-          {
-            kind: "event",
-            sequence: 4,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "tool-active",
-                providerTurnId: "turn-hidden-think",
-                type: "command_execution",
-                status: "running",
-                startedAt: new Date(start + 2500).toISOString(),
-                updatedAt: new Date(clock).toISOString(),
-              },
-            },
-          },
-        ],
+    send(
+      itemUpdate(4, {
+        id: "tool-active",
+        providerTurnId: "turn-hidden-think",
+        type: "command_execution",
+        status: "running",
+        startedAt: iso(start + 2500),
+        updatedAt: iso(clock),
       }),
     );
 
@@ -1989,52 +1304,36 @@ describe("TpsStore end-to-end RPC flow", () => {
     };
 
     const store1 = new TpsStore({ now: () => start + 5000, storage });
-    store1.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-hist",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-hist-1" },
-      }),
-    );
-    store1.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-hist",
-        values: [
+    const send = subscribe(store1, "req-hist", "thread-hist-1");
+    send(
+      snapshot({
+        thread: { id: "thread-hist-1", title: "History Thread" },
+        providerTurns: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-hist-1", title: "History Thread" },
-              providerTurns: [
-                {
-                  id: "turn-hist-1",
-                  threadId: "thread-hist-1",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "google/gemini-4-neon",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(start + 5000).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 1000,
-                    outputTokens: 400,
-                    hasSubagents: false,
-                  },
-                },
-              ],
-              turnItems: [
-                {
-                  id: "msg-hist-1",
-                  providerTurnId: "turn-hist-1",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(start + 1000).toISOString(),
-                  completedAt: new Date(start + 5000).toISOString(),
-                },
-              ],
+            id: "turn-hist-1",
+            threadId: "thread-hist-1",
+            ordinal: 1,
+            status: "completed",
+            model: "google/gemini-4-neon",
+            startedAt: iso(start),
+            completedAt: iso(start + 5000),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 1000,
+              outputTokens: 400,
+              hasSubagents: false,
             },
+          },
+        ],
+        turnItems: [
+          {
+            id: "msg-hist-1",
+            providerTurnId: "turn-hist-1",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(start + 1000),
+            completedAt: iso(start + 5000),
           },
         ],
       }),
@@ -2068,134 +1367,113 @@ describe("TpsStore end-to-end RPC flow", () => {
     };
     const store = new TpsStore({ now: () => start + 20_000, storage });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-usage",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-usage" },
-      }),
-    );
+    const send = subscribe(store, "req-usage", "thread-usage");
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-usage",
-        values: [
+    send(
+      snapshot({
+        thread: { id: "thread-usage", title: "Usage Breakdown" },
+        providerTurns: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-usage", title: "Usage Breakdown" },
-              providerTurns: [
-                {
-                  id: "turn-full",
-                  threadId: "thread-usage",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "anthropic/claude-sonnet-4-6",
-                  startedAt: new Date(start).toISOString(),
-                  completedAt: new Date(start + 10_000).toISOString(),
-                  turnTokenUsage: {
-                    usageScope: "main_agent",
-                    usageStatus: "complete",
-                    inputTokens: 2000,
-                    cachedInputTokens: 1500,
-                    cacheCreationTokens: 300,
-                    outputTokens: 500,
-                    reasoningTokens: 120,
-                    otherUsage: { inputTokens: 80, outputTokens: 20 },
-                    hasSubagents: true,
-                    models: [
-                      "anthropic/claude-sonnet-4-6",
-                      "openai/gpt-5",
-                      "claude-sonnet-4-6",
-                      "",
-                    ],
-                  },
-                },
-                {
-                  id: "turn-capped-partial",
-                  threadId: "thread-usage",
-                  ordinal: 2,
-                  status: "completed",
-                  model: "openai/gpt-5",
-                  startedAt: new Date(start + 10_000).toISOString(),
-                  completedAt: new Date(start + 15_000).toISOString(),
-                  turnTokenUsage: {
-                    usageStatus: "partial",
-                    inputTokens: 500,
-                    cachedInputTokens: 900,
-                    cacheCreationTokens: 700,
-                    outputTokens: 100,
-                    hasSubagents: false,
-                    models: [],
-                  },
-                },
-                {
-                  id: "turn-fallback",
-                  threadId: "thread-usage",
-                  ordinal: 3,
-                  status: "completed",
-                  model: null,
-                  startedAt: new Date(start + 15_000).toISOString(),
-                  completedAt: new Date(start + 18_000).toISOString(),
-                  tokenUsage: {
-                    inputTokens: 1000,
-                    cachedInputTokens: 400,
-                    outputTokens: 200,
-                    reasoningOutputTokens: 50,
-                  },
-                },
-                {
-                  id: "turn-unavail",
-                  threadId: "thread-usage",
-                  ordinal: 4,
-                  status: "completed",
-                  startedAt: new Date(start + 18_000).toISOString(),
-                  completedAt: new Date(start + 19_000).toISOString(),
-                  turnTokenUsage: {
-                    usageStatus: "unavailable",
-                    inputTokens: 0,
-                    cachedInputTokens: 0,
-                    outputTokens: 0,
-                  },
-                },
-              ],
-              turnItems: [
-                {
-                  id: "item-tool-1",
-                  providerTurnId: "turn-full",
-                  type: "command_execution",
-                  status: "completed",
-                  startedAt: new Date(start + 1000).toISOString(),
-                  completedAt: new Date(start + 2000).toISOString(),
-                },
-                {
-                  id: "item-tool-2",
-                  providerTurnId: "turn-full",
-                  type: "file_change",
-                  status: "completed",
-                  startedAt: new Date(start + 2500).toISOString(),
-                  completedAt: new Date(start + 3000).toISOString(),
-                },
-                {
-                  id: "item-nonexec",
-                  providerTurnId: "turn-full",
-                  type: "dynamic_tool",
-                  toolNonExecutionKind: "ask_user",
-                  status: "completed",
-                },
-                {
-                  id: "item-msg-1",
-                  messageId: "msg-full-1",
-                  providerTurnId: "turn-full",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(start + 500).toISOString(),
-                  completedAt: new Date(start + 10_000).toISOString(),
-                },
-              ],
+            id: "turn-full",
+            threadId: "thread-usage",
+            ordinal: 1,
+            status: "completed",
+            model: "anthropic/claude-sonnet-4-6",
+            startedAt: iso(start),
+            completedAt: iso(start + 10_000),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 2000,
+              cachedInputTokens: 1500,
+              cacheCreationTokens: 300,
+              outputTokens: 500,
+              reasoningTokens: 120,
+              otherUsage: { inputTokens: 80, outputTokens: 20 },
+              hasSubagents: true,
+              models: ["anthropic/claude-sonnet-4-6", "openai/gpt-5", "claude-sonnet-4-6", ""],
             },
+          },
+          {
+            id: "turn-capped-partial",
+            threadId: "thread-usage",
+            ordinal: 2,
+            status: "completed",
+            model: "openai/gpt-5",
+            startedAt: iso(start + 10_000),
+            completedAt: iso(start + 15_000),
+            turnTokenUsage: {
+              usageStatus: "partial",
+              inputTokens: 500,
+              cachedInputTokens: 900,
+              cacheCreationTokens: 700,
+              outputTokens: 100,
+              hasSubagents: false,
+              models: [],
+            },
+          },
+          {
+            id: "turn-fallback",
+            threadId: "thread-usage",
+            ordinal: 3,
+            status: "completed",
+            model: null,
+            startedAt: iso(start + 15_000),
+            completedAt: iso(start + 18_000),
+            tokenUsage: {
+              inputTokens: 1000,
+              cachedInputTokens: 400,
+              outputTokens: 200,
+              reasoningOutputTokens: 50,
+            },
+          },
+          {
+            id: "turn-unavail",
+            threadId: "thread-usage",
+            ordinal: 4,
+            status: "completed",
+            startedAt: iso(start + 18_000),
+            completedAt: iso(start + 19_000),
+            turnTokenUsage: {
+              usageStatus: "unavailable",
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+            },
+          },
+        ],
+        turnItems: [
+          {
+            id: "item-tool-1",
+            providerTurnId: "turn-full",
+            type: "command_execution",
+            status: "completed",
+            startedAt: iso(start + 1000),
+            completedAt: iso(start + 2000),
+          },
+          {
+            id: "item-tool-2",
+            providerTurnId: "turn-full",
+            type: "file_change",
+            status: "completed",
+            startedAt: iso(start + 2500),
+            completedAt: iso(start + 3000),
+          },
+          {
+            id: "item-nonexec",
+            providerTurnId: "turn-full",
+            type: "dynamic_tool",
+            toolNonExecutionKind: "ask_user",
+            status: "completed",
+          },
+          {
+            id: "item-msg-1",
+            messageId: "msg-full-1",
+            providerTurnId: "turn-full",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(start + 500),
+            completedAt: iso(start + 10_000),
           },
         ],
       }),
@@ -2306,140 +1584,108 @@ describe("TpsStore end-to-end RPC flow", () => {
     const store = new TpsStore({ now: () => clock });
 
     // Subscribe main thread and side-chat thread
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-main",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-main" },
-      }),
-    );
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-side",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "thread-side" },
-      }),
-    );
+    const sendMain = subscribe(store, "req-main", "thread-main");
+    const sendSide = subscribe(store, "req-side", "thread-side");
     store.setActiveThreadId("thread-main");
 
     // Snapshot on main thread with multi-message turn and a dropped turn
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-main",
-        values: [
+    sendMain(
+      snapshot({
+        thread: { id: "thread-main", title: "Main" },
+        providerTurns: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-main", title: "Main" },
-              providerTurns: [
-                {
-                  id: "turn-m1",
-                  threadId: "thread-main",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "openai/gpt-6.3-astra",
-                  startedAt: new Date(clock).toISOString(),
-                  completedAt: new Date(clock + 6000).toISOString(),
-                  turnTokenUsage: {
-                    inputTokens: 1500,
-                    cachedInputTokens: 1200,
-                    outputTokens: 300,
-                    usageStatus: "complete",
-                  },
-                },
-                {
-                  id: "turn-dropped",
-                  threadId: "thread-main",
-                  ordinal: 2,
-                  status: "completed",
-                  promptDropped: true,
-                  startedAt: new Date(clock + 6000).toISOString(),
-                  completedAt: new Date(clock + 7000).toISOString(),
-                  turnTokenUsage: { inputTokens: 100, outputTokens: 50 },
-                },
-              ],
-              turnItems: [
-                {
-                  id: "item-m1-a",
-                  messageId: "msg-m1-intermediate",
-                  providerTurnId: "turn-m1",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(clock + 500).toISOString(),
-                  completedAt: new Date(clock + 1500).toISOString(),
-                },
-                {
-                  id: "item-m1-tool",
-                  providerTurnId: "turn-m1",
-                  type: "command_execution",
-                  status: "completed",
-                  startedAt: new Date(clock + 1500).toISOString(),
-                  completedAt: new Date(clock + 3500).toISOString(),
-                },
-                {
-                  id: "item-m1-b",
-                  messageId: "msg-m1-final",
-                  providerTurnId: "turn-m1",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(clock + 4000).toISOString(),
-                  completedAt: new Date(clock + 6000).toISOString(),
-                },
-                {
-                  id: "item-dropped",
-                  messageId: "msg-dropped",
-                  providerTurnId: "turn-dropped",
-                  type: "assistant_message",
-                  status: "completed",
-                },
-              ],
+            id: "turn-m1",
+            threadId: "thread-main",
+            ordinal: 1,
+            status: "completed",
+            model: "openai/gpt-6.3-astra",
+            startedAt: iso(clock),
+            completedAt: iso(clock + 6000),
+            turnTokenUsage: {
+              inputTokens: 1500,
+              cachedInputTokens: 1200,
+              outputTokens: 300,
+              usageStatus: "complete",
             },
+          },
+          {
+            id: "turn-dropped",
+            threadId: "thread-main",
+            ordinal: 2,
+            status: "completed",
+            promptDropped: true,
+            startedAt: iso(clock + 6000),
+            completedAt: iso(clock + 7000),
+            turnTokenUsage: { inputTokens: 100, outputTokens: 50 },
+          },
+        ],
+        turnItems: [
+          {
+            id: "item-m1-a",
+            messageId: "msg-m1-intermediate",
+            providerTurnId: "turn-m1",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(clock + 500),
+            completedAt: iso(clock + 1500),
+          },
+          {
+            id: "item-m1-tool",
+            providerTurnId: "turn-m1",
+            type: "command_execution",
+            status: "completed",
+            startedAt: iso(clock + 1500),
+            completedAt: iso(clock + 3500),
+          },
+          {
+            id: "item-m1-b",
+            messageId: "msg-m1-final",
+            providerTurnId: "turn-m1",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(clock + 4000),
+            completedAt: iso(clock + 6000),
+          },
+          {
+            id: "item-dropped",
+            messageId: "msg-dropped",
+            providerTurnId: "turn-dropped",
+            type: "assistant_message",
+            status: "completed",
           },
         ],
       }),
     );
 
     // Snapshot on side-chat thread
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-side",
-        values: [
+    sendSide(
+      snapshot({
+        thread: { id: "thread-side", title: "Side Chat" },
+        providerTurns: [
           {
-            kind: "snapshot",
-            projection: {
-              thread: { id: "thread-side", title: "Side Chat" },
-              providerTurns: [
-                {
-                  id: "turn-s1",
-                  threadId: "thread-side",
-                  ordinal: 1,
-                  status: "completed",
-                  model: "anthropic/claude-opus-4-6",
-                  startedAt: new Date(clock).toISOString(),
-                  completedAt: new Date(clock + 4000).toISOString(),
-                  turnTokenUsage: {
-                    inputTokens: 800,
-                    outputTokens: 200,
-                    usageStatus: "complete",
-                  },
-                },
-              ],
-              visibleTurnItems: [
-                {
-                  id: "item-s1",
-                  messageId: "msg-side-1",
-                  providerTurnId: "turn-s1",
-                  type: "assistant_message",
-                  status: "completed",
-                  startedAt: new Date(clock + 500).toISOString(),
-                  completedAt: new Date(clock + 4000).toISOString(),
-                },
-              ],
+            id: "turn-s1",
+            threadId: "thread-side",
+            ordinal: 1,
+            status: "completed",
+            model: "anthropic/claude-opus-4-6",
+            startedAt: iso(clock),
+            completedAt: iso(clock + 4000),
+            turnTokenUsage: {
+              inputTokens: 800,
+              outputTokens: 200,
+              usageStatus: "complete",
             },
+          },
+        ],
+        visibleTurnItems: [
+          {
+            id: "item-s1",
+            messageId: "msg-side-1",
+            providerTurnId: "turn-s1",
+            type: "assistant_message",
+            status: "completed",
+            startedAt: iso(clock + 500),
+            completedAt: iso(clock + 4000),
           },
         ],
       }),
@@ -2468,36 +1714,17 @@ describe("TpsStore end-to-end RPC flow", () => {
     // Live running turn on thread-main: text-delta maps messageId & mirrorItemId immediately
     clock += 10_000;
     const liveStart = clock;
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-main",
-        values: [
-          {
-            kind: "event",
-            sequence: 10,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-m2",
-                threadId: "thread-main",
-                ordinal: 3,
-                status: "running",
-                model: "openai/gpt-6.3-astra",
-                startedAt: new Date(liveStart).toISOString(),
-              },
-            },
-          },
-          {
-            kind: "text-delta",
-            sequence: 11,
-            target: "message",
-            id: "msg-live-1",
-            mirrorItemId: "item-live-1",
-            chunk: "a".repeat(80),
-            occurredAt: new Date(liveStart + 500).toISOString(),
-          },
-        ],
+    sendMain(
+      turnUpdate(10, {
+        id: "turn-m2",
+        threadId: "thread-main",
+        ordinal: 3,
+        status: "running",
+        model: "openai/gpt-6.3-astra",
+        startedAt: iso(liveStart),
+      }),
+      messageDelta(11, "msg-live-1", "a".repeat(80), iso(liveStart + 500), {
+        mirrorItemId: "item-live-1",
       }),
     );
 
@@ -2507,43 +1734,23 @@ describe("TpsStore end-to-end RPC flow", () => {
     // Live turn-item.updated without providerTurnId:
     // - live item (>= turn start) attaches to running turn
     // - historical item (< turn start) is NOT misattributed to running turn
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-main",
-        values: [
-          {
-            kind: "event",
-            sequence: 12,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "item-live-no-tid",
-                messageId: "msg-live-no-tid",
-                type: "assistant_message",
-                status: "running",
-                startedAt: new Date(liveStart + 800).toISOString(),
-                text: "hello world",
-              },
-            },
-          },
-          {
-            kind: "event",
-            sequence: 13,
-            event: {
-              type: "turn-item.updated",
-              payload: {
-                id: "item-old-no-tid",
-                messageId: "msg-old-no-tid",
-                type: "assistant_message",
-                status: "completed",
-                startedAt: new Date(liveStart - 5000).toISOString(),
-                completedAt: new Date(liveStart - 4000).toISOString(),
-                text: "old message",
-              },
-            },
-          },
-        ],
+    sendMain(
+      itemUpdate(12, {
+        id: "item-live-no-tid",
+        messageId: "msg-live-no-tid",
+        type: "assistant_message",
+        status: "running",
+        startedAt: iso(liveStart + 800),
+        text: "hello world",
+      }),
+      itemUpdate(13, {
+        id: "item-old-no-tid",
+        messageId: "msg-old-no-tid",
+        type: "assistant_message",
+        status: "completed",
+        startedAt: iso(liveStart - 5000),
+        completedAt: iso(liveStart - 4000),
+        text: "old message",
       }),
     );
 
@@ -2562,48 +1769,34 @@ describe("TpsStore end-to-end RPC flow", () => {
     const t0 = Date.parse("2026-12-23T01:00:00.000Z");
     const store = new TpsStore({ now: () => t0, storage });
 
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-sid-1",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "11111111-1111-4111-8111-111111111111" },
-      }),
-    );
+    const sendFirst = subscribe(store, "req-sid-1", "11111111-1111-4111-8111-111111111111");
 
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-sid-1",
-        values: [
-          {
-            kind: "snapshot",
-            ids: ["pt-old", "pt-active", "sess-claude-old", "sess-codex-active"],
-            projection: {
-              thread: {
-                id: "11111111-1111-4111-8111-111111111111",
-                activeProviderThreadId: 1,
-              },
-              providerThreads: [
-                {
-                  id: 0,
-                  driver: "claude",
-                  lastRunOrdinal: 1,
-                  updatedAt: new Date(t0 - 10_000).toISOString(),
-                  nativeThreadRef: { driver: "claude", nativeId: 2, strength: "strong" },
-                },
-                {
-                  id: 1,
-                  driver: "codex",
-                  lastRunOrdinal: 2,
-                  updatedAt: new Date(t0).toISOString(),
-                  nativeThreadRef: { driver: "codex", nativeId: 3, strength: "strong" },
-                },
-              ],
-            },
+    sendFirst(
+      snapshot(
+        {
+          thread: {
+            id: "11111111-1111-4111-8111-111111111111",
+            activeProviderThreadId: 1,
           },
-        ],
-      }),
+          providerThreads: [
+            {
+              id: 0,
+              driver: "claude",
+              lastRunOrdinal: 1,
+              updatedAt: iso(t0 - 10_000),
+              nativeThreadRef: { driver: "claude", nativeId: 2, strength: "strong" },
+            },
+            {
+              id: 1,
+              driver: "codex",
+              lastRunOrdinal: 2,
+              updatedAt: iso(t0),
+              nativeThreadRef: { driver: "codex", nativeId: 3, strength: "strong" },
+            },
+          ],
+        },
+        { ids: ["pt-old", "pt-active", "sess-claude-old", "sess-codex-active"] },
+      ),
     );
 
     const id1 = store.getSessionIdentity("11111111-1111-4111-8111-111111111111");
@@ -2614,23 +1807,10 @@ describe("TpsStore end-to-end RPC flow", () => {
     );
 
     // Switching activeProviderThreadId updates resolved Session ID
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-sid-1",
-        values: [
-          {
-            kind: "event",
-            sequence: 2,
-            event: {
-              type: "thread.updated",
-              payload: {
-                id: "11111111-1111-4111-8111-111111111111",
-                activeProviderThreadId: "pt-old",
-              },
-            },
-          },
-        ],
+    sendFirst(
+      threadUpdate(2, {
+        id: "11111111-1111-4111-8111-111111111111",
+        activeProviderThreadId: "pt-old",
       }),
     );
     expect(store.getSessionIdentity("11111111-1111-4111-8111-111111111111")?.sessionId).toBe(
@@ -2638,35 +1818,15 @@ describe("TpsStore end-to-end RPC flow", () => {
     );
 
     // Turn-level nativeThreadRef fills in sessionId when providerThread snapshot hasn't arrived yet
-    store.handleOutboundMessage(
-      JSON.stringify({
-        _tag: "Request",
-        id: "req-sid-2",
-        tag: "orchestration.subscribeThread",
-        payload: { threadId: "22222222-2222-4222-8222-222222222222" },
-      }),
-    );
-    store.handleInboundMessage(
-      JSON.stringify({
-        _tag: "Chunk",
-        requestId: "req-sid-2",
-        values: [
-          {
-            kind: "event",
-            sequence: 1,
-            event: {
-              type: "provider-turn.updated",
-              payload: {
-                id: "turn-ref-1",
-                threadId: "22222222-2222-4222-8222-222222222222",
-                providerThreadId: "pt-2",
-                ordinal: 1,
-                status: "running",
-                nativeThreadRef: { driver: "antigravity", nativeId: "conv-agy-999" },
-              },
-            },
-          },
-        ],
+    const sendSecond = subscribe(store, "req-sid-2", "22222222-2222-4222-8222-222222222222");
+    sendSecond(
+      turnUpdate(1, {
+        id: "turn-ref-1",
+        threadId: "22222222-2222-4222-8222-222222222222",
+        providerThreadId: "pt-2",
+        ordinal: 1,
+        status: "running",
+        nativeThreadRef: { driver: "antigravity", nativeId: "conv-agy-999" },
       }),
     );
     expect(store.getSessionIdentity("22222222-2222-4222-8222-222222222222")?.sessionId).toBe(

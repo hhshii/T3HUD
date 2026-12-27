@@ -2,7 +2,7 @@
   "name": "t3-hud",
   "version": "0.0.1",
   "private": true,
-  "description": "Minimalist React + Radix UI + TypeScript HUD & plugin kit for T3 Code Desktop, powered by Vite+.",
+  "description": "Minimalist Preact + TypeScript HUD & plugin kit for T3 Code Desktop, powered by Vite+.",
   "type": "module",
   "scripts": {
     "build": "vp build",
@@ -14,13 +14,9 @@
     "bench": "node scripts/benchmark.ts"
   },
   "devDependencies": {
-    "@radix-ui/react-popover": "^1.4.0",
     "@types/node": "^25.5.0",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "lucide-react": "^1.94.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
+    "es-toolkit": "^1.54.0",
+    "preact": "^11.3.0",
     "typescript": "^5.9.3",
     "vite-plus": "^1.11.0"
   },
