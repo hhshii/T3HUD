@@ -66,6 +66,7 @@ export function createPluginHost({
     plugins = new Map<string, Rec>(),
     known = new Set<string>();
   let activeThreadId: string | null = null;
+  let draft = false;
   const read = (k: string) => safeCall(() => storage?.getItem(k)?.trim()),
     save = (k: string, v: string) => safeCall(() => storage?.setItem(k, v)),
     rawEn: unknown = safeCall(() => JSON.parse(read(K_EN) || "{}")),
@@ -131,6 +132,7 @@ export function createPluginHost({
     const decoded = safeCall(() => parts.map(decodeURIComponent));
     const id = decoded?.[0];
     if (!id || !decoded) return;
+    if (decoded[1] === "draft") return null;
     if (
       decoded[1] === "threads" ||
       UUID.test(decoded[1]) ||
@@ -138,7 +140,7 @@ export function createPluginHost({
       (decoded.length === 2 && id.startsWith("thread:"))
     )
       return id;
-    if (decoded[1] === "draft" || decoded[1] === "settings") return;
+    if (decoded[1] === "settings") return;
     return decoded.find((part) => known.has(part) || UUID.test(part));
   };
   const ready = (cb: () => void) => {
@@ -194,6 +196,7 @@ export function createPluginHost({
     storage,
     getLocale,
     getActiveThreadId: () => activeThreadId,
+    isDraft: () => draft,
     getHudMode: mode.get,
     getShowTurnStats: stats.get,
     getCompact: compact.get,
@@ -218,7 +221,14 @@ export function createPluginHost({
       known.add(id);
       if (id !== activeThreadId) thread.emit((activeThreadId = id));
     },
-    syncActiveThreadFromLocation: () => host.setActiveThreadId(locId() ?? ""),
+    syncActiveThreadFromLocation() {
+      const id = locId();
+      const wasDraft = draft;
+      draft = id === null;
+      if (id) host.setActiveThreadId(id);
+      // Returning from a draft can reuse both the composer and the previous thread ID.
+      if (draft !== wasDraft) host.requestHudRender();
+    },
     setHudMode(v: string) {
       const next = typeof v === "string" && v.trim();
       return next === "thread-details" || next === "model-inline" || next === "both"
@@ -262,7 +272,8 @@ export function createPluginHost({
         const route = win?.location?.hash?.startsWith("#/")
           ? win.location.hash.slice(1)
           : win?.location?.pathname;
-        if (!route?.startsWith("/settings/")) host.setActiveThreadId(locId() || id);
+        if (!route?.startsWith("/settings/") && !route?.startsWith("/draft/"))
+          host.setActiveThreadId(locId() || id);
       }
       outgoing.emit(raw, msgs, isPlainObject(conn) ? conn : undefined);
     },

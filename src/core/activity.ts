@@ -181,6 +181,32 @@ export function readActivity(store: TpsStoreLike) {
 
 export const activityFilters = ["all", "running", "attention", "queued", "disconnected"] as const;
 export type ActivityFilter = (typeof activityFilters)[number];
+
+// The shell can start a run before a provider turn exists. Background jobs alone
+// don't indicate that the composer is waiting for a response.
+export function isGenerating(
+  native: Pick<NativeData, "threads" | "environments">,
+  store: TpsStoreLike,
+  id: string,
+) {
+  const matches = native.threads.filter((row) => row.id === id);
+  if (matches.length !== 1) return store.hasActiveTurn(id);
+  const [thread] = matches;
+  if (
+    thread.archived ||
+    thread.attention ||
+    thread.status === "queued" ||
+    thread.status === "rolled_back" ||
+    thread.status === "disconnected" ||
+    !native.environments.some((env) => env.id === thread.environmentId && env.connected)
+  )
+    return false;
+  // A terminal run event can arrive before the provider's final turn update.
+  const state = stateOf(thread.status);
+  if (state && state !== "idle") return state === "pending" || state === "running";
+  return thread.busy || store.hasActiveTurn(id);
+}
+
 const rowState = (status: string) => {
   switch (status) {
     case "preparing":

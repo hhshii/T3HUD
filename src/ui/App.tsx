@@ -1,4 +1,5 @@
 import { h, render } from "preact";
+import { isGenerating } from "../core/activity.ts";
 import type * as T from "../core/types.ts";
 import type { NativeData } from "../core/native-types.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
@@ -25,17 +26,19 @@ type Mount = {
 };
 
 const card = "[data-thread-details-card]";
+const composer = '[data-chat-composer-main-surface="true"]';
 const picker = "[data-chat-provider-model-picker]";
 const inline = `:is(${picker},[data-chat-provider-unavailable="true"])`;
 const row =
   ':is([data-timeline-row-kind="assistant-meta"],[data-timeline-row-kind="message"][data-message-role="assistant"])[data-message-id]';
 const meta = ":scope > div > div.flex.items-center.text-xs.tabular-nums";
-const own = "[data-t3p-mount],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page";
-const targets = `${card},${inline},${row}`;
+const own =
+  "[data-t3p-mount],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page,.t3p-composer-glow";
+const targets = `${card},${inline},${row},${composer}`;
 const inlineCls = "t3p-inline-host shrink-0 mr-1";
 const cardCls = "t3p-details-host shrink-0 w-full border-t border-border";
 const attrs =
-  "hidden aria-hidden style class data-state data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role data-thread-details-card data-chat-provider-model-picker data-chat-provider-unavailable";
+  "hidden aria-hidden style class data-state data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role data-thread-details-card data-chat-provider-model-picker data-chat-provider-unavailable data-chat-composer-main-surface";
 const visible = (el: Element) =>
   el.isConnected &&
   !el.closest('[hidden],[aria-hidden="true"]') &&
@@ -60,6 +63,7 @@ export function installHud(
   const hud: Hud = { host, store, engine, native, t: host.createTranslator(MESSAGES) };
   const menus = installMenus(hud);
   const mounts = new Map<Element, Mount>();
+  const composers = new Map<Element, HTMLElement>();
   const active = new Set<Mount>();
   const dirty = new Set<Element>();
   const sidePanes = "[data-side-chat-pane]";
@@ -91,10 +95,17 @@ export function installHud(
     signal,
   );
   const root = document.documentElement;
+  function paintComposer(glow: HTMLElement, target: Element) {
+    const main = host.isDraft() ? null : host.getActiveThreadId() || store.activeThreadId;
+    const id = resolveSurfaceThreadId(target, main);
+    if (host.getGlow() && id && isGenerating(native, store, id)) {
+      if (glow.parentElement !== target) target.append(glow);
+    } else if (glow.parentElement) glow.remove();
+  }
   function appearance() {
     root.toggleAttribute("data-t3p-compact", host.getCompact());
-    root.toggleAttribute("data-t3p-glow", host.getGlow());
     root.style.setProperty("--t3p-accent", host.getAccent());
+    composers.forEach(paintComposer);
   }
   appearance();
   let revision = -1;
@@ -124,6 +135,7 @@ export function installHud(
   }
   function refresh() {
     if (document.hidden) return;
+    if (host.getGlow()) composers.forEach(paintComposer);
     const next = store.getReplyVersion();
     (next === revision ? active : mounts).forEach(paint);
     revision = next;
@@ -137,6 +149,7 @@ export function installHud(
 
   function placement(target: Element) {
     if (!visible(target)) return;
+    if (target.matches(composer)) return target;
     if (target.matches(row)) return host.getShowTurnStats() && target.querySelector(meta);
     if (target.matches(card)) return host.getHudMode() !== "model-inline" && content(target);
     if (host.getHudMode() === "thread-details" || !target.matches(inline)) return;
@@ -149,6 +162,23 @@ export function installHud(
     const list = Array.from(dirty, (target) => ({ target, parent: placement(target) }));
     dirty.clear();
     for (const { target, parent } of list) {
+      const isComposer = target.matches(composer);
+      if (isComposer || composers.has(target)) {
+        let glow = composers.get(target);
+        if (!parent || !isComposer) {
+          glow?.remove();
+          composers.delete(target);
+          continue;
+        }
+        if (!glow) {
+          glow = document.createElement("span");
+          glow.className = "t3p-composer-glow";
+          glow.setAttribute("aria-hidden", "true");
+          composers.set(target, glow);
+        }
+        paintComposer(glow, target);
+        continue;
+      }
       let mount = mounts.get(target);
       const id = resolveSurfaceThreadId(target, host.getActiveThreadId() || store.activeThreadId);
       const message = target.matches(row) ? target.getAttribute("data-message-id") : null;
@@ -182,7 +212,7 @@ export function installHud(
   };
   const scan = (node: Element) => {
     if (node.matches(own)) return;
-    if (node.matches(targets) || mounts.has(node)) queue(node);
+    if (node.matches(targets) || mounts.has(node) || composers.has(node)) queue(node);
     if (node.childElementCount) node.querySelectorAll(targets).forEach(queue);
   };
   const observer = new MutationObserver((records) => {
@@ -192,6 +222,7 @@ export function installHud(
       if (type === "childList") {
         const changed = [...addedNodes, ...removedNodes].filter((n) => n instanceof Element);
         if (!changed.length || target.closest(own)) continue;
+        if (removedNodes.length && composers.has(target)) queue(target);
         panesChanged ||= changed.some(
           (el) =>
             el.matches(sidePanes) || (el.childElementCount > 0 && !!el.querySelector(sidePanes)),
@@ -229,6 +260,9 @@ export function installHud(
     if (revision !== store.getReplyVersion()) update.cancel();
     update();
   });
+  const offNative = native.subscribe(() => {
+    if (host.getGlow()) composers.forEach(paintComposer);
+  });
   host.subscribeHud((r) => {
     renderSettings();
     if (r === "appearance") return appearance();
@@ -252,11 +286,12 @@ export function installHud(
   return () => {
     menus.abort();
     unsub();
+    offNative();
     cancelAnimationFrame(frame);
     observer.disconnect();
     mounts.forEach(detach);
+    composers.forEach((glow) => glow.remove());
     root.removeAttribute("data-t3p-compact");
-    root.removeAttribute("data-t3p-glow");
     root.style.removeProperty("--t3p-accent");
   };
 }

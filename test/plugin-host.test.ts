@@ -50,6 +50,28 @@ describe("T3HUD Host", () => {
     expect(host.getActiveThreadId()).toBe(id);
   });
 
+  it("refreshes the composer when switching to a draft and back to the same thread", () => {
+    const location = { hash: "#/threads/env/main" };
+    const host = createPluginHost({ storage: null, documentObj: null, windowObj: { location } });
+    host.syncActiveThreadFromLocation();
+    const drafts: boolean[] = [];
+    host.subscribeHud(() => drafts.push(host.isDraft()));
+    location.hash = "#/draft/new";
+    host.syncActiveThreadFromLocation();
+    host.emitOutbound(
+      JSON.stringify({
+        _tag: "Request",
+        tag: "orchestration.subscribeThread",
+        id: "2",
+        payload: { threadId: "side" },
+      }),
+    );
+    expect(host.getActiveThreadId()).toBe("main");
+    location.hash = "#/threads/env/main";
+    host.syncActiveThreadFromLocation();
+    expect(drafts).toEqual([true, false]);
+  });
+
   it("registers plugins, fans out RPC frames, and handles enable/disable lifecycle", () => {
     const storage = makeMemoryStorage();
     const host = createPluginHost({ storage, windowObj: null, documentObj: null });

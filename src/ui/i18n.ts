@@ -8,8 +8,9 @@ const ENTRIES = {
   activity: "Agents|Agent 监控|Agent 監控|エージェント|에이전트",
   sessions: "Sessions|会话工具|對話工具|セッション|세션",
   compact: "Compact HUD|紧凑布局|緊湊佈局|コンパクト表示|간결한 레이아웃",
-  glow: "Glow while generating|生成时显示流光|生成時顯示流光|生成中の光彩|생성 중 발광 효과",
-  accent: "Live accent color|实时曲线强调色|即時曲線強調色|ライブグラフの色|실시간 그래프 색상",
+  glow: "Composer glow while generating|生成时显示输入框流光|生成時顯示輸入框流光|生成中に入力欄の枠を光らせる|생성 중 입력창 테두리 발광",
+  accent:
+    "Chart and composer accent|曲线与输入框流光颜色|曲線與輸入框流光顏色|グラフと入力欄の光の色|그래프 및 입력창 발광 색상",
   reset: "Reset|重置|重設|リセット|초기화",
   displayMode: "Display Mode|展示模式|顯示模式|表示モード|표시 모드",
   modeThreadDetails: "Thread Details|会话详情|對話詳情|スレッド詳細|스레드 세부정보",
