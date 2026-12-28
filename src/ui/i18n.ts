@@ -164,22 +164,71 @@ const ENTRIES = {
     "Preview on composer (4s)|在输入框试看 4 秒|在輸入框試看 4 秒|入力欄で4秒試す|입력창에서 4초 미리보기",
   previewingGlow: "Previewing…|预览中…|預覽中…|プレビュー中…|미리보기 중…",
 
+  // 3D particle orb & animation frame rate
+  progressOrb:
+    "3D task progress particle orb|右侧 3D 任务进度粒子球|右側 3D 任務進度粒子球|3D タスク進捗パーティクル球|3D 작업 진행 파티클 오브",
+  progressOrbTitle: "Task progress|任务进度|任務進度|タスク進捗|작업 진행",
+  orbPalette:
+    "3D orb color palette|粒子球配色方案|粒子球配色方案|パーティクル球の配色|파티클 오브 팔레트",
+  orbColor:
+    "Custom 3D orb color|自定义粒子球颜色|自訂粒子球顏色|カスタム粒子球カラー|사용자 지정 오브 색상",
+  orbPreviewCaption:
+    "Live 3D particle morph preview · click a stage|实时 3D 粒子变形预览 · 点击切换形态|即時 3D 粒子變形預覽 · 點擊切換形態|3D パーティクル変形プレビュー・状態を選択|실시간 3D 파티클 변형 미리보기 · 단계 클릭",
+  orbSolving: "Solving|思考推演|思考推演|思考推論|사고 추론",
+  orbSearching: "Searching|检索查阅|檢索查閱|検索・調査|검색 조회",
+  orbWorking: "Working|工具执行|工具執行|ツール実行|도구 실행",
+  orbComposing: "Composing|生成回复|生成回覆|回答生成|답변 생성",
+  orbConnecting: "Connecting|待机连接|待機連接|接続・待機|연결 대기",
+  orbWaiting: "Waiting for approval|等待审批|等待核准|承認待ち|승인 대기",
+  orbIdle: "Ready|就绪待机|就緒待機|待機中|대기 중",
+  orbSteps:
+    "{completed} / {total} steps|已完成 {completed} / {total} 步|已完成 {completed} / {total} 步|{completed} / {total} ステップ|{completed} / {total} 단계",
+  animationFps:
+    "Animation frame rate cap|动效帧率上限|動效幀率上限|アニメーション FPS 上限|애니메이션 프레임 제한",
+
   // Sidebar optimizations
   sidebar:
     "Active thread animation|运行中会话动效|執行中對話動效|実行中スレッド動効|실행 중 스레드 모션",
   sidebarPreviewRunning: "Running session|运行中会话|執行中對話|実行中のセッション|실행 중인 세션",
   sidebarPreviewWaiting:
     "Waiting for approval|等待审批（自动琥珀色）|等待核准（自動琥珀色）|承認待ち（琥珀色）|승인 대기 (호박색)",
+  sidebarMonitor:
+    "Pinned in-progress monitor group|侧栏顶部「进行中」聚合分组|側欄頂部「進行中」聚合分組|サイドバー上部「進行中」固定グループ|사이드바 상단 '진행 중' 고정 그룹",
+  sidebarMonitorKeepDone:
+    "Keep recently finished sessions|保留刚完成会话直到点击|保留剛完成對話直到點擊|完了直後のセッションを残す|방금 완료된 세션 유지",
+  monitorTitle: "In progress|进行中|進行中|進行中|진행 중",
+  monitorRunning: "Running|运行中|執行中|実行中|실행 중",
+  monitorWaiting: "Approval|待审批|待核准|承認待ち|승인 대기",
+  monitorDone: "Done|已完成|已完成|完了|완료",
+  monitorClearDone: "Clear done|清除已读|清除已讀|完了を消す|완료 지우기",
+  projectColors:
+    "Per-project color & gradient badges|按项目自动配色与渐变标|依專案自動配色與漸層標|プロジェクト別の配色とグラデーション|프로젝트별 자동 색상 및 그라데이션",
   selection: "Selected thread|当前会话样式|目前對話樣式|選択したスレッド|선택한 대화",
   sidebarDensity: "Sidebar density|侧栏紧凑密度|側欄緊湊密度|サイドバー密度|사이드바 밀도",
   sidebarFolders:
     "Project folder styling|项目分组样式|專案分組樣式|プロジェクトフォルダ表示|프로젝트 폴더 스타일",
+  projectThreadLimit:
+    "Threads shown per project|每个项目默认显示条数|每個專案預設顯示條數|プロジェクトごとの表示件数|프로젝트당 기본 표시 수",
+  projectLimitItems:
+    "{count} threads|最多 {count} 条|最多 {count} 條|最大 {count} 件|최대 {count}개",
+  projectLimitAll: "Expand all|全部展开|全部展開|すべて展開|모두 펼치기",
+  folderShowMore:
+    "Show {count} more|展开剩余 {count} 条|展開剩餘 {count} 條|残り {count} 件を表示|{count}개 더 보기",
+  folderShowLess: "Show less|收起|收起|折りたたむ|접기",
   sidebarFilter:
     "Quick status filter bar|顶部状态快捷筛选栏|頂部狀態快捷篩選欄|上部クイックフィルタバー|상단 빠른 상태 필터 바",
   sidebarDates:
     "Creation-date prefix (MM-DD)|标题显示创建日期前缀|標題顯示建立日期前綴|作成日プレフィックス (MM-DD)|생성 날짜 접두사 (MM-DD)",
-  sidebarExpandFolders:
-    "Auto-expand hidden folder threads|自动展开项目内折叠会话|自動展開專案內折疊對話|折りたたまれたスレッドを自動展開|접힌 폴더 스레드 자동 펼치기",
+  confirmArchive:
+    "Confirm before archiving|归档前弹出二次确认|封存前彈出二次確認|アーカイブ前に確認ダイアログ|보관 전 확인 팝업",
+  confirmArchiveTitle: "Archive confirmation|确认归档|確認封存|アーカイブの確認|보관 확인",
+  confirmArchiveBody:
+    "Archive “{name}”? You can restore archived threads later.|确定要归档「{name}」吗？归档后可随时恢复。|確定要封存「{name}」嗎？封存後可隨時復原。|「{name}」をアーカイブしますか？後から復元できます。|'{name}'을(를) 보관할까요? 나중에 복원할 수 있습니다.",
+  confirmArchiveCancel: "Cancel|取消|取消|キャンセル|취소",
+  confirmArchiveOk: "Archive|确认归档|確認封存|アーカイブ|보관",
+  hideLocalBadge:
+    "Hide local machine suffix|隐藏侧栏「本机」标签后缀|隱藏側欄「本機」標籤後綴|ローカル端末ラベルを隠す|사이드바 '로컬' 접미사 숨기기",
+  all: "Expand all|全部展开|全部展開|すべて展開|모두 펼치기",
   sidebarDividers: "Row divider lines|侧栏行分隔线|側欄行分隔線|区切り線を表示|행 구분선 표시",
   sidebarFontSize:
     "Sidebar text size|侧栏文字字号|側欄文字字級|サイドバー文字サイズ|사이드바 글꼴 크기",

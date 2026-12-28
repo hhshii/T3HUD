@@ -6,7 +6,8 @@ import { Preferences } from "./Preferences.tsx";
 import { installComposerGlow } from "./composer-glow.ts";
 import { installSidebarEnhancer } from "./sidebar-enhancer.ts";
 import { installLayoutEnhancer } from "./layout-enhancer.ts";
-import { appearanceStyles } from "../core/appearance.ts";
+import { installProgressOrb } from "./progress-orb.ts";
+import { appearanceStyles, resolveAnimationFps, resolveOrbColors } from "../core/appearance.ts";
 import "./appearance.css";
 import "./settings.css";
 
@@ -28,10 +29,34 @@ export function installAppearance(host: PluginContext) {
     emptyFilter: t("filterEmpty"),
     showAll: t("filterShowAll"),
     filterAria: t("sidebarFilter"),
+    monitorTitle: t("monitorTitle"),
+    monitorRunning: t("monitorRunning"),
+    monitorWaiting: t("monitorWaiting"),
+    monitorDone: t("monitorDone"),
+    monitorClearDone: t("monitorClearDone"),
+    folderShowMore: (count) => t("folderShowMore", { count }),
+    folderShowLess: t("folderShowLess"),
+    confirmArchiveTitle: t("confirmArchiveTitle"),
+    confirmArchiveBody: (name) => t("confirmArchiveBody", { name }),
+    confirmArchiveCancel: t("confirmArchiveCancel"),
+    confirmArchiveOk: t("confirmArchiveOk"),
   }));
   const layout = installLayoutEnhancer(() => ({
     outlineTitle: t("outlineTitle"),
     turnLabel: (index) => t("outlineTurn", { index }),
+  }));
+  const orb = installProgressOrb(() => ({
+    title: t("progressOrbTitle"),
+    stages: {
+      solving: t("orbSolving"),
+      searching: t("orbSearching"),
+      working: t("orbWorking"),
+      composing: t("orbComposing"),
+      connecting: t("orbConnecting"),
+    },
+    waiting: t("orbWaiting"),
+    idle: t("orbIdle"),
+    steps: (completed, total) => t("orbSteps", { completed, total }),
   }));
 
   let customStyleEl: HTMLStyleElement | null = null;
@@ -90,7 +115,12 @@ export function installAppearance(host: PluginContext) {
       enabled: options.enabled,
       filter: options.sidebarFilter,
       dates: options.sidebarDates,
-      expandFolders: options.sidebarExpandFolders,
+      projectColors: options.projectColors,
+      monitor: options.sidebarMonitor,
+      monitorKeepDone: options.sidebarMonitorKeepDone,
+      projectThreadLimit: options.projectThreadLimit,
+      confirmArchive: options.confirmArchive,
+      hideLocalBadge: options.hideLocalBadge,
       unreadBadge: options.titleUnreadBadge,
     });
     layout.configure({
@@ -99,6 +129,11 @@ export function installAppearance(host: PluginContext) {
       expandThinking: options.expandThinking,
       collapseTools: options.collapseTools,
     });
+    orb.configure({
+      enabled: options.enabled && options.progressOrb,
+      colors: resolveOrbColors(options),
+      fps: resolveAnimationFps(options.animationFps),
+    });
     syncCustomCss(options.enabled && options.customCssEnabled, options.customCss);
     renderPage();
   }
@@ -106,6 +141,7 @@ export function installAppearance(host: PluginContext) {
   host.onLocaleChange(() => {
     sidebar.refreshLabels();
     layout.refreshLabels();
+    orb.refreshLabels();
     renderPage();
   });
   document.addEventListener(
@@ -133,6 +169,7 @@ export function installAppearance(host: PluginContext) {
     glow.dispose();
     sidebar.dispose();
     layout.dispose();
+    orb.dispose();
     syncCustomCss(false, "");
     for (const name of applied.keys()) {
       if (name.startsWith("--")) root.style.removeProperty(name);

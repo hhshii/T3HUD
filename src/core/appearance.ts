@@ -18,6 +18,19 @@ export function resolveBeamColors(options: Appearance): [string, string, string]
   return [stops[0], stops[1], stops[2]];
 }
 
+export function resolveOrbColors(options: Appearance): [string, string, string] {
+  if (options.orbPalette === "theme") {
+    const c = options.accentColor;
+    return [c, c, c];
+  }
+  if (options.orbPalette === "custom") {
+    const c = options.orbColor;
+    return [c, c, c];
+  }
+  const stops = BEAM_PALETTES[options.orbPalette];
+  return [stops[0], stops[1], stops[2]];
+}
+
 export function resolveSidebarColors(options: Appearance): [string, string] {
   if (options.sidebarPalette === "theme") {
     const c = options.accentColor;
@@ -35,6 +48,12 @@ export function resolveBubbleColor(options: Appearance): string {
   if (options.bubblePalette === "theme") return options.accentColor;
   if (options.bubblePalette === "custom") return options.bubbleColor;
   return BUBBLE_PALETTES[options.bubblePalette];
+}
+
+export function resolveAnimationFps(fps: Appearance["animationFps"]): number {
+  if (fps === "auto") return 0;
+  const parsed = Number(fps);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 // Only set overrides that the user selected, while always keeping T3HUD's
@@ -67,6 +86,12 @@ export function appearanceStyles(options: Appearance) {
   setVar("sidebar-c1", side1);
   setVar("sidebar-c2", side2);
 
+  const fps = resolveAnimationFps(options.animationFps);
+  if (fps > 0) {
+    styles.set("data-t3p-fps", String(fps));
+    setVar("fps-steps", Math.max(12, Math.round(fps * (3 / options.beamSpeed))));
+  }
+
   if (options.glow) {
     add("lap-duration", 3 / options.beamSpeed, "s");
     add("beam-intensity", options.intensity);
@@ -89,6 +114,7 @@ export function appearanceStyles(options: Appearance) {
   flag("sidebar", options.sidebar);
   flag("sidebar-density", options.sidebarDensity);
   flag("sidebar-folders", options.sidebarFolders);
+  flag("project-colors", options.projectColors);
   flag("sidebar-dividers", options.sidebarDividers);
   flag("width", options.width);
   flag("typeface", options.typeface);

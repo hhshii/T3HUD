@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import {
   ACCENT_SWATCHES,
   BEAM_PALETTES,
@@ -15,6 +15,13 @@ import {
   type Appearance,
   type ColorKey,
 } from "../core/preferences.ts";
+import { resolveAnimationFps, resolveOrbColors } from "../core/appearance.ts";
+import {
+  ORB_STAGES,
+  createOrbCanvas,
+  type OrbCanvasHandle,
+  type OrbStage,
+} from "./progress-orb.ts";
 import type { PluginContext, TranslatorFn } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
 
@@ -39,6 +46,10 @@ const groups: readonly (readonly [
       "thickness",
       "halo",
       "focusRing",
+      "progressOrb",
+      "orbPalette",
+      "orbColor",
+      "animationFps",
     ],
   ],
   [
@@ -48,12 +59,17 @@ const groups: readonly (readonly [
       "sidebar",
       "sidebarPalette",
       "sidebarColor",
+      "sidebarMonitor",
+      "sidebarMonitorKeepDone",
+      "projectColors",
       "selection",
       "sidebarDensity",
       "sidebarFolders",
+      "projectThreadLimit",
       "sidebarFilter",
       "sidebarDates",
-      "sidebarExpandFolders",
+      "confirmArchive",
+      "hideLocalBadge",
       "sidebarDividers",
       "titleUnreadBadge",
       "rowRadius",
@@ -119,22 +135,24 @@ const beamOptions = new Set<Setting>([
   "thickness",
   "halo",
 ]);
+const orbOptions = new Set<Setting>(["orbPalette", "orbColor"]);
 const sidebarMotionOptions = new Set<Setting>(["sidebarPalette", "sidebarColor"]);
 const colorOptionKeys = new Set<Setting>([
   "accentColor",
   "beamColor",
+  "orbColor",
   "sidebarColor",
   "bubbleColor",
 ]);
 
 function palettePreviewBackground(
-  key: "beamPalette" | "sidebarPalette" | "bubblePalette",
+  key: "beamPalette" | "orbPalette" | "sidebarPalette" | "bubblePalette",
   item: string,
   options: Appearance,
 ): string {
   if (item === "theme") return options.accentColor;
-  if (key === "beamPalette") {
-    if (item === "custom") return options.beamColor;
+  if (key === "beamPalette" || key === "orbPalette") {
+    if (item === "custom") return key === "orbPalette" ? options.orbColor : options.beamColor;
     const stops = BEAM_PALETTES[item as keyof typeof BEAM_PALETTES];
     return stops
       ? `linear-gradient(135deg, ${stops[0]}, ${stops[1]}, ${stops[2]})`
@@ -147,6 +165,69 @@ function palettePreviewBackground(
   }
   if (item === "custom") return options.bubbleColor;
   return BUBBLE_PALETTES[item as keyof typeof BUBBLE_PALETTES] ?? options.accentColor;
+}
+
+const ORB_STAGE_KEYS: Record<OrbStage, MessageKey> = {
+  solving: "orbSolving",
+  searching: "orbSearching",
+  working: "orbWorking",
+  composing: "orbComposing",
+  connecting: "orbConnecting",
+};
+
+function OrbLivePreview({ options, t }: { options: Appearance; t: TranslatorFn<MessageKey> }) {
+  const [stage, setStage] = useState<OrbStage>("solving");
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const handleRef = useRef<OrbCanvasHandle | null>(null);
+  const colors = resolveOrbColors(options);
+  const fps = resolveAnimationFps(options.animationFps);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handle = createOrbCanvas(canvas, 62, {
+      stage,
+      active: stage !== "connecting",
+      waiting: false,
+      colors,
+      fps,
+    });
+    handleRef.current = handle;
+    return () => {
+      handle.dispose();
+      handleRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    handleRef.current?.setState(stage, stage !== "connecting", false);
+  }, [stage]);
+
+  useEffect(() => {
+    handleRef.current?.setStyle(colors, fps);
+  }, [colors[0], colors[1], colors[2], fps]);
+
+  return (
+    <div class="t3p-preview-orb-box">
+      <canvas ref={canvasRef} class="t3p-orb-canvas" aria-hidden="true" />
+      <div class="t3p-preview-orb-controls">
+        <span class="t3p-preview-label">{t("orbPreviewCaption")}</span>
+        <div class="t3p-palette-chips" role="group" aria-label={t("progressOrb")}>
+          {ORB_STAGES.map((s) => (
+            <button
+              key={s}
+              type="button"
+              class="t3p-palette-chip"
+              aria-pressed={stage === s}
+              onClick={() => setStage(s)}
+            >
+              <span>{t(ORB_STAGE_KEYS[s])}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 type Props = {
@@ -168,16 +249,29 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
   const models = tps?.getLeaderboard().slice(0, 4) ?? [];
   const query = search.trim().toLowerCase();
   const matches = (text: string) => !query || text.toLowerCase().includes(query);
-  const label = (v: string) => (/^\d+$/.test(v) ? v : t(v as MessageKey));
+  const label = (v: string, key?: Setting) => {
+    if (key === "animationFps" && /^\d+$/.test(v)) return `${v} FPS`;
+    if (key === "projectThreadLimit" && /^\d+$/.test(v))
+      return t("projectLimitItems", { count: v });
+    if (key === "projectThreadLimit" && v === "all") return t("projectLimitAll");
+    return /^\d+$/.test(v) ? v : t(v as MessageKey);
+  };
+
+  function isConditionallyHidden(key: Setting) {
+    if (key === "beamColor" && options.beamPalette !== "custom") return true;
+    if (key === "orbColor" && options.orbPalette !== "custom") return true;
+    if (key === "sidebarColor" && options.sidebarPalette !== "custom") return true;
+    if (key === "bubbleColor" && options.bubblePalette !== "custom") return true;
+    if (key === "sidebarMonitorKeepDone" && !options.sidebarMonitor) return true;
+    if (key === "customCss" && !options.customCssEnabled) return true;
+    return false;
+  }
 
   function showKey(key: Setting) {
-    if (key === "beamColor" && options.beamPalette !== "custom") return false;
-    if (key === "sidebarColor" && options.sidebarPalette !== "custom") return false;
-    if (key === "bubbleColor" && options.bubblePalette !== "custom") return false;
-    if (key === "customCss" && !options.customCssEnabled) return false;
+    if (isConditionallyHidden(key)) return false;
     if (!query) return true;
     if (matches(key) || matches(t(key as MessageKey))) return true;
-    return choices[key as keyof typeof choices]?.some((v) => matches(label(v)));
+    return choices[key as keyof typeof choices]?.some((v) => matches(label(v, key)));
   }
 
   function change(patch: Partial<Appearance>) {
@@ -242,7 +336,7 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
   }
 
   function renderPaletteChips(
-    key: "beamPalette" | "sidebarPalette" | "bubblePalette",
+    key: "beamPalette" | "orbPalette" | "sidebarPalette" | "bubblePalette",
     disabled: boolean,
   ) {
     const list = choices[key];
@@ -263,7 +357,7 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
               aria-hidden="true"
               style={{ background: palettePreviewBackground(key, item, options) }}
             />
-            <span>{label(item)}</span>
+            <span>{label(item, key)}</span>
           </button>
         ))}
       </div>
@@ -276,12 +370,18 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
     const disabled =
       (key !== "enabled" && !options.enabled) ||
       (beamOptions.has(key) && !options.glow) ||
+      (orbOptions.has(key) && !options.progressOrb) ||
       (sidebarMotionOptions.has(key) && options.sidebar === "off");
 
     if (colorOptionKeys.has(key)) {
       return renderColorControl(key as ColorKey, disabled);
     }
-    if (key === "beamPalette" || key === "sidebarPalette" || key === "bubblePalette") {
+    if (
+      key === "beamPalette" ||
+      key === "orbPalette" ||
+      key === "sidebarPalette" ||
+      key === "bubblePalette"
+    ) {
       return renderPaletteChips(key, disabled);
     }
     if (key === "customCss") {
@@ -347,7 +447,7 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
       >
         {list.map((item) => (
           <option value={item} key={item}>
-            {label(item)}
+            {label(item, key)}
           </option>
         ))}
       </select>
@@ -442,13 +542,7 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
   const sections = groups.map(([group, headingKey, keys]) => {
     if (!query && activeTab !== "all" && activeTab !== group) return null;
     const shown = matches(t(headingKey))
-      ? keys.filter((k) => {
-          if (k === "beamColor" && options.beamPalette !== "custom") return false;
-          if (k === "sidebarColor" && options.sidebarPalette !== "custom") return false;
-          if (k === "bubbleColor" && options.bubblePalette !== "custom") return false;
-          if (k === "customCss" && !options.customCssEnabled) return false;
-          return true;
-        })
+      ? keys.filter((k) => !isConditionallyHidden(k))
       : keys.filter(showKey);
     if (!shown.length) return null;
     return (
@@ -465,14 +559,19 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
           </button>
         </header>
         {group === "motion" && renderGlowPreview()}
+        {group === "motion" && options.enabled && options.progressOrb && (
+          <OrbLivePreview options={options} t={t} />
+        )}
         {group === "navigation" && renderSidebarPreview()}
         {shown.map((key) => {
           const stacked =
             key === "accentColor" ||
             key === "beamPalette" ||
+            key === "orbPalette" ||
             key === "sidebarPalette" ||
             key === "bubblePalette" ||
             key === "beamColor" ||
+            key === "orbColor" ||
             key === "sidebarColor" ||
             key === "bubbleColor" ||
             key === "customCss";

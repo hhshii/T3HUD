@@ -28,6 +28,17 @@ export const ACCENT_SWATCHES = [
   "#ec4899",
 ] as const;
 
+export const PROJECT_PALETTES: readonly (readonly [string, string])[] = [
+  ["#6366f1", "#818cf8"],
+  ["#0ea5e9", "#38bdf8"],
+  ["#10b981", "#34d399"],
+  ["#8b5cf6", "#c084fc"],
+  ["#f43f5e", "#fb7185"],
+  ["#f59e0b", "#fbbf24"],
+  ["#14b8a6", "#2dd4bf"],
+  ["#f97316", "#fb923c"],
+];
+
 export const BEAM_PALETTES = {
   theme: null,
   aurora: ["#22d3ee", "#34d399", "#818cf8"],
@@ -60,10 +71,13 @@ export const BUBBLE_PALETTES = {
 
 export const choices = {
   beamPalette: ["theme", "aurora", "prism", "neon", "sunset", "ocean", "custom"],
+  orbPalette: ["theme", "aurora", "prism", "neon", "sunset", "ocean", "custom"],
+  animationFps: ["auto", "60", "45", "30", "24", "15"],
   sidebar: ["off", "sweep", "inner", "outer", "border"],
   sidebarPalette: ["theme", "aurora", "emerald", "sky", "violet", "amber", "rose", "custom"],
   sidebarDensity: ["native", "compact", "ultra"],
   sidebarFolders: ["native", "enhanced", "card"],
+  projectThreadLimit: ["native", "1", "2", "3", "4", "5", "6", "8", "10", "all"],
   selection: ["native", "stripe", "tinted", "both", "pill"],
   bubblePalette: ["theme", "warm", "ocean", "emerald", "violet", "custom"],
   compactLayout: ["native", "compact", "ultra"],
@@ -97,7 +111,13 @@ export const ranges = {
   sidebarWidth: { min: 220, max: 380, step: 10, unit: "px", native: true },
 } as const;
 
-export const colorKeys = ["accentColor", "beamColor", "sidebarColor", "bubbleColor"] as const;
+export const colorKeys = [
+  "accentColor",
+  "beamColor",
+  "orbColor",
+  "sidebarColor",
+  "bubbleColor",
+] as const;
 export type ColorKey = (typeof colorKeys)[number];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const MAX_CUSTOM_CSS = 32768;
@@ -108,14 +128,19 @@ export type Appearance = Selects &
   Record<ColorKey, string> & {
     enabled: boolean;
     glow: boolean;
+    progressOrb: boolean;
     focusRing: boolean;
     replyRule: boolean;
     inlineCode: boolean;
     lineNumbers: boolean;
+    projectColors: boolean;
+    sidebarMonitor: boolean;
+    sidebarMonitorKeepDone: boolean;
     sidebarFilter: boolean;
     sidebarDates: boolean;
-    sidebarExpandFolders: boolean;
     sidebarDividers: boolean;
+    confirmArchive: boolean;
+    hideLocalBadge: boolean;
     titleUnreadBadge: boolean;
     turnOutline: boolean;
     hideVoiceButton: boolean;
@@ -131,11 +156,15 @@ export const defaults: Appearance = {
   accentColor: "#6366f1",
   beamPalette: "theme",
   beamColor: "#0ea5e9",
+  orbPalette: "theme",
+  orbColor: "#8b5cf6",
   sidebarPalette: "theme",
   sidebarColor: "#10b981",
   bubblePalette: "theme",
   bubbleColor: "#6366f1",
   glow: true,
+  progressOrb: true,
+  animationFps: "auto",
   beamSpeed: 1,
   intensity: 1,
   thickness: 2,
@@ -170,10 +199,15 @@ export const defaults: Appearance = {
   sidebar: "sweep",
   sidebarDensity: "compact",
   sidebarFolders: "enhanced",
+  projectColors: true,
+  sidebarMonitor: true,
+  sidebarMonitorKeepDone: true,
   sidebarFilter: true,
   sidebarDates: true,
-  sidebarExpandFolders: false,
+  projectThreadLimit: "native",
   sidebarDividers: false,
+  confirmArchive: true,
+  hideLocalBadge: false,
   sidebarFontSize: 0,
   sidebarWidth: 0,
   rowRadius: 0,
@@ -188,6 +222,7 @@ export const presets = {
     ...defaults,
     accentColor: "#3b82f6",
     beamPalette: "ocean",
+    orbPalette: "ocean",
     sidebarPalette: "sky",
     compactLayout: "ultra",
     width: "wide",
@@ -207,7 +242,9 @@ export const presets = {
     sidebar: "sweep",
     sidebarDensity: "ultra",
     sidebarFolders: "card",
+    projectColors: true,
     sidebarDividers: true,
+    hideLocalBadge: true,
     sidebarFontSize: 12,
     detailsWidth: "compact",
     tint: 12,
@@ -216,6 +253,7 @@ export const presets = {
     ...defaults,
     accentColor: "#d97706",
     beamPalette: "sunset",
+    orbPalette: "sunset",
     sidebarPalette: "amber",
     bubblePalette: "warm",
     compactLayout: "native",
@@ -243,6 +281,7 @@ export const presets = {
     ...defaults,
     accentColor: "#0d9488",
     beamPalette: "aurora",
+    orbPalette: "aurora",
     sidebarPalette: "emerald",
     bubblePalette: "emerald",
     compactLayout: "compact",
@@ -265,6 +304,7 @@ export const presets = {
     ...defaults,
     accentColor: "#06b6d4",
     beamPalette: "neon",
+    orbPalette: "neon",
     sidebarPalette: "aurora",
     bubblePalette: "violet",
     compactLayout: "compact",
@@ -298,6 +338,15 @@ export function normalizeHexColor(value: unknown): string | null {
   return trimmed.toLowerCase();
 }
 
+export function projectPaletteFor(key: string): readonly [string, string] {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return PROJECT_PALETTES[Math.abs(hash) % PROJECT_PALETTES.length];
+}
+
 function valid(name: keyof Appearance, value: unknown) {
   if (typeof defaults[name] === "boolean") return typeof value === "boolean";
   if (name === "customCss") return typeof value === "string" && value.length <= MAX_CUSTOM_CSS;
@@ -323,6 +372,10 @@ function parseAppearance(data: unknown, strict: boolean) {
         : data[name];
       Object.assign(patch, { [name]: normalized });
     } else if (strict) throw new Error("Invalid appearance setting: " + name);
+  }
+  // Migrate previous boolean sidebarExpandFolders to projectThreadLimit.
+  if (!Object.hasOwn(patch, "projectThreadLimit") && data.sidebarExpandFolders === true) {
+    Object.assign(patch, { projectThreadLimit: "all" });
   }
   return patch;
 }

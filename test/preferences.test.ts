@@ -2,8 +2,10 @@ import { describe, it, expect } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import {
   appearanceStyles,
+  resolveAnimationFps,
   resolveBeamColors,
   resolveBubbleColor,
+  resolveOrbColors,
   resolveSidebarColors,
 } from "../src/core/appearance.ts";
 import {
@@ -14,6 +16,7 @@ import {
   normalizeHexColor,
   preferences,
   presets,
+  projectPaletteFor,
   optionKeys,
   LOCALE_OPTIONS,
 } from "../src/core/preferences.ts";
@@ -24,8 +27,11 @@ import {
   classifySidebarThread,
   extractEpochMs,
   formatShortDate,
+  isArchiveTrigger,
+  isLocalMachineLabel,
   stripTitleBadge,
 } from "../src/ui/sidebar-enhancer.ts";
+import { ORB_STAGES, buildFormation } from "../src/ui/progress-orb.ts";
 import {
   extractTurnSnippet,
   shouldAutoCollapseTool,
@@ -341,6 +347,7 @@ describe("sidebar enhancer helpers", () => {
 
     expect(classifySidebarThread(makeItem("working", []))).toEqual({
       isRunning: true,
+      isWaiting: false,
       isPinned: false,
       isAttention: false,
       isCurrent: false,
@@ -351,10 +358,77 @@ describe("sidebar enhancer helpers", () => {
       ),
     ).toEqual({
       isRunning: false,
+      isWaiting: true,
       isPinned: true,
       isAttention: true,
       isCurrent: true,
     });
+  });
+
+  it("recognizes localized local-machine labels and archive triggers while skipping unarchive", () => {
+    expect(isLocalMachineLabel("This computer")).toBe(true);
+    expect(isLocalMachineLabel(" 本机 ")).toBe(true);
+    expect(isLocalMachineLabel("這台電腦")).toBe(true);
+    expect(isLocalMachineLabel("Production VPS")).toBe(false);
+
+    const makeBtn = (aria: string, role = "button", text = "") => {
+      const btn = {
+        tagName: "BUTTON",
+        getAttribute: (name: string) =>
+          name === "aria-label" ? aria : name === "role" ? role : null,
+        textContent: text,
+        closest: (sel: string) => (sel.includes("data-t3p-mount") ? null : btn),
+      } as unknown as Element;
+      return btn;
+    };
+    expect(isArchiveTrigger(makeBtn("Archive thread"))).not.toBeNull();
+    expect(isArchiveTrigger(makeBtn("归档对话"))).not.toBeNull();
+    expect(isArchiveTrigger(makeBtn("", "menuitem", "Archive thread"))).not.toBeNull();
+    expect(isArchiveTrigger(makeBtn("Unarchive thread"))).toBeNull();
+    expect(isArchiveTrigger(makeBtn("Delete thread"))).toBeNull();
+  });
+
+  it("assigns deterministic per-project palettes and resolves orb/FPS settings", () => {
+    expect(projectPaletteFor("repo-a")).toEqual(projectPaletteFor("repo-a"));
+    expect(projectPaletteFor("repo-a")).toHaveLength(2);
+    expect(resolveAnimationFps("auto")).toBe(0);
+    expect(resolveAnimationFps("30")).toBe(30);
+    expect(resolveOrbColors({ ...defaults, accentColor: "#e11d48", orbPalette: "theme" })).toEqual([
+      "#e11d48",
+      "#e11d48",
+      "#e11d48",
+    ]);
+    expect(resolveOrbColors({ ...defaults, orbPalette: "neon" })).toEqual([
+      "#00f5d4",
+      "#38bdf8",
+      "#e879f9",
+    ]);
+    expect(resolveOrbColors({ ...defaults, orbPalette: "custom", orbColor: "#ff9900" })).toEqual([
+      "#ff9900",
+      "#ff9900",
+      "#ff9900",
+    ]);
+    const capped = appearanceStyles({ ...defaults, animationFps: "24" });
+    expect(capped.get("data-t3p-fps")).toBe("24");
+    expect(Number(capped.get("--t3p-fps-steps"))).toBeGreaterThanOrEqual(12);
+  });
+
+  it("migrates legacy sidebarExpandFolders boolean into projectThreadLimit=all", () => {
+    const { make, data } = fixture();
+    data.set(appearanceStorage, JSON.stringify({ sidebarExpandFolders: true }));
+    expect(make().getOptions().projectThreadLimit).toBe("all");
+  });
+
+  it("generates finite 3D particle coordinates for all 5 orb formations", () => {
+    for (const stage of ORB_STAGES) {
+      const pts = buildFormation(stage, 40);
+      expect(pts).toHaveLength(40);
+      for (const [x, y, z] of pts) {
+        expect(Number.isFinite(x)).toBe(true);
+        expect(Number.isFinite(y)).toBe(true);
+        expect(Number.isFinite(z)).toBe(true);
+      }
+    }
   });
 });
 
