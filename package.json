@@ -2,7 +2,7 @@
   "name": "t3-hud",
   "version": "0.0.1",
   "private": true,
-  "description": "Theme-aware appearance enhancements for T3 Code Desktop.",
+  "description": "Live token speed, session statistics and theme-aware styling for T3 Code Desktop.",
   "type": "module",
   "scripts": {
     "build": "vp build",

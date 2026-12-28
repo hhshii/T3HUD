@@ -4,7 +4,7 @@
 
 <h1 align="center">T3HUD</h1>
 
-<p align="center">Theme-aware appearance enhancements for T3 Code Desktop.</p>
+<p align="center">Live token speed, session statistics and theme-aware styling for T3 Code Desktop.</p>
 
 <p align="center">
   <strong>English</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
@@ -13,6 +13,16 @@
 <p align="center">
   T3 Code Desktop (macOS) · Vite+ · TypeScript · Preact
 </p>
+
+## Token speed and statistics
+
+Open **Settings → T3HUD → Token speed and statistics**. Choose the composer, Thread Details, both (default) or neither. Toggle reply stats independently and choose exact counts, K/M or 万/亿. These settings are independent of appearance presets and the appearance switch.
+
+- **Composer** shows live decode speed in tok/s and the session token total. When idle, it shows the last turn’s speed. Click for the session breakdown.
+- **Thread Details** shows input, output, reasoning, cache reads and writes, cache hit rate, context size and remaining space before compaction. Each main and side chat has its own counters.
+- **Reply timestamps** show per-turn speed, time to first token (TTFT), input, output, cache hit rate and elapsed time. Click for the model, exact counts, decode time and tool waits.
+
+Decode speed excludes the initial wait, tool execution and the wait for the next token after a tool. Streaming figures use T3 counters and text increments, then prefer the provider’s final counts. A tilde marks estimates. For a paginated timeline, the extension requests the current thread’s provider turn records from its T3 environment to complete the totals. Missing data is marked partial. Counters stay in memory for open chats.
 
 ## Appearance settings
 

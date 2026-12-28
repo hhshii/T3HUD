@@ -4,6 +4,7 @@ import { MESSAGES } from "./i18n.ts";
 import { installSettingsNavigation, openSettings } from "./settings-navigation.ts";
 import { Preferences } from "./Preferences.tsx";
 import { installComposerGlow } from "./composer-glow.ts";
+import { installTokenStats } from "./token-mounts.tsx";
 import { appearanceStyles } from "../core/appearance.ts";
 import "./styles.css";
 import "./settings.css";
@@ -14,6 +15,7 @@ export function installAppearance(host: PluginContext) {
   const root = document.documentElement;
   const t = host.createTranslator(MESSAGES);
   const glow = installComposerGlow();
+  installTokenStats(host, signal);
   let settings: HTMLElement | undefined;
   const renderPage = () => {
     if (settings) render(<Preferences host={host} t={t} />, settings);

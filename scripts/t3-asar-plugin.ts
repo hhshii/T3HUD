@@ -69,6 +69,53 @@ function ensureBaseFrontendExtracted(distDir: string, forceClean: boolean): void
     fs.closeSync(fd);
   }
 }
+// Follow the active entry. A cached dist can contain several versions of the app.
+export function nativeModules(distDir: string, html: string) {
+  const entry = html.match(/src="\/?(assets\/index-[\w-]+\.js)"/)?.[1];
+  const read = (file: string) => fs.readFileSync(path.join(distDir, file), "utf8");
+  const main = entry && read(entry).match(/assets\/main-[\w-]+\.js/)?.[0];
+  if (!main) return;
+  const files = new Set(read(main).match(/assets\/[\w.-]+\.js/g) ?? []);
+  let owner,
+    threads,
+    code = "";
+  for (const file of files) {
+    if (!fs.existsSync(path.join(distDir, file))) continue;
+    const source = read(file);
+    if (
+      source.includes("presentationsWithProvidersAtom:") &&
+      source.includes("getThreadProjection:")
+    ) {
+      owner = file;
+      code = source;
+    }
+    if (source.includes("threadSearch:") && source.includes("threadFindProgressive:"))
+      threads = file;
+    if (owner && threads) break;
+  }
+  if (!owner || !threads) return;
+  // Resolve the current client's read-only query helpers, whose export aliases vary by build.
+  const exports = code
+    .slice(code.lastIndexOf("export{") + 7)
+    .split("}")[0]
+    .split(",");
+  const symbol = (pattern: RegExp) => {
+    const local = code.match(pattern)?.[1];
+    return exports
+      .find((entry) => entry.split(" as ")[0] === local)
+      ?.split(" as ")
+      .at(-1);
+  };
+  const makeQuery = symbol(
+    /toolsList:([\w$]+)\(\w+,\{label:\x60environment-data:server:tools-list\x60/,
+  );
+  const runtime = symbol(/runtime:([\w$]+),imageCache:[\w$]+,projectClones:/);
+  const query = symbol(
+    /suspendOnWaiting:!0\}\)\}\)\);function ([\w$]+)\(\w+,\w+,\w+=\{\},\w+=console\)/,
+  );
+  return { owner, threads, makeQuery, runtime, query };
+}
+
 export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
   const { distDir, forceClean = false } = opts;
   return {
@@ -79,7 +126,10 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
     },
     closeBundle() {
       const html = fs.readFileSync(path.join(distDir, ".index.base.html"), "utf8");
-      const hash = crypto.createHash("sha256");
+      const native = nativeModules(distDir, html);
+      if (!native) console.warn("[T3HUD] T3 thread data unavailable for this build.");
+      const binding = native ? ` data-t3p-native='${JSON.stringify(native)}'` : "";
+      const hash = crypto.createHash("sha256").update(binding);
       for (const ext of ["js", "css"]) {
         hash.update(fs.readFileSync(path.join(distDir, "t3-plugin", "ui", "t3-plugin-ui." + ext)));
       }
@@ -87,14 +137,14 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
       const prefix = "/t3-plugin/ui/t3-plugin-ui";
       const tags = [
         '    <link rel="stylesheet" href="' + prefix + ".css?v=" + version + '" />',
-        '    <script defer src="' + prefix + ".js?v=" + version + '"></script>',
+        "    <script defer" + binding + ' src="' + prefix + ".js?v=" + version + '"></script>',
       ].join("\n");
       if (!html.includes("</head>")) throw new Error("T3 frontend has no head element");
       fs.writeFileSync(
         path.join(distDir, "index.html"),
         html.replace("</head>", tags + "\n  </head>"),
       );
-      console.log("[T3HUD] Built appearance extension in " + distDir);
+      console.log("[T3HUD] Built custom frontend in " + distDir);
     },
   };
 }

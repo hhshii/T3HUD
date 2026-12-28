@@ -1,6 +1,6 @@
 import { channel, isPlainObject, safeCall } from "./common.ts";
 import type * as T from "./types.ts";
-import { createEnhancements } from "./preferences.ts";
+import { createEnhancements, createTokenOptions } from "./preferences.ts";
 
 const K_EN = "t3code-plugin:enabled:v1",
   K_LOC = "t3code-plugin:locale:v1";
@@ -127,6 +127,7 @@ export function createPluginHost({
     storage,
     getLocale,
     ...appearance,
+    ...createTokenOptions(storage, () => hud.emit("tokens")),
     getGlow: () => appearance.getOptions().glow,
     setGlow(value: boolean) {
       appearance.setOptions({ glow: value });

@@ -116,6 +116,58 @@ export const presets = {
 
 export const appearanceStorage = "t3hud:styles:v2";
 const legacyKey = "t3code-plugin:options:v1";
+const tokenStorage = "t3hud:token-settings:v1";
+export const modes = ["both", "model-inline", "thread-details", "off"] as const;
+export const tokenUnits = ["compact", "full", "chinese"] as const;
+export type TokenOptions = {
+  mode: (typeof modes)[number];
+  stats: boolean;
+  units: (typeof tokenUnits)[number];
+};
+export const tokenDefaults: TokenOptions = { mode: "both", stats: true, units: "compact" };
+
+function parseTokens(raw: unknown) {
+  if (!isPlainObject(raw)) throw new Error("Invalid token settings");
+  const { mode, stats, units } = raw;
+  if (
+    typeof stats !== "boolean" ||
+    !modes.some((m) => m === mode) ||
+    !tokenUnits.some((unit) => unit === units)
+  )
+    throw new Error("Invalid token settings");
+  return { mode, stats, units } as TokenOptions;
+}
+
+export function createTokenOptions(storage: StorageLike | null | undefined, notify: () => void) {
+  const saved = safeCall(() => {
+    const raw = storage?.getItem(tokenStorage);
+    if (raw) return parseTokens(JSON.parse(raw));
+    const old = JSON.parse(storage?.getItem(legacyKey) ?? "{}");
+    const mode = storage?.getItem("t3code-plugin:hud:mode:v1");
+    const stats = storage?.getItem("t3code-plugin:turn-stats:v1");
+    return {
+      mode: modes.find((m) => m === mode) ?? tokenDefaults.mode,
+      stats: !/^(false|0)$/i.test(stats ?? ""),
+      units: tokenUnits.find((u) => u === old?.units) ?? tokenDefaults.units,
+    };
+  });
+  let options = saved ?? tokenDefaults;
+  return {
+    getTokenOptions: () => options,
+    setTokenOptions(patch: Partial<TokenOptions>) {
+      const next = parseTokens({ ...options, ...patch });
+      if (
+        next.stats === options.stats &&
+        next.mode === options.mode &&
+        next.units === options.units
+      )
+        return;
+      options = next;
+      safeCall(() => storage?.setItem(tokenStorage, JSON.stringify(options)));
+      notify();
+    },
+  };
+}
 export const optionKeys = Object.keys(defaults) as (keyof Appearance)[];
 
 function valid(name: keyof Appearance, value: unknown) {
@@ -175,6 +227,7 @@ export function importPreferences(host: PluginHost, source: string) {
   )
     throw new Error("Unknown settings format");
   const options = parseAppearance(data.preferences, true);
+  const tokens = data.tokens === undefined ? undefined : parseTokens(data.tokens);
   const locale = data.preferences.locale;
   if (
     locale !== undefined &&
@@ -184,5 +237,6 @@ export function importPreferences(host: PluginHost, source: string) {
   if (!Object.keys(options).length && locale === undefined)
     throw new Error("No appearance settings");
   host.setOptions(options);
+  if (tokens) host.setTokenOptions(tokens);
   if (typeof locale === "string") host.setLocalePreference(locale);
 }

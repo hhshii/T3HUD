@@ -8,6 +8,10 @@ import {
   importPreferences,
   optionKeys,
   LOCALE_OPTIONS,
+  modes,
+  tokenDefaults,
+  tokenUnits,
+  type TokenOptions,
   type Appearance,
 } from "../core/preferences.ts";
 import type { PluginContext, TranslatorFn } from "../core/types.ts";
@@ -33,6 +37,7 @@ export function Preferences({ host, t }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const options = host.getOptions();
+  const tokens = host.getTokenOptions();
   const query = search.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(query);
   const label = (v: string) => (/^\d+$/.test(v) ? v : t(v as MessageKey));
@@ -45,6 +50,27 @@ export function Preferences({ host, t }: Props) {
     setNotice(undefined);
     host.setOptions(patch);
   }
+  function setTokens(patch: Partial<TokenOptions>) {
+    generation.current++;
+    setNotice(undefined);
+    host.setTokenOptions(patch);
+  }
+  const modeNames = {
+    both: t("modeBoth"),
+    "model-inline": t("modeModelInline"),
+    "thread-details": t("modeThreadDetails"),
+    off: t("off"),
+  };
+  const unitNames = { compact: "K / M", full: t("exactCount"), chinese: t("chinese") };
+  const showTokens = [
+    t("tokenStats"),
+    "TPS tok/s TTFT Token",
+    t("turnStatsToggle"),
+    t("units"),
+    t("displayMode"),
+    ...Object.values(modeNames),
+    ...Object.values(unitNames),
+  ].some(matches);
   function control(key: Setting) {
     const id = "t3p-" + key;
     const value = options[key];
@@ -106,9 +132,12 @@ export function Preferences({ host, t }: Props) {
     );
   }
   function download() {
-    const blob = new Blob([JSON.stringify({ t3hud: 2, preferences: preferences(host) }, null, 2)], {
-      type: "application/json",
-    });
+    const blob = new Blob(
+      [JSON.stringify({ t3hud: 2, preferences: preferences(host), tokens }, null, 2)],
+      {
+        type: "application/json",
+      },
+    );
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = "T3HUD-appearance.json";
@@ -206,7 +235,66 @@ export function Preferences({ host, t }: Props) {
           ))}
         </select>
       </div>
-      {sections.some(Boolean) ? sections : <p role="status">{t("noOptions")}</p>}
+      {showTokens && (
+        <section class="t3p-preferences" aria-label={t("tokenStats")}>
+          <header>
+            <h2>{t("tokenStats")}</h2>
+            <button
+              type="button"
+              aria-label={t("reset") + " " + t("tokenStats")}
+              disabled={
+                tokens.mode === tokenDefaults.mode &&
+                tokens.stats === tokenDefaults.stats &&
+                tokens.units === tokenDefaults.units
+              }
+              onClick={() => setTokens(tokenDefaults)}
+            >
+              {t("reset")}
+            </button>
+          </header>
+          <div class="t3p-row">
+            <label for="t3p-mode">{t("displayMode")}</label>
+            <select
+              id="t3p-mode"
+              value={tokens.mode}
+              onChange={(e) => setTokens({ mode: e.currentTarget.value as TokenOptions["mode"] })}
+            >
+              {modes.map((mode) => (
+                <option key={mode} value={mode}>
+                  {modeNames[mode]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div class="t3p-row">
+            <label for="t3p-stats">{t("turnStatsToggle")}</label>
+            <input
+              type="checkbox"
+              id="t3p-stats"
+              class="t3p-switch"
+              role="switch"
+              checked={tokens.stats}
+              onChange={(e) => setTokens({ stats: e.currentTarget.checked })}
+            />
+          </div>
+          <div class="t3p-row">
+            <label for="t3p-units">{t("units")}</label>
+            <select
+              id="t3p-units"
+              value={tokens.units}
+              onChange={(e) => setTokens({ units: e.currentTarget.value as TokenOptions["units"] })}
+            >
+              {tokenUnits.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unitNames[unit]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
+      )}
+      {sections}
+      {!showTokens && !sections.some(Boolean) && <p role="status">{t("noOptions")}</p>}
       <footer>
         <input
           hidden
