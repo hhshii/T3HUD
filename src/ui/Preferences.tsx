@@ -1,5 +1,9 @@
 import { useRef, useState } from "preact/hooks";
 import {
+  ACCENT_SWATCHES,
+  BEAM_PALETTES,
+  BUBBLE_PALETTES,
+  SIDEBAR_PALETTES,
   choices,
   defaults,
   ranges,
@@ -9,26 +13,153 @@ import {
   optionKeys,
   LOCALE_OPTIONS,
   type Appearance,
+  type ColorKey,
 } from "../core/preferences.ts";
 import type { PluginContext, TranslatorFn } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
 
-const groups = [
+type Setting = keyof Appearance;
+type TabId = "all" | "colors" | "motion" | "navigation" | "layout" | "code" | "tokens";
+
+const groups: readonly (readonly [
+  Exclude<TabId, "all" | "tokens">,
+  MessageKey,
+  readonly Setting[],
+])[] = [
+  ["colors", "themeColors", ["accentColor", "bubblePalette", "bubbleColor", "tint"]],
   [
     "motion",
-    ["glow", "beamSpeed", "intensity", "thickness", "halo", "focusRing", "composerRadius"],
+    "motion",
+    [
+      "glow",
+      "beamPalette",
+      "beamColor",
+      "beamSpeed",
+      "intensity",
+      "thickness",
+      "halo",
+      "focusRing",
+    ],
   ],
-  ["messages", ["tint", "bubbleRadius", "bubbleWidth", "replyRule"]],
-  ["reading", ["width", "typeface", "textSize", "lineHeight", "weight"]],
-  ["code", ["codeSize", "codeRadius", "codeWrap", "lineNumbers", "inlineCode"]],
-  ["navigation", ["selection", "rowRadius", "sidebar"]],
+  [
+    "navigation",
+    "navigation",
+    [
+      "sidebar",
+      "sidebarPalette",
+      "sidebarColor",
+      "selection",
+      "sidebarDensity",
+      "sidebarFolders",
+      "sidebarFilter",
+      "sidebarDates",
+      "sidebarExpandFolders",
+      "sidebarDividers",
+      "titleUnreadBadge",
+      "rowRadius",
+      "sidebarFontSize",
+      "sidebarWidth",
+    ],
+  ],
+  [
+    "layout",
+    "layoutSection",
+    [
+      "compactLayout",
+      "width",
+      "headerStyle",
+      "composerStyle",
+      "composerRadius",
+      "hideVoiceButton",
+      "messageLayout",
+      "turnOutline",
+      "detailsWidth",
+      "bubbleRadius",
+      "bubbleWidth",
+      "replyRule",
+      "typeface",
+      "textSize",
+      "lineHeight",
+      "weight",
+    ],
+  ],
+  [
+    "code",
+    "codeAndTools",
+    [
+      "expandThinking",
+      "collapseTools",
+      "codeSize",
+      "codeRadius",
+      "codeMaxHeight",
+      "codeWrap",
+      "lineNumbers",
+      "inlineCode",
+      "customCssEnabled",
+      "customCss",
+    ],
+  ],
 ] as const;
-type Props = { host: PluginContext; t: TranslatorFn<MessageKey> };
-type Setting = keyof Appearance;
-const beamOptions = new Set<Setting>(["beamSpeed", "intensity", "thickness", "halo"]);
-export function Preferences({ host, t }: Props) {
+
+const tabs: readonly (readonly [TabId, MessageKey])[] = [
+  ["all", "tabAll"],
+  ["colors", "themeColors"],
+  ["motion", "motion"],
+  ["navigation", "navigation"],
+  ["layout", "layoutSection"],
+  ["code", "codeAndTools"],
+  ["tokens", "tokenStats"],
+];
+
+const beamOptions = new Set<Setting>([
+  "beamPalette",
+  "beamColor",
+  "beamSpeed",
+  "intensity",
+  "thickness",
+  "halo",
+]);
+const sidebarMotionOptions = new Set<Setting>(["sidebarPalette", "sidebarColor"]);
+const colorOptionKeys = new Set<Setting>([
+  "accentColor",
+  "beamColor",
+  "sidebarColor",
+  "bubbleColor",
+]);
+
+function palettePreviewBackground(
+  key: "beamPalette" | "sidebarPalette" | "bubblePalette",
+  item: string,
+  options: Appearance,
+): string {
+  if (item === "theme") return options.accentColor;
+  if (key === "beamPalette") {
+    if (item === "custom") return options.beamColor;
+    const stops = BEAM_PALETTES[item as keyof typeof BEAM_PALETTES];
+    return stops
+      ? `linear-gradient(135deg, ${stops[0]}, ${stops[1]}, ${stops[2]})`
+      : options.accentColor;
+  }
+  if (key === "sidebarPalette") {
+    if (item === "custom") return options.sidebarColor;
+    const stops = SIDEBAR_PALETTES[item as keyof typeof SIDEBAR_PALETTES];
+    return stops ? `linear-gradient(135deg, ${stops[0]}, ${stops[1]})` : options.accentColor;
+  }
+  if (item === "custom") return options.bubbleColor;
+  return BUBBLE_PALETTES[item as keyof typeof BUBBLE_PALETTES] ?? options.accentColor;
+}
+
+type Props = {
+  host: PluginContext;
+  t: TranslatorFn<MessageKey>;
+  onPreviewGlow?: () => void;
+};
+
+export function Preferences({ host, t, onPreviewGlow }: Props) {
   const [search, setSearch] = useState("");
+  const [activeTab, setActiveTab] = useState<TabId>("all");
   const [notice, setNotice] = useState<MessageKey>();
+  const [previewing, setPreviewing] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const options = host.getOptions();
@@ -36,12 +167,19 @@ export function Preferences({ host, t }: Props) {
   const tps = globalThis.__T3_TPS__;
   const models = tps?.getLeaderboard().slice(0, 4) ?? [];
   const query = search.trim().toLowerCase();
-  const matches = (text: string) => text.toLowerCase().includes(query);
+  const matches = (text: string) => !query || text.toLowerCase().includes(query);
   const label = (v: string) => (/^\d+$/.test(v) ? v : t(v as MessageKey));
-  function show(key: Setting) {
-    if (matches(key) || matches(t(key))) return true;
+
+  function showKey(key: Setting) {
+    if (key === "beamColor" && options.beamPalette !== "custom") return false;
+    if (key === "sidebarColor" && options.sidebarPalette !== "custom") return false;
+    if (key === "bubbleColor" && options.bubblePalette !== "custom") return false;
+    if (key === "customCss" && !options.customCssEnabled) return false;
+    if (!query) return true;
+    if (matches(key) || matches(t(key as MessageKey))) return true;
     return choices[key as keyof typeof choices]?.some((v) => matches(label(v)));
   }
+
   function change(patch: Partial<Appearance>) {
     generation.current++;
     setNotice(undefined);
@@ -53,24 +191,113 @@ export function Preferences({ host, t }: Props) {
     if (patch.mode !== undefined) host.setHudMode(patch.mode);
     if (patch.stats !== undefined) host.setShowTurnStats(patch.stats);
   }
+
   const modeNames = {
     "thread-details": t("modeThreadDetails"),
     "model-inline": t("modeModelInline"),
   };
-  const showTokens = [
-    t("tokenStats"),
-    "TPS tok/s TTFT Token",
-    t("turnStatsToggle"),
-    t("modelHistory"),
-    ...models.map((row) => row.model),
-    t("displayMode"),
-    ...Object.values(modeNames),
-  ].some(matches);
+  const showTokens =
+    (activeTab === "all" || activeTab === "tokens" || !!query) &&
+    [
+      t("tokenStats"),
+      "TPS tok/s TTFT Token",
+      t("turnStatsToggle"),
+      t("modelHistory"),
+      ...models.map((row) => row.model),
+      t("displayMode"),
+      ...Object.values(modeNames),
+    ].some(matches);
+
+  function renderColorControl(key: ColorKey, disabled: boolean) {
+    const id = "t3p-" + key;
+    const current = options[key];
+    return (
+      <div class="t3p-color-control">
+        <div class="t3p-swatches" role="group" aria-label={t(key)}>
+          {ACCENT_SWATCHES.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              class="t3p-swatch"
+              disabled={disabled}
+              aria-label={hex}
+              aria-pressed={current.toLowerCase() === hex}
+              style={{ background: hex }}
+              onClick={() => change({ [key]: hex })}
+            />
+          ))}
+        </div>
+        <label class="t3p-color-picker" title={t("custom")}>
+          <input
+            type="color"
+            id={id}
+            disabled={disabled}
+            value={current}
+            onInput={(e) => change({ [key]: e.currentTarget.value })}
+          />
+          <code>{current.toUpperCase()}</code>
+        </label>
+      </div>
+    );
+  }
+
+  function renderPaletteChips(
+    key: "beamPalette" | "sidebarPalette" | "bubblePalette",
+    disabled: boolean,
+  ) {
+    const list = choices[key];
+    const current = options[key];
+    return (
+      <div class="t3p-palette-chips" role="group" aria-label={t(key)}>
+        {list.map((item) => (
+          <button
+            key={item}
+            type="button"
+            class="t3p-palette-chip"
+            disabled={disabled}
+            aria-pressed={current === item}
+            onClick={() => change({ [key]: item })}
+          >
+            <span
+              class="t3p-palette-dot"
+              aria-hidden="true"
+              style={{ background: palettePreviewBackground(key, item, options) }}
+            />
+            <span>{label(item)}</span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   function control(key: Setting) {
     const id = "t3p-" + key;
     const value = options[key];
     const disabled =
-      (key !== "enabled" && !options.enabled) || (beamOptions.has(key) && !options.glow);
+      (key !== "enabled" && !options.enabled) ||
+      (beamOptions.has(key) && !options.glow) ||
+      (sidebarMotionOptions.has(key) && options.sidebar === "off");
+
+    if (colorOptionKeys.has(key)) {
+      return renderColorControl(key as ColorKey, disabled);
+    }
+    if (key === "beamPalette" || key === "sidebarPalette" || key === "bubblePalette") {
+      return renderPaletteChips(key, disabled);
+    }
+    if (key === "customCss") {
+      return (
+        <textarea
+          id={id}
+          class="t3p-css-editor"
+          rows={5}
+          spellcheck={false}
+          disabled={disabled}
+          placeholder={t("customCssPlaceholder")}
+          value={options.customCss}
+          onInput={(e) => change({ customCss: e.currentTarget.value })}
+        />
+      );
+    }
     if (typeof value === "boolean") {
       return (
         <input
@@ -126,6 +353,7 @@ export function Preferences({ host, t }: Props) {
       </select>
     );
   }
+
   function download() {
     const blob = new Blob(
       [JSON.stringify({ t3hud: 2, preferences: preferences(host), tokens }, null, 2)],
@@ -154,34 +382,116 @@ export function Preferences({ host, t }: Props) {
       if (picker.current && generation.current === request) setNotice("settingsError");
     }
   }
-  const sections = groups.map(([group, keys]) => {
-    const shown = matches(t(group)) ? keys : keys.filter(show);
+
+  function renderGlowPreview() {
+    if (!options.enabled || !options.glow) return null;
+    return (
+      <div class="t3p-preview-box">
+        <div class="t3p-preview-composer">
+          <span class="t3p-composer-glow" data-running="" aria-hidden="true">
+            <span class="t3p-beam-halo">
+              <span class="t3p-beam">
+                <span />
+                <span />
+                <span />
+                <span />
+              </span>
+            </span>
+            <span class="t3p-beam">
+              <span />
+              <span />
+              <span />
+              <span />
+            </span>
+          </span>
+          <span class="t3p-preview-label">{t("glowPreviewCaption")}</span>
+          {onPreviewGlow && (
+            <button
+              type="button"
+              class="t3p-preview-trigger"
+              onClick={() => {
+                onPreviewGlow();
+                setPreviewing(true);
+                window.setTimeout(() => setPreviewing(false), 4000);
+              }}
+            >
+              {previewing ? t("previewingGlow") : t("previewGlow")}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderSidebarPreview() {
+    if (!options.enabled || options.sidebar === "off") return null;
+    return (
+      <div class="t3p-preview-box t3p-preview-sidebar-grid">
+        <div class="t3p-preview-row" data-running="" data-style={options.sidebar}>
+          <span class="t3p-preview-dot" />
+          <span>{t("sidebarPreviewRunning")}</span>
+        </div>
+        <div class="t3p-preview-row" data-running="" data-waiting="" data-style={options.sidebar}>
+          <span class="t3p-preview-dot t3p-preview-dot-warn" />
+          <span>{t("sidebarPreviewWaiting")}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const sections = groups.map(([group, headingKey, keys]) => {
+    if (!query && activeTab !== "all" && activeTab !== group) return null;
+    const shown = matches(t(headingKey))
+      ? keys.filter((k) => {
+          if (k === "beamColor" && options.beamPalette !== "custom") return false;
+          if (k === "sidebarColor" && options.sidebarPalette !== "custom") return false;
+          if (k === "bubbleColor" && options.bubblePalette !== "custom") return false;
+          if (k === "customCss" && !options.customCssEnabled) return false;
+          return true;
+        })
+      : keys.filter(showKey);
     if (!shown.length) return null;
     return (
-      <section class="t3p-preferences" key={group} aria-label={t(group)}>
+      <section class="t3p-preferences" key={group} aria-label={t(headingKey)}>
         <header>
-          <h2>{t(group)}</h2>
+          <h2>{t(headingKey)}</h2>
           <button
             type="button"
             disabled={keys.every((k) => options[k] === defaults[k])}
-            aria-label={t("reset") + " " + t(group)}
+            aria-label={t("reset") + " " + t(headingKey)}
             onClick={() => change(Object.fromEntries(keys.map((k) => [k, defaults[k]])))}
           >
             {t("reset")}
           </button>
         </header>
-        {shown.map((key) => (
-          <div key={key} class="t3p-row">
-            <label for={"t3p-" + key}>
-              {t(key)}
-              {key === "glow" && <small class="t3p-theme-note">{t("beamTheme")}</small>}
-            </label>
-            {control(key)}
-          </div>
-        ))}
+        {group === "motion" && renderGlowPreview()}
+        {group === "navigation" && renderSidebarPreview()}
+        {shown.map((key) => {
+          const stacked =
+            key === "accentColor" ||
+            key === "beamPalette" ||
+            key === "sidebarPalette" ||
+            key === "bubblePalette" ||
+            key === "beamColor" ||
+            key === "sidebarColor" ||
+            key === "bubbleColor" ||
+            key === "customCss";
+          return (
+            <div key={key} class={stacked ? "t3p-row t3p-row-stacked" : "t3p-row"}>
+              <label for={"t3p-" + key}>
+                {t(key as MessageKey)}
+                {key === "accentColor" && (
+                  <small class="t3p-theme-note">{t("accentColorHint")}</small>
+                )}
+              </label>
+              {control(key)}
+            </div>
+          );
+        })}
       </section>
     );
   });
+
   return (
     <div class="t3p-page-content">
       <div class="t3p-hero">
@@ -200,12 +510,35 @@ export function Preferences({ host, t }: Props) {
                 aria-pressed={selected}
                 onClick={() => change(preset)}
               >
-                {t(key)}
+                <span
+                  class="t3p-preset-dot"
+                  aria-hidden="true"
+                  style={{ background: preset.accentColor }}
+                />
+                <span>{t(key as MessageKey)}</span>
               </button>
             );
           })}
         </div>
       </div>
+
+      <div class="t3p-tabs" role="tablist" aria-label={t("categories")}>
+        {tabs.map(([id, key]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={!query && activeTab === id}
+            onClick={() => {
+              setSearch("");
+              setActiveTab(id);
+            }}
+          >
+            {t(key)}
+          </button>
+        ))}
+      </div>
+
       <div class="t3p-pref-actions">
         <input
           type="search"
@@ -230,6 +563,9 @@ export function Preferences({ host, t }: Props) {
           ))}
         </select>
       </div>
+
+      {sections}
+
       {showTokens && (
         <section class="t3p-preferences" aria-label={t("tokenStats")}>
           <header>
@@ -299,8 +635,9 @@ export function Preferences({ host, t }: Props) {
           )}
         </section>
       )}
-      {sections}
+
       {!showTokens && !sections.some(Boolean) && <p role="status">{t("noOptions")}</p>}
+
       <footer>
         <input
           hidden

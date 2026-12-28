@@ -27,13 +27,13 @@ Decode speed excludes the initial wait, tool execution and the wait for the next
 
 ## Appearance settings
 
-Open **Settings → T3HUD** or press `Option+T` (`Alt+T`). The main switch toggles between T3’s native appearance and your saved style. Apply the Soft, Reading or Compact preset, search for a specific control or reset a single group.
+Open **Settings → T3HUD** or press `Option+T` (`Alt+T`). The main switch toggles between T3’s native appearance and your saved style. Pick from five built-in presets (**Vivid**, **Compact**, **Warm Paper**, **Mineral**, **Cyber Neon**), browse by category tab, search across all controls or reset a single group.
 
-- **Composer**. A single beam follows the edge of each active composer. Highlights and trails follow T3’s theme. Main and side chats respond independently to their run controls. Adjust speed, intensity, line width, halo, focus outline and corners. Reduced motion uses a stationary outline.
-- **Messages**. Adjust the tint, corners and maximum width of user bubbles, and add an accent line to replies.
-- **Reading**. Choose a chat width, typeface, size, line height and weight. A slider marked `T3` uses the native value.
-- **Code**. Adjust the code size and corners, choose wrapping or horizontal scrolling, tint inline code and show line numbers for highlighted blocks.
-- **Sidebar**. Mark the selected thread with an accent line or tinted background, adjust row corners and apply a sweep or pulse to rows with active status icons.
+- **Independent theme & colors**. Set a dedicated plugin theme color (`--t3p-theme`) independent of T3’s theme, using 8 curated swatches or any custom hex color. Independently customize palettes or custom colors for the composer border beam, sidebar running animation and user message bubbles.
+- **Glow & motion**. Multi-stop orbiting border beam around active composers with 7 palettes (Theme, Aurora, Prism, Cyber Neon, Sunset, Ocean, Custom), automatic amber shift while waiting for user input/approval, live settings preview, 4-second composer test trigger, and adjustable speed, intensity, width, halo and focus ring.
+- **Sidebar optimizations**. Compact and Ultra density modes, quick status filter bar (All / Running / Pinned / Unread + collapse/expand all folders), creation-date prefixes (`MM-DD`), project folder dividers & indentation rails, four running thread animations (Sweep, Inner pulse, Outer pulse, Border shimmer) with amber approval alerts, auto-expand hidden folder threads, optional fixed width, row dividers and window-title unread counts.
+- **Layout & reading**. Codex-style compact chat spacing, chat width presets (Narrow / Balanced / Wide / Full), Compact or Frosted Glass header bar, Floating / Minimal / Glass composer surfaces, optional hide-voice-button toggle, Reply cards and Editorial message layouts, persistent floating turn outline rail for multi-turn chats, details panel width, typography and user bubble controls.
+- **Code, tools & custom CSS**. Auto-expand thinking blocks (respecting manual collapse), auto-collapse completed tool cards (protecting running and failed cards), long code-block max height, line numbers, inline code tinting and a live Custom CSS editor.
 
 The interface follows T3’s language by default and supports 13 languages. Import and export appearance settings as JSON at the bottom of the page. Earlier files are read for supported appearance fields.
 

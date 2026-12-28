@@ -1,11 +1,17 @@
 import { describe, it, expect } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
-import { appearanceStyles } from "../src/core/appearance.ts";
+import {
+  appearanceStyles,
+  resolveBeamColors,
+  resolveBubbleColor,
+  resolveSidebarColors,
+} from "../src/core/appearance.ts";
 import {
   appearanceStorage,
   choices,
   defaults,
   importPreferences,
+  normalizeHexColor,
   preferences,
   presets,
   optionKeys,
@@ -13,6 +19,18 @@ import {
 } from "../src/core/preferences.ts";
 import { MESSAGES } from "../src/ui/i18n.ts";
 import { hasRunningAction } from "../src/ui/composer-glow.ts";
+import {
+  applyTitleBadge,
+  classifySidebarThread,
+  extractEpochMs,
+  formatShortDate,
+  stripTitleBadge,
+} from "../src/ui/sidebar-enhancer.ts";
+import {
+  extractTurnSnippet,
+  shouldAutoCollapseTool,
+  shouldAutoExpandThinking,
+} from "../src/ui/layout-enhancer.ts";
 
 function fixture() {
   const data = new Map<string, string>();
@@ -63,12 +81,14 @@ describe("appearance settings", () => {
     });
     expect(reads).not.toContain("t3hud.devices.v1");
     host.setGlow(true);
-    host.setOptions({ codeSize: 15 });
+    host.setOptions({ codeSize: 15, accentColor: "#10B981" });
+    expect(host.getOptions().accentColor).toBe("#10b981");
     expect(preferences(make())).toEqual(preferences(host));
     expect(JSON.parse(data.get(appearanceStorage)!)).toEqual(host.getOptions());
     expect(data.get("t3hud.devices.v1")).toBe("unrelated");
   });
-  it("applies a preset in one update and leaves the locale alone", () => {
+
+  it("applies every preset in one update and leaves the locale alone", () => {
     const { make } = fixture();
     const host = make();
     host.setLocalePreference("de");
@@ -78,7 +98,13 @@ describe("appearance settings", () => {
     host.setOptions(presets.reading);
     expect(events).toEqual(["options"]);
     expect(preferences(make())).toEqual({ ...presets.reading, locale: "de" });
+
+    for (const preset of Object.values(presets)) {
+      host.setOptions(preset);
+      expect(host.getOptions()).toEqual(preset);
+    }
   });
+
   it.each([1, 2])("imports version %i appearance settings and drops unrelated keys", (version) => {
     const { make } = fixture();
     const host = make();
@@ -89,6 +115,9 @@ describe("appearance settings", () => {
         preferences: {
           glow: false,
           tint: 24,
+          accentColor: "#F43F5E",
+          beamPalette: "neon",
+          sidebarDensity: "ultra",
           stats: true,
           locale: "ja",
           accent: "#ffeeff",
@@ -96,11 +125,20 @@ describe("appearance settings", () => {
         },
       }),
     );
-    expect(preferences(host)).toEqual({ ...defaults, glow: false, tint: 24, locale: "ja" });
+    expect(preferences(host)).toEqual({
+      ...defaults,
+      glow: false,
+      tint: 24,
+      accentColor: "#f43f5e",
+      beamPalette: "neon",
+      sidebarDensity: "ultra",
+      locale: "ja",
+    });
     const restored = fixture().make();
     importPreferences(restored, JSON.stringify({ t3hud: 2, preferences: preferences(host) }));
     expect(preferences(restored)).toEqual(preferences(host));
   });
+
   it("validates a whole import before modifying settings", () => {
     const { make, data } = fixture();
     const host = make();
@@ -118,6 +156,16 @@ describe("appearance settings", () => {
       { weight: "300" },
       { codeWrap: "invalid" },
       { sidebar: "fixed" },
+      { accentColor: "red" },
+      { beamColor: "#12345" },
+      { beamPalette: "rainbow" },
+      { sidebarPalette: "invalid" },
+      { sidebarDensity: "tiny" },
+      { sidebarWidth: 100 },
+      { headerStyle: "opaque" },
+      { composerStyle: "neon" },
+      { messageLayout: "grid" },
+      { customCss: "x".repeat(40000) },
       { tint: 2, enabled: true, locale: "constructor" },
     ]) {
       expect(() =>
@@ -126,27 +174,73 @@ describe("appearance settings", () => {
     }
     expect(data.size).toBe(0);
   });
+
+  it("normalizes valid hex colors and rejects invalid ones", () => {
+    expect(normalizeHexColor(" #A1B2C3 ")).toBe("#a1b2c3");
+    expect(normalizeHexColor("#fff")).toBeNull();
+    expect(normalizeHexColor("rgb(0,0,0)")).toBeNull();
+    expect(normalizeHexColor(123)).toBeNull();
+  });
+
   it("falls back gracefully if local preferences are malformed or storage cannot be used", () => {
     const { make, data } = fixture();
     data.set(appearanceStorage, "{");
     expect(make().getOptions()).toEqual(defaults);
-    data.set(appearanceStorage, JSON.stringify({ glow: false, codeSize: -5, tint: 36 }));
+    data.set(
+      appearanceStorage,
+      JSON.stringify({ glow: false, codeSize: -5, tint: 36, accentColor: "bad" }),
+    );
     expect(make().getOptions()).toEqual({ ...defaults, glow: false, tint: 36 });
     const host = createPluginHost({ storage: null, windowObj: null, documentObj: null });
     host.setOptions({ halo: 25 });
     expect(host.getOptions().halo).toBe(25);
   });
+
+  it("resolves independent theme, beam, sidebar and bubble colors without coupling to T3", () => {
+    const base = { ...defaults, accentColor: "#e11d48" };
+    const styles = appearanceStyles(base);
+    expect(styles.get("--t3p-theme")).toBe("#e11d48");
+    expect(styles.get("--t3p-bubble-color")).toBe("#e11d48");
+    expect(styles.get("--t3p-beam-c1")).toBe("#e11d48");
+    expect(styles.get("--t3p-sidebar-c1")).toBe("#e11d48");
+
+    expect(resolveBeamColors({ ...base, beamPalette: "aurora" })).toEqual([
+      "#22d3ee",
+      "#34d399",
+      "#818cf8",
+    ]);
+    expect(resolveBeamColors({ ...base, beamPalette: "custom", beamColor: "#ff6600" })[0]).toBe(
+      "#ff6600",
+    );
+    expect(resolveSidebarColors({ ...base, sidebarPalette: "emerald" })).toEqual([
+      "#10b981",
+      "#34d399",
+    ]);
+    expect(
+      resolveSidebarColors({ ...base, sidebarPalette: "custom", sidebarColor: "#14b8a6" })[0],
+    ).toBe("#14b8a6");
+    expect(resolveBubbleColor({ ...base, bubblePalette: "warm" })).toBe("#d97706");
+    expect(resolveBubbleColor({ ...base, bubblePalette: "custom", bubbleColor: "#7c3aed" })).toBe(
+      "#7c3aed",
+    );
+  });
+
   it("releases all style overrides when disabled and restores the same choices when re-enabled", () => {
     const host = fixture().make();
     host.setOptions(presets.compact);
     const before = appearanceStyles(host.getOptions());
     expect(before.get("--t3p-text-size")).toBe("13px");
-    expect(before.get("data-t3p-selection")).toBe("both");
+    expect(before.get("data-t3p-selection")).toBe("stripe");
+    expect(before.get("data-t3p-sidebar-density")).toBe("ultra");
+    expect(before.get("data-t3p-compact-layout")).toBe("ultra");
+    expect(before.get("data-t3p-header-style")).toBe("compact");
+    expect(before.get("--t3p-code-max-height")).toBe("440px");
     host.setOptions({ enabled: false });
     expect(appearanceStyles(host.getOptions()).size).toBe(0);
     host.setOptions({ enabled: true });
     expect(appearanceStyles(host.getOptions())).toEqual(before);
   });
+
   it("preserves native typography and scales the lap independently of intensity", () => {
     const styles = appearanceStyles({
       ...defaults,
@@ -154,15 +248,20 @@ describe("appearance settings", () => {
       intensity: 0.2,
       halo: 0,
       thickness: 1.5,
+      sidebarWidth: 300,
+      hideVoiceButton: true,
     });
     expect(styles.get("--t3p-lap-duration")).toBe("12s");
     expect(styles.get("--t3p-beam-intensity")).toBe("0.2");
     expect(styles.get("--t3p-halo")).toBe("0");
     expect(styles.get("--t3p-beam-width")).toBe("1.5px");
+    expect(styles.get("--t3p-sidebar-width")).toBe("300px");
+    expect(styles.has("data-t3p-hide-voice")).toBe(true);
     expect(styles.has("--t3p-text-size")).toBe(false);
     expect(styles.has("data-t3p-width")).toBe(false);
     expect(appearanceStyles({ ...defaults, glow: false }).has("--t3p-lap-duration")).toBe(false);
   });
+
   it("provides every setting, option and placeholder in all supported languages", () => {
     expect(Object.keys(MESSAGES)).toEqual(Object.keys(LOCALE_OPTIONS));
     const tokens = (s: string) => s.match(/\{\w+\}/g)?.sort() ?? [];
@@ -206,5 +305,113 @@ describe("composer actions", () => {
         ].map((ariaLabel) => ({ ariaLabel })),
       ),
     ).toBe(false);
+  });
+});
+
+describe("sidebar enhancer helpers", () => {
+  it("formats same-year dates as MM-DD and previous years as YY-MM", () => {
+    const now = Date.UTC(2026, 11, 29, 12, 0, 0);
+    expect(formatShortDate(Date.UTC(2026, 2, 5, 12, 0, 0), now)).toBe("03-05");
+    expect(formatShortDate(Date.UTC(2025, 10, 18, 12, 0, 0), now)).toBe("25-11");
+    expect(formatShortDate(0, now)).toBe("");
+  });
+
+  it("extracts timestamps from numbers, ISO strings and Temporal-like objects", () => {
+    expect(extractEpochMs(1700000000000)).toBe(1700000000000);
+    expect(extractEpochMs({ epochMilliseconds: 1700000000123 })).toBe(1700000000123);
+    expect(extractEpochMs({ epochMillis: 1700000000456 })).toBe(1700000000456);
+    expect(extractEpochMs("2026-12-28T00:00:00.000Z")).toBe(Date.parse("2026-12-28T00:00:00.000Z"));
+    expect(extractEpochMs("not-a-date")).toBeNull();
+  });
+
+  it("applies and strips window title unread badges idempotently", () => {
+    expect(applyTitleBadge("T3 Code", 3)).toBe("(3) T3 Code");
+    expect(applyTitleBadge("(3) T3 Code", 5)).toBe("(5) T3 Code");
+    expect(applyTitleBadge("(5) T3 Code", 0)).toBe("T3 Code");
+    expect(stripTitleBadge("(12) My Thread — T3 Code")).toBe("My Thread — T3 Code");
+  });
+
+  it("classifies sidebar thread rows by section and indicator classes", () => {
+    const makeItem = (section: string, matched: string[]) =>
+      ({
+        getAttribute: (name: string) => (name === "data-sidebar-section" ? section : null),
+        querySelector: (sel: string) =>
+          matched.some((token) => sel.includes(token)) ? ({} as Element) : null,
+      }) as unknown as Element;
+
+    expect(classifySidebarThread(makeItem("working", []))).toEqual({
+      isRunning: true,
+      isPinned: false,
+      isAttention: false,
+      isCurrent: false,
+    });
+    expect(
+      classifySidebarThread(
+        makeItem("pinned", [".text-warning-foreground", 'aria-current="page"']),
+      ),
+    ).toEqual({
+      isRunning: false,
+      isPinned: true,
+      isAttention: true,
+      isCurrent: true,
+    });
+  });
+});
+
+describe("layout enhancer helpers", () => {
+  it("extracts concise single-line turn snippets", () => {
+    const row = {
+      querySelector: () => ({ textContent: "  Build a\n   responsive   sidebar filter bar  " }),
+    } as unknown as Element;
+    expect(extractTurnSnippet(row, 20)).toBe("Build a responsive…");
+  });
+
+  it("auto-expands reasoning entries only once per work entry id", () => {
+    const makeEntry = (type: string, id: string, expanded: boolean) =>
+      ({
+        getAttribute: (name: string) =>
+          name === "data-v2-item-type" ? type : name === "data-work-entry-id" ? id : null,
+        querySelector: (sel: string) =>
+          sel.includes(`aria-expanded="${expanded}"`) ? ({} as Element) : null,
+      }) as unknown as Element;
+
+    const seen = new Set<string>();
+    const collapsed = makeEntry("reasoning", "r1", false);
+    expect(shouldAutoExpandThinking(collapsed, seen)).toBe("r1");
+    seen.add("r1");
+    expect(shouldAutoExpandThinking(collapsed, seen)).toBeNull();
+    expect(shouldAutoExpandThinking(makeEntry("dynamic_tool", "t1", false), seen)).toBeNull();
+  });
+
+  it("auto-collapses completed tool cards while protecting running and failed ones", () => {
+    const makeTool = (type: string, id: string, expanded: boolean, protectedSelector?: string) =>
+      ({
+        getAttribute: (name: string) =>
+          name === "data-v2-item-type" ? type : name === "data-work-entry-id" ? id : null,
+        querySelector: (sel: string) => {
+          if (protectedSelector && sel.includes(protectedSelector)) return {} as Element;
+          if (sel.includes(`aria-expanded="${expanded}"`)) return {} as Element;
+          return null;
+        },
+      }) as unknown as Element;
+
+    const seen = new Set<string>();
+    expect(shouldAutoCollapseTool(makeTool("dynamic_tool", "t1", true), seen)).toBe("t1");
+    expect(
+      shouldAutoCollapseTool(
+        makeTool("command_execution", "t2", true, ".lucide-circle-dashed"),
+        seen,
+      ),
+    ).toBeNull();
+    expect(
+      shouldAutoCollapseTool(makeTool("dynamic_tool", "t3", true, ".text-error-foreground"), seen),
+    ).toBeNull();
+    expect(
+      shouldAutoCollapseTool(
+        makeTool("dynamic_tool", "t4", true, ".text-warning-foreground"),
+        seen,
+      ),
+    ).toBeNull();
+    expect(shouldAutoCollapseTool(makeTool("reasoning", "r1", true), seen)).toBeNull();
   });
 });

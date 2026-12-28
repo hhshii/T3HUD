@@ -1,7 +1,30 @@
-/* T3 uses both pseudo-elements on the frame for its contrast and Ultrathink outlines. */
-[data-chat-composer-main-surface] > .t3p-composer-glow {
-  --t3p-beam-color: var(--app-theme-accent, var(--primary, var(--ring, currentColor)));
-  --t3p-beam-peak: color-mix(in oklab, var(--t3p-beam-color) 68%, var(--foreground, currentColor));
+/* ============================================================================
+ * T3HUD Appearance, Motion, Sidebar & Layout Styles
+ * Independent theme color & multi-palette motion (decoupled from T3's theme).
+ * ============================================================================ */
+
+:root {
+  --t3p-theme: #6366f1;
+  --t3p-bubble-color: #6366f1;
+  --t3p-beam-c1: #6366f1;
+  --t3p-beam-c2: #a5b4fc;
+  --t3p-beam-c3: #6366f1;
+  --t3p-sidebar-c1: #6366f1;
+  --t3p-sidebar-c2: #a5b4fc;
+  --t3p-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* ----------------------------------------------------------------------------
+ * 1. Composer Border Beam (Multi-stop Independent Palette + Waiting Amber)
+ * T3 uses both pseudo-elements on the frame for its contrast/Ultrathink rings.
+ * ---------------------------------------------------------------------------- */
+
+[data-chat-composer-main-surface] > .t3p-composer-glow,
+.t3p-preview-composer > .t3p-composer-glow {
+  --beam-1: var(--t3p-beam-c1);
+  --beam-2: var(--t3p-beam-c2);
+  --beam-3: var(--t3p-beam-c3);
+  --beam-peak: color-mix(in oklab, var(--beam-2) 66%, #ffffff);
   position: absolute;
   inset: -1px;
   z-index: 21;
@@ -9,7 +32,12 @@
   pointer-events: none;
   container-type: size;
   opacity: 0;
-  transition: opacity 560ms cubic-bezier(0.26, 0, 0.32, 1);
+  transition: opacity 560ms var(--t3p-ease-out);
+}
+.t3p-composer-glow[data-waiting] {
+  --beam-1: #f59e0b;
+  --beam-2: #fde68a;
+  --beam-3: #d97706;
 }
 .t3p-composer-glow[data-running] {
   opacity: var(--t3p-beam-intensity, 1);
@@ -25,9 +53,9 @@
   border-radius: inherit;
 }
 .t3p-beam-halo {
-  --beam-width: calc(var(--t3p-beam-width, 2px) + 3px);
-  filter: blur(6px);
-  opacity: var(--t3p-halo, 0.5);
+  --beam-width: calc(var(--t3p-beam-width, 2px) + 3.5px);
+  filter: blur(7px);
+  opacity: var(--t3p-halo, 0.55);
 }
 .t3p-beam {
   /* The four strips meet on the diagonals, about 5px in from each rounded corner. */
@@ -69,7 +97,7 @@
   transform: rotate(270deg);
   --phase: var(--edge-y);
 }
-/* Each strip shows a different stretch of the same clockwise gradient. */
+/* Each strip shows a different stretch of the same clockwise 3-stop gradient. */
 .t3p-beam > span::before {
   content: "";
   position: absolute;
@@ -77,11 +105,13 @@
   background: linear-gradient(
       90deg,
       transparent,
-      color-mix(in oklab, var(--t3p-beam-color) 28%, transparent) 6%,
-      var(--t3p-beam-color) 15%,
-      var(--t3p-beam-peak) 21%,
-      var(--t3p-beam-color) 25%,
-      transparent 34%
+      color-mix(in oklab, var(--beam-1) 30%, transparent) 5%,
+      var(--beam-1) 13%,
+      var(--beam-2) 19%,
+      var(--beam-peak) 23%,
+      var(--beam-3) 28%,
+      color-mix(in oklab, var(--beam-3) 26%, transparent) 34%,
+      transparent 40%
     )
     var(--phase, 0px) 0 / var(--lap) 100% repeat-x;
   animation: t3p-composer-orbit var(--t3p-lap-duration, 3s) linear -0.2s infinite;
@@ -95,31 +125,129 @@
   .t3p-beam > span::before {
     content: none;
   }
-  [data-chat-composer-main-surface] > .t3p-composer-glow {
+  [data-chat-composer-main-surface] > .t3p-composer-glow,
+  .t3p-preview-composer > .t3p-composer-glow {
     transition-duration: 180ms;
   }
   .t3p-beam {
-    background: var(--t3p-beam-color);
+    background: linear-gradient(135deg, var(--beam-1), var(--beam-2), var(--beam-3));
   }
 }
-:root {
-  --t3p-theme: var(--app-theme-accent, var(--primary, var(--ring, currentColor)));
-}
+
+/* ----------------------------------------------------------------------------
+ * 2. Composer Surface, Focus Ring, Corners & Voice Hide
+ * ---------------------------------------------------------------------------- */
+
 :root[data-t3p-focus] [data-chat-composer-main-surface]:has(.composer-tiptap:focus) {
-  outline: 1px solid color-mix(in oklab, var(--t3p-theme) 44%, transparent);
+  outline: 1.5px solid color-mix(in oklab, var(--t3p-theme) 54%, transparent);
   outline-offset: 1px;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--t3p-theme) 14%, transparent);
 }
 :root[data-t3p-composer-radius]
   :is([data-chat-composer-main-surface], [data-chat-composer-surface]) {
   border-radius: var(--t3p-composer-radius);
 }
+:root[data-t3p-composer-style="floating"] [data-chat-composer-main-surface] {
+  box-shadow:
+    0 6px 24px -8px rgb(0 0 0 / 18%),
+    0 1px 2px rgb(0 0 0 / 8%),
+    inset 0 1px 0 color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+:root[data-t3p-composer-style="minimal"] [data-chat-composer-main-surface] {
+  box-shadow: none;
+  border-color: color-mix(in oklab, var(--border) 78%, transparent);
+}
+:root[data-t3p-composer-style="minimal"] [data-chat-composer-body] {
+  padding-block: 6px;
+}
+:root[data-t3p-composer-style="glass"] [data-chat-composer-main-surface] {
+  background: color-mix(in oklab, var(--card, var(--background)) 72%, transparent);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  box-shadow:
+    0 8px 28px -10px rgb(0 0 0 / 22%),
+    inset 0 1px 0 color-mix(in oklab, #ffffff 14%, transparent);
+}
+:root[data-t3p-hide-voice] [data-chat-composer-form] button:has(.lucide-mic) {
+  display: none;
+}
+
+/* ----------------------------------------------------------------------------
+ * 3. Chat Layout, Header, Width, Compact Density & Message Layouts
+ * ---------------------------------------------------------------------------- */
+
+:root[data-t3p-width="narrow"] [data-chat-column] {
+  --chat-content-max-width: 42rem;
+}
+:root[data-t3p-width="balanced"] [data-chat-column] {
+  --chat-content-max-width: 54rem;
+}
+:root[data-t3p-width="wide"] [data-chat-column] {
+  --chat-content-max-width: 68rem;
+}
+:root[data-t3p-width="full"] [data-chat-column] {
+  --chat-content-max-width: 100%;
+}
+
+:root[data-t3p-header-style="compact"] [data-chat-column] {
+  --workspace-topbar-height: 40px;
+}
+:root[data-t3p-header-style="glass"] [data-chat-header] {
+  background: color-mix(in oklab, var(--background) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
+}
+
+:root[data-t3p-details-width="compact"] {
+  --thread-details-panel-width: 15rem;
+}
+:root[data-t3p-details-width="wide"] {
+  --thread-details-panel-width: 21rem;
+}
+
+/* Codex-inspired compact chat layout */
+:root[data-t3p-compact-layout="compact"] [data-message-role] .chat-markdown {
+  --t3p-md-gap: 0.48em;
+}
+:root[data-t3p-compact-layout="ultra"] [data-message-role] .chat-markdown {
+  --t3p-md-gap: 0.34em;
+}
+:root[data-t3p-compact-layout]
+  [data-message-role]
+  .chat-markdown
+  > :is(p, ul, ol, pre, blockquote) {
+  margin-block: var(--t3p-md-gap);
+}
+:root[data-t3p-compact-layout] [data-message-role] .chat-markdown > :is(h1, h2, h3, h4) {
+  margin-top: calc(var(--t3p-md-gap) * 1.45);
+  margin-bottom: calc(var(--t3p-md-gap) * 0.7);
+}
+:root[data-t3p-compact-layout] [data-message-role] .chat-markdown li + li {
+  margin-top: 0.16em;
+}
+:root[data-t3p-compact-layout="compact"] [data-timeline-row-kind="work"] [data-work-entry-id] {
+  padding-block: 1px;
+}
+:root[data-t3p-compact-layout="ultra"] [data-timeline-row-kind="work"] [data-work-entry-id] {
+  padding-block: 0;
+  font-size: 12.5px;
+}
+:root[data-t3p-compact-layout="ultra"]
+  [data-timeline-row-kind="message"]
+  .messages-timeline-row-frame {
+  padding-block: 2px;
+}
+
+/* User message bubbles & Assistant message layouts */
 :root[data-t3p-tint] [data-user-message-bubble] {
   background-color: color-mix(
     in oklab,
-    var(--t3p-theme) var(--t3p-tint),
+    var(--t3p-bubble-color) var(--t3p-tint),
     var(--message-surface, var(--muted))
   );
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--t3p-theme) var(--t3p-tint), transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklab, var(--t3p-bubble-color) calc(var(--t3p-tint) * 1.4), transparent);
 }
 :root[data-t3p-bubble-radius] [data-user-message-bubble] {
   border-radius: var(--t3p-bubble-radius);
@@ -130,18 +258,39 @@
 :root[data-t3p-reply-rule]
   [data-message-role="assistant"]
   .chat-markdown:not(.chat-markdown .chat-markdown) {
-  border-inline-start: 2px solid color-mix(in oklab, var(--t3p-theme) 35%, transparent);
+  border-inline-start: 2.5px solid color-mix(in oklab, var(--t3p-theme) 46%, transparent);
   padding-inline-start: 14px;
 }
-:root[data-t3p-width="narrow"] [data-chat-column] {
-  --chat-content-max-width: 40rem;
+:root[data-t3p-message-layout="cards"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"]
+  .chat-markdown:not(.chat-markdown .chat-markdown) {
+  background: color-mix(in oklab, var(--card, var(--muted)) 52%, transparent);
+  border: 1px solid color-mix(in oklab, var(--border) 68%, transparent);
+  border-radius: 12px;
+  padding: 12px 16px;
 }
-:root[data-t3p-width="wide"] [data-chat-column] {
-  --chat-content-max-width: 64rem;
+:root[data-t3p-message-layout="editorial"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"] {
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 42%, transparent);
+  padding-bottom: 10px;
 }
-:root[data-t3p-width="full"] [data-chat-column] {
-  --chat-content-max-width: 100%;
+:root[data-t3p-message-layout="editorial"]
+  [data-timeline-row-kind="message"][data-message-role="user"]
+  [data-user-message-bubble] {
+  border-inline-start: 3px solid var(--t3p-bubble-color);
 }
+
+/* Turn jump highlight flash */
+[data-t3p-jump-flash] [data-user-message-bubble] {
+  outline: 2px solid color-mix(in oklab, var(--t3p-theme) 72%, transparent);
+  outline-offset: 2px;
+  transition: outline-color 240ms var(--t3p-ease-out);
+}
+
+/* ----------------------------------------------------------------------------
+ * 4. Typography & Code Blocks
+ * ---------------------------------------------------------------------------- */
+
 :root[data-t3p-typeface="sans"] {
   --t3p-family: var(--font-sans, system-ui);
 }
@@ -173,10 +322,15 @@
 :root[data-t3p-code-radius] [data-message-role] .chat-markdown-codeblock {
   border-radius: var(--t3p-code-radius);
 }
+:root[data-t3p-code-max-height] [data-message-role] .chat-markdown-codeblock pre {
+  max-height: var(--t3p-code-max-height);
+  overflow-y: auto;
+}
 :root[data-t3p-inline-code] [data-message-role] .chat-markdown :not(pre) > code {
-  background: color-mix(in oklab, var(--t3p-theme) 12%, transparent);
-  color: color-mix(in oklab, var(--t3p-theme) 60%, var(--foreground));
+  background: color-mix(in oklab, var(--t3p-theme) 13%, transparent);
+  color: color-mix(in oklab, var(--t3p-theme) 68%, var(--foreground));
   border-radius: 4px;
+  padding-inline: 0.3em;
 }
 :root[data-t3p-code-wrap="wrap"]
   [data-message-role]
@@ -213,16 +367,261 @@
   pointer-events: none;
   user-select: none;
 }
-:root[data-t3p-row-radius] [data-thread-item] [data-sidebar-row] {
+
+/* ----------------------------------------------------------------------------
+ * 5. Persistent Conversation Turn Outline Rail
+ * ---------------------------------------------------------------------------- */
+
+[data-chat-canvas]:has(> .t3p-turn-outline) {
+  position: relative;
+}
+.t3p-turn-outline {
+  position: absolute;
+  inset-inline-end: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  padding: 8px 4px;
+}
+.t3p-outline-ticks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  max-height: 44vh;
+  overflow: hidden;
+  padding: 4px 2px;
+}
+.t3p-outline-tick {
+  display: block;
+  width: 11px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted-foreground) 46%, transparent);
+  transition:
+    transform 160ms var(--t3p-ease-out),
+    background-color 160ms ease,
+    opacity 160ms ease;
+  opacity: 0.65;
+  transform-origin: right center;
+}
+.t3p-outline-tick[data-active] {
+  background: var(--t3p-theme);
+  opacity: 1;
+  transform: scaleX(1.75);
+}
+.t3p-outline-panel {
+  position: absolute;
+  inset-inline-end: calc(100% + 4px);
+  top: 50%;
+  width: 248px;
+  max-height: min(62vh, 420px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--popover, var(--card, var(--background))) 94%, transparent);
+  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 28%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) translateX(6px) scale(0.96);
+  transform-origin: right center;
+  transition:
+    opacity 160ms var(--t3p-ease-out),
+    transform 180ms var(--t3p-ease-out);
+  overflow: hidden;
+}
+.t3p-turn-outline:is(:hover, :focus-within) .t3p-outline-panel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) translateX(0) scale(1);
+}
+.t3p-outline-heading {
+  padding: 8px 11px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+}
+.t3p-outline-list {
+  overflow-y: auto;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.t3p-outline-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--foreground);
+  font: 12px/1.35 inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.t3p-outline-num {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.t3p-outline-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t3p-outline-item[data-active] {
+  background: color-mix(in oklab, var(--t3p-theme) 15%, transparent);
+}
+.t3p-outline-item[data-active] .t3p-outline-num {
+  color: var(--t3p-theme);
+}
+@media (hover: hover) and (pointer: fine) {
+  .t3p-outline-item:hover {
+    background: color-mix(in oklab, var(--t3p-theme) 10%, var(--accent, transparent));
+  }
+}
+@media (max-width: 720px) {
+  .t3p-turn-outline {
+    display: none;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * 6. Sidebar Optimizations (Density, Width, Folders, Selection, Filter, Dates)
+ * ---------------------------------------------------------------------------- */
+
+:root[data-t3p-sidebar-width] [data-slot="sidebar-wrapper"] {
+  --sidebar-width: var(--t3p-sidebar-width) !important;
+}
+:root[data-t3p-sidebar-font-size] [data-app-sidebar] [data-sidebar-row] {
+  font-size: var(--t3p-sidebar-font-size);
+}
+:root[data-t3p-row-radius] [data-app-sidebar] [data-sidebar-row] {
   border-radius: var(--t3p-row-radius);
 }
+
+/* Sidebar density modes */
+:root[data-t3p-sidebar-density="compact"] [data-app-sidebar] {
+  --sidebar-content-inset: 0.3125rem;
+  --sidebar-row-content-inset: 0.5rem;
+}
+:root[data-t3p-sidebar-density="compact"]
+  [data-app-sidebar]
+  [data-sidebar-row]:is(
+    [data-testid="sidebar-row-slim"],
+    [data-testid="sidebar-row-folder"],
+    [data-testid="sidebar-row-outline"]
+  ) {
+  height: 1.9rem;
+  min-height: 1.9rem;
+  padding-block: 0.2rem;
+}
+:root[data-t3p-sidebar-density="compact"] [data-app-sidebar] [data-testid="sidebar-row-card"] {
+  --sidebar-card-height: 3.55rem !important;
+}
+:root[data-t3p-sidebar-density="compact"] [data-app-sidebar] button[data-project-folder] {
+  height: 1.75rem;
+}
+
+:root[data-t3p-sidebar-density="ultra"] [data-app-sidebar] {
+  --sidebar-content-inset: 0.2rem;
+  --sidebar-row-content-inset: 0.42rem;
+}
+:root[data-t3p-sidebar-density="ultra"]
+  [data-app-sidebar]
+  [data-sidebar-row]:is(
+    [data-testid="sidebar-row-slim"],
+    [data-testid="sidebar-row-folder"],
+    [data-testid="sidebar-row-outline"]
+  ) {
+  height: 1.65rem;
+  min-height: 1.65rem;
+  padding-block: 0.12rem;
+  gap: 0.42rem;
+}
+:root[data-t3p-sidebar-density="ultra"] [data-app-sidebar] [data-testid="sidebar-row-card"] {
+  --sidebar-card-height: 2.95rem !important;
+}
+:root[data-t3p-sidebar-density="ultra"] [data-app-sidebar] button[data-project-folder] {
+  height: 1.55rem;
+}
+:root[data-t3p-sidebar-density="ultra"] [data-app-sidebar] [data-testid="sidebar-project-folder"] {
+  margin-top: 0.25rem;
+}
+
+/* Sidebar project folder styling */
+:root[data-t3p-sidebar-folders="enhanced"]
+  [data-app-sidebar]
+  [data-testid="sidebar-project-folder"]:not(:first-child) {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in oklab, var(--sidebar-border, var(--border)) 48%, transparent);
+}
+:root[data-t3p-sidebar-folders="enhanced"] [data-app-sidebar] button[data-project-folder] {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+:root[data-t3p-sidebar-folders="enhanced"]
+  [data-app-sidebar]
+  [data-thread-item]:has([data-testid="sidebar-row-folder"]) {
+  position: relative;
+}
+:root[data-t3p-sidebar-folders="enhanced"]
+  [data-app-sidebar]
+  [data-thread-item]:has([data-testid="sidebar-row-folder"])::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 15px;
+  inset-block: 0;
+  width: 1px;
+  background: color-mix(in oklab, var(--t3p-theme) 24%, var(--sidebar-border, var(--border)));
+  pointer-events: none;
+}
+
+:root[data-t3p-sidebar-folders="card"] [data-app-sidebar] button[data-project-folder] {
+  background: color-mix(in oklab, var(--t3p-theme) 7%, var(--sidebar-row-hover, transparent));
+  border: 1px solid color-mix(in oklab, var(--t3p-theme) 18%, var(--sidebar-border, var(--border)));
+  font-weight: 600;
+}
+:root[data-t3p-sidebar-folders="card"]
+  [data-app-sidebar]
+  [data-thread-item]:has([data-testid="sidebar-row-folder"])::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 14px;
+  inset-block: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--t3p-theme) 32%, transparent);
+  pointer-events: none;
+}
+
+/* Sidebar dividers */
+:root[data-t3p-sidebar-dividers] [data-app-sidebar] [data-thread-item] + [data-thread-item] {
+  border-top: 1px solid color-mix(in oklab, var(--sidebar-border, var(--border)) 36%, transparent);
+}
+
+/* Sidebar selected thread styles (independent theme color) */
 :root:is([data-t3p-selection="stripe"], [data-t3p-selection="both"])
   [data-thread-item]
   [data-sidebar-row][aria-current="page"]::before {
   content: "";
   position: absolute;
   inset-inline-start: 1px;
-  inset-block: 20%;
+  inset-block: 18%;
   width: 3px;
   border-radius: 3px;
   background: var(--t3p-theme);
@@ -231,20 +630,171 @@
 :root:is([data-t3p-selection="tinted"], [data-t3p-selection="both"])
   [data-thread-item]
   [data-sidebar-row][aria-current="page"] {
-  background-color: color-mix(in oklab, var(--t3p-theme) 14%, var(--sidebar, var(--background)));
+  background-color: color-mix(in oklab, var(--t3p-theme) 15%, var(--sidebar, var(--background)));
 }
+:root[data-t3p-selection="pill"] [data-thread-item] [data-sidebar-row][aria-current="page"] {
+  background-color: color-mix(in oklab, var(--t3p-theme) 16%, var(--sidebar, var(--background)));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--t3p-theme) 42%, transparent),
+    0 2px 8px -3px color-mix(in oklab, var(--t3p-theme) 32%, transparent);
+}
+:root[data-t3p-selection="pill"]
+  [data-thread-item]
+  [data-sidebar-row][aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 3px;
+  inset-block: 24%;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--t3p-theme);
+  pointer-events: none;
+}
+
+/* Sidebar creation-date prefix (attribute-driven, zero React DOM mutation) */
+.t3p-date-host::before {
+  content: attr(data-t3p-date);
+  display: inline-block;
+  margin-inline-end: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--sidebar-muted-foreground, var(--muted-foreground));
+  background: color-mix(in oklab, var(--t3p-theme) 10%, transparent);
+  vertical-align: 0.5px;
+}
+
+/* Sidebar quick filter toolbar */
+.t3p-sidebar-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 5px 4px 6px;
+  background: color-mix(in oklab, var(--sidebar, var(--background)) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid
+    color-mix(in oklab, var(--sidebar-border, var(--border)) 48%, transparent);
+}
+.t3p-sidebar-pills {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.t3p-sidebar-pills::-webkit-scrollbar {
+  display: none;
+}
+.t3p-sidebar-pill {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sidebar-muted-foreground, var(--muted-foreground));
+  font: 500 10.5px/1 inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+.t3p-sidebar-pill[data-filter="running"][data-has-count]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t3p-sidebar-c1);
+  margin-inline-end: 4px;
+  vertical-align: 0.5px;
+}
+.t3p-sidebar-pill[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--t3p-theme) 16%, transparent);
+  border-color: color-mix(in oklab, var(--t3p-theme) 38%, transparent);
+  color: color-mix(in oklab, var(--t3p-theme) 78%, var(--foreground));
+}
+.t3p-sidebar-fold-btn {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in oklab, var(--sidebar-border, var(--border)) 60%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sidebar-muted-foreground, var(--muted-foreground));
+  font: 600 13px/1 inherit;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .t3p-sidebar-pill:not([aria-pressed="true"]):hover,
+  .t3p-sidebar-fold-btn:hover {
+    background: var(--sidebar-row-hover, var(--accent));
+    color: var(--sidebar-foreground, var(--foreground));
+  }
+}
+.t3p-sidebar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--sidebar-muted-foreground, var(--muted-foreground));
+  background: color-mix(in oklab, var(--sidebar-row-hover, var(--muted)) 65%, transparent);
+}
+.t3p-sidebar-empty button {
+  border: 0;
+  background: transparent;
+  color: var(--t3p-theme);
+  font: 600 12px/1 inherit;
+  cursor: pointer;
+}
+[data-app-sidebar][data-t3p-sidebar-filter] [data-thread-item]:not([data-t3p-filter-hit]),
+[data-app-sidebar][data-t3p-sidebar-filter] li:has(> button[data-sidebar-row$=":more"]) {
+  display: none !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 7. Sidebar Running Thread Animations (Independent Color + Approval Amber)
+ * ---------------------------------------------------------------------------- */
+
 :root[data-t3p-sidebar]
   [data-thread-item]
   [data-sidebar-row]:has(
     .lucide-circle-dashed,
     .lucide-circle-dot-dashed,
     .text-warning-foreground
-  ) {
-  --t3p-state-color: var(--t3p-theme);
+  ),
+.t3p-preview-row[data-running] {
+  --t3p-state-c1: var(--t3p-sidebar-c1);
+  --t3p-state-c2: var(--t3p-sidebar-c2);
   position: relative;
 }
-:root[data-t3p-sidebar] [data-thread-item] [data-sidebar-row]:has(.text-warning-foreground) {
-  --t3p-state-color: var(--warning-foreground, var(--t3p-theme));
+:root[data-t3p-sidebar] [data-thread-item] [data-sidebar-row]:has(.text-warning-foreground),
+.t3p-preview-row[data-waiting] {
+  --t3p-state-c1: #f59e0b;
+  --t3p-state-c2: #fde68a;
 }
 :root[data-t3p-sidebar]
   [data-thread-item]
@@ -252,51 +802,108 @@
     .lucide-circle-dashed,
     .lucide-circle-dot-dashed,
     .text-warning-foreground
-  )::after {
+  )::after,
+.t3p-preview-row[data-running]::after {
   content: "";
   position: absolute;
   pointer-events: none;
   inset: 1px;
   border-radius: inherit;
-  opacity: 0.85;
+  opacity: 0.9;
   background: var(--t3p-row-effect, none);
   box-shadow: var(--t3p-row-shadow, none);
 }
-:root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row] {
-  --t3p-row-effect: linear-gradient(90deg, transparent, var(--t3p-state-color), transparent) bottom
-    center / 52% 2px no-repeat;
+
+:root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row],
+.t3p-preview-row[data-style="sweep"] {
+  --t3p-row-effect: linear-gradient(
+      90deg,
+      transparent,
+      var(--t3p-state-c1),
+      var(--t3p-state-c2),
+      var(--t3p-state-c1),
+      transparent
+    )
+    bottom center / 58% 2px no-repeat;
 }
-:root[data-t3p-sidebar="inner"] [data-thread-item] [data-sidebar-row] {
-  --t3p-row-shadow: inset 0 0 9px color-mix(in srgb, var(--t3p-state-color) 38%, transparent);
+:root[data-t3p-sidebar="inner"] [data-thread-item] [data-sidebar-row],
+.t3p-preview-row[data-style="inner"] {
+  --t3p-row-shadow: inset 0 0 11px color-mix(in oklab, var(--t3p-state-c1) 42%, transparent);
 }
-:root[data-t3p-sidebar="outer"] [data-thread-item] [data-sidebar-row] {
+:root[data-t3p-sidebar="outer"] [data-thread-item] [data-sidebar-row],
+.t3p-preview-row[data-style="outer"] {
   --t3p-row-shadow:
-    0 0 0 1px color-mix(in srgb, var(--t3p-state-color) 64%, transparent),
-    0 0 7px color-mix(in srgb, var(--t3p-state-color) 34%, transparent);
+    0 0 0 1px color-mix(in oklab, var(--t3p-state-c1) 70%, transparent),
+    0 0 9px color-mix(in oklab, var(--t3p-state-c1) 38%, transparent);
 }
+:root[data-t3p-sidebar="border"]
+  [data-thread-item]
+  [data-sidebar-row]:has(
+    .lucide-circle-dashed,
+    .lucide-circle-dot-dashed,
+    .text-warning-foreground
+  )::after,
+.t3p-preview-row[data-running][data-style="border"]::after {
+  inset: 0;
+  padding: 1.5px;
+  background: linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--t3p-state-c1) 25%, transparent),
+      var(--t3p-state-c1) 30%,
+      var(--t3p-state-c2) 50%,
+      var(--t3p-state-c1) 70%,
+      color-mix(in oklab, var(--t3p-state-c1) 25%, transparent)
+    )
+    0 0 / 220% 100%;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row]::after {
-    animation: t3p-sweep 2.5s linear infinite;
+  :root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row]::after,
+  .t3p-preview-row[data-running][data-style="sweep"]::after {
+    animation: t3p-sweep 2.4s linear infinite;
   }
   :root:is([data-t3p-sidebar="inner"], [data-t3p-sidebar="outer"])
     [data-thread-item]
-    [data-sidebar-row]::after {
+    [data-sidebar-row]::after,
+  .t3p-preview-row[data-running]:is([data-style="inner"], [data-style="outer"])::after {
     animation: t3p-soft-pulse 1.5s ease-in-out infinite alternate;
+  }
+  :root[data-t3p-sidebar="border"]
+    [data-thread-item]
+    [data-sidebar-row]:has(
+      .lucide-circle-dashed,
+      .lucide-circle-dot-dashed,
+      .text-warning-foreground
+    )::after,
+  .t3p-preview-row[data-running][data-style="border"]::after {
+    animation: t3p-border-flow 2.2s linear infinite;
   }
 }
 @keyframes t3p-sweep {
   from {
-    background-position: -110% bottom;
+    background-position: -120% bottom;
   }
   to {
-    background-position: 210% bottom;
+    background-position: 220% bottom;
   }
 }
 @keyframes t3p-soft-pulse {
   from {
-    opacity: 0.38;
+    opacity: 0.36;
   }
   to {
-    opacity: 0.85;
+    opacity: 0.92;
+  }
+}
+@keyframes t3p-border-flow {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 220% 50%;
   }
 }

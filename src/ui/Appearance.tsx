@@ -4,9 +4,13 @@ import { MESSAGES } from "./i18n.ts";
 import { installSettingsNavigation, openSettings } from "./settings-navigation.ts";
 import { Preferences } from "./Preferences.tsx";
 import { installComposerGlow } from "./composer-glow.ts";
+import { installSidebarEnhancer } from "./sidebar-enhancer.ts";
+import { installLayoutEnhancer } from "./layout-enhancer.ts";
 import { appearanceStyles } from "../core/appearance.ts";
 import "./appearance.css";
 import "./settings.css";
+
+const CUSTOM_CSS_ID = "t3p-custom-css";
 
 export function installAppearance(host: PluginContext) {
   const controller = new AbortController();
@@ -14,9 +18,43 @@ export function installAppearance(host: PluginContext) {
   const root = document.documentElement;
   const t = host.createTranslator(MESSAGES);
   const glow = installComposerGlow();
+  const sidebar = installSidebarEnhancer(() => ({
+    all: t("filterAll"),
+    running: t("filterRunning"),
+    pinned: t("filterPinned"),
+    attention: t("filterAttention"),
+    collapseFolders: t("collapseFolders"),
+    expandFolders: t("expandFolders"),
+    emptyFilter: t("filterEmpty"),
+    showAll: t("filterShowAll"),
+    filterAria: t("sidebarFilter"),
+  }));
+  const layout = installLayoutEnhancer(() => ({
+    outlineTitle: t("outlineTitle"),
+    turnLabel: (index) => t("outlineTurn", { index }),
+  }));
+
+  let customStyleEl: HTMLStyleElement | null = null;
   let settings: HTMLElement | undefined;
+
+  const syncCustomCss = (enabled: boolean, css: string) => {
+    const text = enabled ? css.trim() : "";
+    if (!text) {
+      customStyleEl?.remove();
+      customStyleEl = null;
+      return;
+    }
+    if (!customStyleEl) {
+      customStyleEl = document.createElement("style");
+      customStyleEl.id = CUSTOM_CSS_ID;
+      document.head.append(customStyleEl);
+    }
+    if (customStyleEl.textContent !== text) customStyleEl.textContent = text;
+  };
+
   const renderPage = () => {
-    if (settings) render(<Preferences host={host} t={t} />, settings);
+    if (settings)
+      render(<Preferences host={host} t={t} onPreviewGlow={() => glow.preview(4000)} />, settings);
   };
   installSettingsNavigation(
     (node) => {
@@ -29,6 +67,7 @@ export function installAppearance(host: PluginContext) {
     },
     signal,
   );
+
   const applied = new Map<string, string>();
   function paint() {
     const options = host.getOptions();
@@ -47,10 +86,28 @@ export function installAppearance(host: PluginContext) {
       applied.set(name, value);
     }
     glow.setEnabled(options.enabled && options.glow);
+    sidebar.configure({
+      enabled: options.enabled,
+      filter: options.sidebarFilter,
+      dates: options.sidebarDates,
+      expandFolders: options.sidebarExpandFolders,
+      unreadBadge: options.titleUnreadBadge,
+    });
+    layout.configure({
+      enabled: options.enabled,
+      turnOutline: options.turnOutline,
+      expandThinking: options.expandThinking,
+      collapseTools: options.collapseTools,
+    });
+    syncCustomCss(options.enabled && options.customCssEnabled, options.customCss);
     renderPage();
   }
   host.subscribeHud(paint);
-  host.onLocaleChange(renderPage);
+  host.onLocaleChange(() => {
+    sidebar.refreshLabels();
+    layout.refreshLabels();
+    renderPage();
+  });
   document.addEventListener(
     "keydown",
     (event) => {
@@ -74,6 +131,9 @@ export function installAppearance(host: PluginContext) {
   return () => {
     controller.abort();
     glow.dispose();
+    sidebar.dispose();
+    layout.dispose();
+    syncCustomCss(false, "");
     for (const name of applied.keys()) {
       if (name.startsWith("--")) root.style.removeProperty(name);
       else root.removeAttribute(name);

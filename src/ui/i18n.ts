@@ -104,69 +104,195 @@ const ENTRIES = {
   searchOptions: "Search preferences|搜索设置项|搜尋設定|設定を検索|설정 검색",
   noOptions:
     "No matching preferences|没有匹配的设置|找不到相關設定|該当する設定なし|일치하는 설정 없음",
-  motion: "Composer and motion|输入框与动效|輸入框與動效|入力欄と動き|입력창 및 동작",
+
+  // Tabs & sections
+  categories: "Settings categories|设置分组|設定分組|設定カテゴリ|설정 카테고리",
+  tabAll: "All|全部|全部|すべて|전체",
+  themeColors: "Theme & colors|主题色与配色|主題色與配色|テーマカラー|테마 및 색상",
+  motion: "Glow & motion|流光与动效|流光與動效|グローと動き|글로우 및 모션",
+  navigation: "Sidebar|侧边栏优化|側邊欄優化|サイドバー最適化|사이드바 최적화",
+  layoutSection: "Layout & reading|布局与阅读|佈局與閱讀|レイアウトと閲覧|레이아웃 및 읽기",
+  codeAndTools:
+    "Code, tools & CSS|代码、工具与样式|程式碼、工具與樣式|コード・ツール・CSS|코드, 도구 및 CSS",
+
+  // Theme & Color options
+  accentColor: "Plugin theme color|插件主题色|外掛主題色|プラグインテーマ色|플러그인 테마 색상",
+  accentColorHint:
+    "Independent of T3 theme · drives glow, motion, sidebar & highlights|独立于 T3 主题色，统一控制流光、动效、侧栏与强调色|獨立於 T3 主題色，統一控制流光、動效、側欄與強調色|T3 テーマとは独立し、グロー・動き・サイドバーに適用|T3 테마와 독립적으로 글로우, 모션, 사이드바에 적용",
+  beamPalette:
+    "Composer glow palette|输入框流光配色|輸入框流光配色|入力欄グロー配色|입력창 글로우 팔레트",
+  beamColor:
+    "Custom glow color|自定义流光颜色|自訂流光顏色|カスタムグロー色|사용자 지정 글로우 색상",
+  sidebarPalette:
+    "Sidebar motion color|侧栏动效颜色|側欄動效顏色|サイドバー動効カラー|사이드바 모션 색상",
+  sidebarColor:
+    "Custom sidebar motion color|自定义侧栏动效颜色|自訂側欄動效顏色|サイドバー動効カスタム色|사용자 지정 사이드바 모션 색상",
+  bubblePalette:
+    "User bubble color|用户气泡配色|使用者氣泡配色|ユーザー吹き出し配色|사용자 말풍선 색상",
+  bubbleColor:
+    "Custom bubble color|自定义气泡颜色|自訂氣泡顏色|カスタム吹き出し色|사용자 지정 말풍선 색상",
+  tint: "User bubble tint strength|用户气泡着色强度|使用者氣泡著色強度|ユーザー吹き出しの濃さ|사용자 말풍선 색조 강도",
+
+  // Palette names
+  theme: "Theme color|跟随主题色|跟隨主題色|テーマ色|테마 색상",
+  aurora: "Aurora|极光|極光|オーロラ|오로라",
+  prism: "Prism|炫彩|炫彩|プリズム|프리즘",
+  neon: "Cyber Neon|赛博霓虹|賽博霓虹|サイバーネオン|사이버 네온",
+  sunset: "Sunset|落霞|落霞|サンセット|선셋",
+  ocean: "Ocean|深海|深海|オーシャン|오션",
+  custom: "Custom|自定义|自訂|カスタム|사용자 지정",
+  emerald: "Emerald|翠绿|翠綠|エメラルド|에메랄드",
+  sky: "Sky|天青|天青|スカイ|스카이",
+  violet: "Violet|紫罗兰|紫羅蘭|バイオレット|바이올렛",
+  amber: "Amber|琥珀|琥珀|アンバー|앰버",
+  rose: "Rose|玫瑰红|玫瑰紅|ローズ|로즈",
+  warm: "Warm|暖纸|暖紙|ウォーム|웜",
+
+  // Glow & motion
   beamSpeed: "Glow speed|流光速度|流光速度|光の速度|발광 속도",
   intensity: "Glow intensity|流光强度|流光強度|光の強さ|발광 강도",
-  sidebar: "Active thread highlight|运行中会话高亮|執行中對話高亮|実行中の強調|실행 중인 세션 강조",
-  tint: "User message tint|用户气泡主题色强度|使用者氣泡主題色強度|ユーザーメッセージの色の濃さ|사용자 메시지 강조",
+  thickness: "Glow width|流光线宽|流光線寬|光の太さ|발광선 두께",
+  halo: "Outer glow|外层光晕|外層光暈|外側の光|바깥 광채",
+  focusRing:
+    "Highlight focused input|聚焦时高亮输入框|聚焦時醒目標示輸入框|入力時の枠を強調|입력창 포커스 강조",
+  beamTheme:
+    "Independent plugin theme|独立插件主题色|獨立外掛主題色|独立プラグインテーマ|독립 플러그인 테마",
+  glow: "Composer glow while the session runs|会话运行时显示输入框流光|對話執行時顯示輸入框流光|セッション実行中に入力欄の枠を光らせる|세션 실행 중 입력창 테두리 발광",
+  glowPreviewCaption:
+    "Live border beam preview|实时流光效果预览|即時流光效果預覽|リアルタイムグロープレビュー|실시간 글로우 미리보기",
+  previewGlow:
+    "Preview on composer (4s)|在输入框试看 4 秒|在輸入框試看 4 秒|入力欄で4秒試す|입력창에서 4초 미리보기",
+  previewingGlow: "Previewing…|预览中…|預覽中…|プレビュー中…|미리보기 중…",
+
+  // Sidebar optimizations
+  sidebar:
+    "Active thread animation|运行中会话动效|執行中對話動效|実行中スレッド動効|실행 중 스레드 모션",
+  sidebarPreviewRunning: "Running session|运行中会话|執行中對話|実行中のセッション|실행 중인 세션",
+  sidebarPreviewWaiting:
+    "Waiting for approval|等待审批（自动琥珀色）|等待核准（自動琥珀色）|承認待ち（琥珀色）|승인 대기 (호박색)",
+  selection: "Selected thread|当前会话样式|目前對話樣式|選択したスレッド|선택한 대화",
+  sidebarDensity: "Sidebar density|侧栏紧凑密度|側欄緊湊密度|サイドバー密度|사이드바 밀도",
+  sidebarFolders:
+    "Project folder styling|项目分组样式|專案分組樣式|プロジェクトフォルダ表示|프로젝트 폴더 스타일",
+  sidebarFilter:
+    "Quick status filter bar|顶部状态快捷筛选栏|頂部狀態快捷篩選欄|上部クイックフィルタバー|상단 빠른 상태 필터 바",
+  sidebarDates:
+    "Creation-date prefix (MM-DD)|标题显示创建日期前缀|標題顯示建立日期前綴|作成日プレフィックス (MM-DD)|생성 날짜 접두사 (MM-DD)",
+  sidebarExpandFolders:
+    "Auto-expand hidden folder threads|自动展开项目内折叠会话|自動展開專案內折疊對話|折りたたまれたスレッドを自動展開|접힌 폴더 스레드 자동 펼치기",
+  sidebarDividers: "Row divider lines|侧栏行分隔线|側欄行分隔線|区切り線を表示|행 구분선 표시",
+  sidebarFontSize:
+    "Sidebar text size|侧栏文字字号|側欄文字字級|サイドバー文字サイズ|사이드바 글꼴 크기",
+  sidebarWidth:
+    "Sidebar width override|侧栏固定宽度|側欄固定寬度|サイドバー幅の上書き|사이드바 너비 고정",
+  rowRadius: "Row corners|侧栏行圆角|側欄列圓角|行の角丸|행 모서리",
+  titleUnreadBadge:
+    "Window title unread count|窗口标题显示未读/待办数|視窗標題顯示未讀/待辦數|タイトルバー未読件数|창 제목 미확인 배지",
+
+  // Sidebar filter toolbar labels
+  filterAll: "All|全部|全部|すべて|전체",
+  filterRunning: "Running|运行中|執行中|実行中|실행 중",
+  filterPinned: "Pinned|置顶|置頂|ピン留め|고정됨",
+  filterAttention: "Unread|待看|待看|未読|미확인",
+  collapseFolders:
+    "Collapse all folders|收起全部项目分组|收起全部專案分組|すべてのフォルダを閉じる|모든 폴더 접기",
+  expandFolders:
+    "Expand all folders|展开全部项目分组|展開全部專案分組|すべてのフォルダを開く|모든 폴더 펼치기",
+  filterEmpty:
+    "No matching threads|当前筛选无匹配会话|目前篩選無符合對話|一致するスレッドなし|일치하는 스레드 없음",
+  filterShowAll: "Show all|显示全部|顯示全部|すべて表示|모두 표시",
+
+  // Layout optimizations
+  compactLayout:
+    "Compact chat layout|紧凑对话排版|緊湊對話排版|コンパクトチャット配置|컴팩트 채팅 레이아웃",
+  width: "Chat width|对话内容宽度|對話內容寬度|チャットの幅|대화 너비",
+  headerStyle: "Chat header bar|顶栏样式|頂欄樣式|ヘッダーバー|상단 헤더 스타일",
+  composerStyle: "Composer surface|输入框表面风格|輸入框表面風格|入力欄スタイル|입력창 스타일",
+  composerRadius: "Composer corners|输入框圆角|輸入框圓角|入力欄の角丸|입력창 모서리",
+  hideVoiceButton:
+    "Hide voice input button|隐藏输入框语音按钮|隱藏輸入框語音按鈕|音声入力ボタンを隠す|음성 입력 버튼 숨기기",
+  messageLayout: "Message layout|消息布局风格|訊息佈局風格|メッセージ配置|메시지 레이아웃",
+  turnOutline:
+    "Persistent turn outline rail|右侧常驻轮次目录条|右側常駐輪次目錄條|右端ターン目次レール|오른쪽 턴 목차 레일",
+  outlineTitle: "Turns|对话轮次|對話輪次|ターン目次|턴 목차",
+  outlineTurn: "Turn {index}|第 {index} 轮|第 {index} 輪|ターン {index}|턴 {index}",
+  detailsWidth: "Details panel width|右侧详情栏宽度|右側詳情欄寬度|詳細パネル幅|세부정보 패널 너비",
+  bubbleRadius: "Message corners|用户气泡圆角|使用者氣泡圓角|吹き出しの角丸|말풍선 모서리",
+  bubbleWidth:
+    "Maximum bubble width|用户气泡最大宽度|使用者氣泡最大寬度|吹き出しの最大幅|말풍선 최대 너비",
+  replyRule:
+    "Accent line beside replies|答复侧边强调线|回覆側邊強調線|回答の横にラインを表示|답변 옆 강조선",
+  typeface: "Text font|正文字体|內文字型|本文のフォント|본문 글꼴",
+  textSize: "Text size|正文字号|內文字級|本文のサイズ|본문 크기",
+  lineHeight: "Line height|正文行高|內文行高|行の高さ|줄 높이",
+  weight: "Text weight|正文字重|內文字重|文字の太さ|글자 굵기",
+
+  // Code, tools & CSS
+  expandThinking:
+    "Auto-expand thinking blocks|思考块默认展开|思考區塊預設展開|思考ブロックを自動展開|사고 블록 자동 펼치기",
+  collapseTools:
+    "Auto-collapse completed tool cards|已完成工具卡片自动收起|已完成工具卡片自動收起|完了ツールカードを自動折畳|완료된 도구 카드 자동 접기",
+  code: "Code|代码|程式碼|コード|코드",
+  codeSize: "Code size|代码字号|程式碼字級|コードのサイズ|코드 크기",
+  codeRadius: "Code block corners|代码块圆角|程式碼區塊圓角|コードブロックの角丸|코드 블록 모서리",
+  codeMaxHeight:
+    "Code block max height|长代码块折叠高度|長程式碼區塊折疊高度|コードブロック最大高|코드 블록 최대 높이",
+  codeWrap: "Long lines|代码长行|程式碼長行|長い行|긴 줄",
+  lineNumbers: "Code line numbers|代码行号|程式碼行號|コードの行番号|코드 줄 번호",
+  inlineCode: "Tint inline code|行内代码着色|行內程式碼著色|インラインコードの色|인라인 코드 색상",
+  customCssEnabled:
+    "Enable custom CSS|启用自定义样式 (CSS)|啟用自訂樣式 (CSS)|カスタム CSS を有効化|사용자 지정 CSS 활성화",
+  customCss: "Custom CSS rules|自定义 CSS 代码|自訂 CSS 程式碼|カスタム CSS|사용자 지정 CSS 코드",
+  customCssPlaceholder:
+    "/* Example: [data-chat-header] { opacity: 0.92; } */|/* 示例：[data-chat-header] { opacity: 0.92; } */|/* 範例：[data-chat-header] { opacity: 0.92; } */|/* 例: [data-chat-header] { opacity: 0.92; } */|/* 예: [data-chat-header] { opacity: 0.92; } */",
+
+  // Option labels
   auto: "Automatic|自动|自動|自動|자동",
   off: "Off|关闭|關閉|オフ|끄기",
   sweep: "Sweep|底部扫光|底部掃光|スイープ|하단 스윕",
   inner: "Inner pulse|内发光脉冲|內發光脈衝|内側の光|내부 맥동",
   outer: "Outer pulse|外光晕脉冲|外光暈脈衝|外側の光|외부 맥동",
+  border: "Border shimmer|环绕流光框|環繞流光框|枠シマー|테두리 쉬머",
+  native: "T3 default|跟随 T3|跟隨 T3|T3 の設定|T3 기본값",
+  stripe: "Accent line|强调线|強調線|ライン|강조선",
+  tinted: "Tinted background|主题色底纹|主題色底紋|背景色|배경색",
+  both: "Line and tint|强调线与底纹|強調線與底紋|ラインと背景色|선과 배경색",
+  pill: "Elevated pill|立体胶囊|立體膠囊|立体ピル|입체 필",
+  ultra: "Ultra compact|极致紧凑|極致緊湊|超コンパクト|초컴팩트",
+  enhanced: "Enhanced divider|分组分割线与导轨|分組分割線與導軌|区切り線とガイド|구분선 및 가이드",
+  card: "Card group|卡片分组|卡片分組|カードグループ|카드 그룹",
+  narrow: "Narrow|窄栏|窄欄|狭い|좁게",
+  balanced: "Balanced|适中|適中|バランス|균형",
+  wide: "Wide|宽栏|寬欄|広い|넓게",
+  full: "Full width|全宽|全寬|全幅|전체 너비",
+  glass: "Frosted glass|毛玻璃|毛玻璃|フロストガラス|반투명 유리",
+  floating: "Floating card|悬浮阴影|懸浮陰影|フローティング|플로팅 카드",
+  minimal: "Minimal flat|极简扁平|極簡扁平|ミニマル|미니멀 플랫",
+  cards: "Reply cards|卡片回复|卡片回覆|カード表示|카드형 답변",
+  editorial: "Editorial divider|书卷分隔线|書卷分隔線|エディトリアル|에디토리얼",
+  sans: "Sans serif|无衬线|無襯線|ゴシック体|고딕체",
+  serif: "Serif|衬线|襯線|明朝体|명조체",
+  mono: "Monospace|等宽|等寬|等幅|고정폭",
+  wrap: "Wrap|自动换行|自動換行|折り返す|줄 바꿈",
+  scroll: "Horizontal scroll|横向滚动|水平捲動|横スクロール|가로 스크롤",
+
+  // Presets & General
   settingsExport: "Export preferences|导出设置|匯出設定|設定を書き出す|설정 내보내기",
   settingsImport: "Import preferences|导入设置|匯入設定|設定を読み込む|설정 가져오기",
   settingsError:
     "Unable to read this settings file.|无法读取这份设置文件。|無法讀取這份設定檔。|この設定を読み込めません。|설정 파일을 읽을 수 없습니다.",
   imported: "Preferences imported|设置已导入|設定已匯入|設定を読み込みました|설정을 가져왔습니다",
-  beamTheme: "Follows T3 theme|跟随 T3 主题色|跟隨 T3 主題色|T3 テーマに連動|T3 테마 색상 사용",
-  glow: "Composer glow while the session runs|会话运行时显示输入框流光|對話執行時顯示輸入框流光|セッション実行中に入力欄の枠を光らせる|세션 실행 중 입력창 테두리 발광",
   reset: "Reset|重置|重設|リセット|초기화",
   language: "Language|界面语言|介面語言|表示言語|언어",
   followT3:
     "Follow T3 ({locale})|跟随 T3 ({locale})|跟隨 T3 ({locale})|T3 に合わせる ({locale})|T3 설정 따름 ({locale})",
   enabled: "Appearance enhancements|外观增强|外觀增強|外観のカスタマイズ|화면 꾸미기",
   presets: "Presets|外观预设|外觀預設|プリセット|프리셋",
-  soft: "Soft|轻盈|輕盈|ソフト|부드럽게",
-  reading: "Reading|阅读|閱讀|読書|읽기",
-  compact: "Compact|紧凑|緊湊|コンパクト|간결하게",
-  thickness: "Glow width|流光线宽|流光線寬|光の太さ|발광선 두께",
-  halo: "Outer glow|外层光晕|外層光暈|外側の光|바깥 광채",
-  focusRing:
-    "Highlight focused input|聚焦时高亮输入框|聚焦時醒目標示輸入框|入力時の枠を強調|입력창 포커스 강조",
-  composerRadius: "Composer corners|输入框圆角|輸入框圓角|入力欄の角丸|입력창 모서리",
+  soft: "Vivid|默认主题|預設主題|標準テーマ|기본 테마",
+  compact: "Compact|紧凑高效|緊湊高效|コンパクト|컴팩트",
+  reading: "Warm Paper|暖纸书卷|暖紙書卷|読書|따뜻한 읽기",
+  mineral: "Mineral|莫兰迪矿物|莫蘭迪礦物|ミネラル|미네랄",
   messages: "Messages|消息样式|訊息樣式|メッセージ|메시지",
-  bubbleRadius: "Message corners|用户气泡圆角|使用者氣泡圓角|吹き出しの角丸|말풍선 모서리",
-  bubbleWidth:
-    "Maximum bubble width|用户气泡最大宽度|使用者氣泡最大寬度|吹き出しの最大幅|말풍선 최대 너비",
-  replyRule:
-    "Accent line beside replies|答复侧边强调线|回覆側邊強調線|回答の横にラインを表示|답변 옆 강조선",
-  width: "Chat width|对话宽度|對話寬度|チャットの幅|대화 너비",
-  typeface: "Text font|正文字体|內文字型|本文のフォント|본문 글꼴",
-  textSize: "Text size|正文字号|內文字級|本文のサイズ|본문 크기",
-  lineHeight: "Line height|正文行高|內文行高|行の高さ|줄 높이",
-  weight: "Text weight|正文字重|內文字重|文字の太さ|글자 굵기",
-  code: "Code|代码|程式碼|コード|코드",
-  codeSize: "Code size|代码字号|程式碼字級|コードのサイズ|코드 크기",
-  codeRadius: "Code block corners|代码块圆角|程式碼區塊圓角|コードブロックの角丸|코드 블록 모서리",
-  codeWrap: "Long lines|代码长行|程式碼長行|長い行|긴 줄",
-  lineNumbers: "Code line numbers|代码行号|程式碼行號|コードの行番号|코드 줄 번호",
-  inlineCode: "Tint inline code|行内代码着色|行內程式碼著色|インラインコードの色|인라인 코드 색상",
-  navigation: "Sidebar|侧栏|側欄|サイドバー|사이드바",
-  selection: "Selected thread|当前会话样式|目前對話樣式|選択したスレッド|선택한 대화",
-  rowRadius: "Row corners|侧栏行圆角|側欄列圓角|行の角丸|행 모서리",
-  native: "T3 default|跟随 T3|跟隨 T3|T3 の設定|T3 기본값",
-  stripe: "Accent line|强调线|強調線|ライン|강조선",
-  tinted: "Tinted background|主题色底纹|主題色底紋|背景色|배경색",
-  both: "Line and tint|强调线与底纹|強調線與底紋|ラインと背景色|선과 배경색",
-  narrow: "Narrow|窄栏|窄欄|狭い|좁게",
-  wide: "Wide|宽栏|寬欄|広い|넓게",
-  full: "Full width|全宽|全寬|全幅|전체 너비",
-  sans: "Sans serif|无衬线|無襯線|ゴシック体|고딕체",
-  serif: "Serif|衬线|襯線|明朝体|명조체",
-  mono: "Monospace|等宽|等寬|等幅|고정폭",
-  wrap: "Wrap|自动换行|自動換行|折り返す|줄 바꿈",
-  scroll: "Horizontal scroll|横向滚动|水平捲動|横スクロール|가로 스크롤",
 } as const;
 
 export type MessageKey = keyof typeof ENTRIES;

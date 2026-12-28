@@ -65,6 +65,24 @@ export function hasRunningAction(buttons: Iterable<Pick<Element, "ariaLabel">>) 
 }
 
 const workingIcon = ".lucide-circle-dashed,.lucide-circle-dot-dashed";
+const waitingSelector = "[data-pending-user-input-options],.text-warning-foreground";
+
+function isWaiting(target: Element) {
+  const container = target.closest(form) ?? target;
+  if (container.querySelector("[data-pending-user-input-options]")) return true;
+  const pane = target.closest(sidePane);
+  const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
+  const view = scope
+    ? Array.from(scope.querySelectorAll<HTMLElement>(timeline)).find(
+        (el) => el.closest(sidePane) === pane,
+      )
+    : undefined;
+  const key = view?.dataset.threadFindKey;
+  if (!key) return false;
+  const item = document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]');
+  return !!item?.querySelector(waitingSelector);
+}
+
 function running(target: Element) {
   const container = target.closest(form) ?? target;
   if (container.matches('[aria-busy="true"]') || target.matches('[aria-busy="true"]')) return true;
@@ -93,7 +111,7 @@ function running(target: Element) {
   return !!item?.querySelector(workingIcon);
 }
 
-function createBeam() {
+export function createBeam() {
   const glow = document.createElement("span");
   glow.className = "t3p-composer-glow";
   glow.setAttribute("aria-hidden", "true");
@@ -110,18 +128,22 @@ function createBeam() {
 export function installComposerGlow() {
   let frame = 0;
   let enabled = false;
+  let previewTimer = 0;
+  let previewActive = false;
   const mounted = new Map<Element, HTMLElement>();
-  function paint(target: Element, active: boolean) {
+  function paint(target: Element, active: boolean, waiting: boolean) {
     const current = mounted.get(target);
     if (active) {
       const glow = current ?? createBeam();
       if (!current) mounted.set(target, glow);
       if (glow.parentElement !== target) target.append(glow);
+      glow.toggleAttribute("data-waiting", waiting);
       glow.toggleAttribute("data-running", true);
       return;
     }
     if (!current?.hasAttribute("data-running")) return;
     current.removeAttribute("data-running");
+    current.removeAttribute("data-waiting");
     const remove = () => {
       if (current.hasAttribute("data-running") || mounted.get(target) !== current) return;
       mounted.delete(target);
@@ -144,8 +166,15 @@ export function installComposerGlow() {
         mounted.delete(target);
       }
     }
-    if (enabled) document.querySelectorAll(surface).forEach((el) => paint(el, running(el)));
-    else mounted.forEach((_, target) => paint(target, false));
+    if (enabled) {
+      document.querySelectorAll(surface).forEach((el) => {
+        const isRunning = previewActive || running(el);
+        const waiting = !previewActive && isRunning && isWaiting(el);
+        paint(el, isRunning, waiting);
+      });
+    } else {
+      mounted.forEach((_, target) => paint(target, false, false));
+    }
   }
   function schedule() {
     frame ||= requestAnimationFrame(sync);
@@ -185,12 +214,31 @@ export function installComposerGlow() {
             "data-thread-item",
           ],
         });
-      else observer.disconnect();
+      else {
+        observer.disconnect();
+        if (previewTimer) {
+          clearTimeout(previewTimer);
+          previewTimer = 0;
+          previewActive = false;
+        }
+      }
+      schedule();
+    },
+    preview(durationMs = 4000) {
+      if (!enabled) return;
+      previewActive = true;
+      if (previewTimer) clearTimeout(previewTimer);
+      previewTimer = window.setTimeout(() => {
+        previewTimer = 0;
+        previewActive = false;
+        schedule();
+      }, durationMs);
       schedule();
     },
     dispose() {
       observer.disconnect();
       cancelAnimationFrame(frame);
+      if (previewTimer) clearTimeout(previewTimer);
       mounted.forEach((glow) => glow.remove());
       mounted.clear();
     },
