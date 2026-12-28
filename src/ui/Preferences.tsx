@@ -1,203 +1,155 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import {
-  applyPreferences,
   choices,
-  importPreferences,
-  preferenceDefaults,
+  defaults,
+  ranges,
+  presets,
   preferences,
-  type Preferences as Values,
+  importPreferences,
+  optionKeys,
+  LOCALE_OPTIONS,
+  type Appearance,
 } from "../core/preferences.ts";
-import type { Hud } from "./App.tsx";
-import { LOCALE_OPTIONS, type MessageKey } from "./i18n.ts";
-import { router } from "./settings-navigation.ts";
+import type { PluginContext, TranslatorFn } from "../core/types.ts";
+import type { MessageKey } from "./i18n.ts";
 
 const groups = [
-  ["layout", ["mode", "locale", "compact", "weight", "tint", "accent"]],
   [
     "motion",
-    ["glow", "beamSpeed", "intensity", "workspace", "speed", "context", "quotaMode", "quotaBorder"],
+    ["glow", "beamSpeed", "intensity", "thickness", "halo", "focusRing", "composerRadius"],
   ],
-  ["navigation", ["navigator", "quick", "sidebar", "workingGroup", "dates", "unread"]],
-  ["metrics", ["stats", "chart", "trend", "limits", "units", "currency", "overview", "orb"]],
+  ["messages", ["tint", "bubbleRadius", "bubbleWidth", "replyRule"]],
+  ["reading", ["width", "typeface", "textSize", "lineHeight", "weight"]],
+  ["code", ["codeSize", "codeRadius", "codeWrap", "lineNumbers", "inlineCode"]],
+  ["navigation", ["selection", "rowRadius", "sidebar"]],
 ] as const;
-const labels = {
-  mode: "displayMode",
-  stats: "turnStatsToggle",
-  chart: "chartToggle",
-  limits: "limitsToggle",
-  locale: "language",
-} as const;
-const ranges = {
-  beamSpeed: [0.25, 2, 0.25],
-  intensity: [0.2, 1, 0.05],
-  tint: [0, 40, 1],
-} as const;
+type Props = { host: PluginContext; t: TranslatorFn<MessageKey> };
+type Setting = keyof Appearance;
+const beamOptions = new Set<Setting>(["beamSpeed", "intensity", "thickness", "halo"]);
 
-export function Preferences({ host, t, engine, store, native }: Hud) {
+export function Preferences({ host, t }: Props) {
   const [search, setSearch] = useState("");
-  const [notice, setNotice] = useState<MessageKey | null>(null);
-  const file = useRef<HTMLInputElement>(null);
-  const [, update] = useState(store.getHistoryVersion());
-  const [connections, setConnections] = useState("");
-  useEffect(() => store.subscribe(() => update(store.getHistoryVersion())), [store]);
-  useEffect(() => {
-    const updateConnections = () =>
-      setConnections(
-        native.environments
-          .map((env) => [env.connected ? "●" : "○", env.label || env.id].join(" "))
-          .join(" · "),
-      );
-    updateConnections();
-    return native.subscribe(updateConnections);
-  }, [native]);
-  const values = preferences(host);
-  const models = store.getModelLeaderboard();
+  const [notice, setNotice] = useState<MessageKey>();
+  const picker = useRef<HTMLInputElement>(null);
+  const generation = useRef(0);
+  const options = host.getOptions();
   const query = search.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(query);
-  const title = (key: keyof Values) =>
-    t(key in labels ? labels[key as keyof typeof labels] : (key as MessageKey));
-  const option = (key: keyof Values, value: string) => {
-    switch (value) {
-      case "compact":
-        return "K / M";
-      case "thread-details":
-        return t("modeThreadDetails");
-      case "model-inline":
-        return t("modeModelInline");
-      case "both":
-        return t(key === "mode" ? "modeBoth" : "both");
-    }
-    return /^(\d+|[A-Z]{3})$/.test(value) ? value : t(value as MessageKey);
-  };
-  function matchesSetting(key: keyof Values) {
-    if (matches(title(key)) || matches(key)) return true;
-    if (key === "locale")
-      return (
-        matches(t("followT3", { locale: host.getDetectedLocale() })) ||
-        Object.entries(LOCALE_OPTIONS).some(([code, name]) => matches(code) || matches(name))
-      );
-    if (key === "glow") return matches(t("beamTheme"));
-    return choices[key as keyof typeof choices]?.some((item) => matches(option(key, item)));
+  const label = (v: string) => (/^\d+$/.test(v) ? v : t(v as MessageKey));
+  function show(key: Setting) {
+    if (matches(key) || matches(t(key))) return true;
+    return choices[key as keyof typeof choices]?.some((v) => matches(label(v)));
   }
-  function control(key: keyof Values) {
-    const value = values[key];
-    const change = (v: string | number | boolean) => applyPreferences(host, { [key]: v });
+  function change(patch: Partial<Appearance>) {
+    generation.current++;
+    setNotice(undefined);
+    host.setOptions(patch);
+  }
+  function control(key: Setting) {
     const id = "t3p-" + key;
-    if (typeof value === "boolean")
+    const value = options[key];
+    const disabled =
+      (key !== "enabled" && !options.enabled) || (beamOptions.has(key) && !options.glow);
+    if (typeof value === "boolean") {
       return (
         <input
-          class="t3p-switch appearance-none w-8 rounded-full cursor-pointer"
-          id={id}
           type="checkbox"
+          id={id}
           role="switch"
+          class="t3p-switch"
+          disabled={disabled}
           checked={value}
-          onChange={(e) => change(e.currentTarget.checked)}
+          onChange={(e) => change({ [key]: e.currentTarget.checked })}
         />
       );
+    }
     if (typeof value === "number") {
-      const [min, max, step] = ranges[key as keyof typeof ranges];
-      const display =
-        key === "beamSpeed"
-          ? value + "×"
-          : Math.round(key === "intensity" ? 100 * value : value) + "%";
+      const range = ranges[key as keyof typeof ranges];
+      const native = "native" in range;
+      const min = native ? Number((range.min - range.step).toFixed(2)) : range.min;
+      const amount = key === "intensity" ? Math.round(value * 100) : Number(value.toFixed(2));
+      const display = native && value === 0 ? "T3" : amount + range.unit;
       return (
         <span class="t3p-slider">
           <input
             type="range"
-            id={id}
             min={min}
-            max={max}
-            step={step}
-            value={value}
+            max={range.max}
+            step={range.step}
+            id={id}
+            disabled={disabled}
             aria-valuetext={display}
-            onInput={(e) => change(e.currentTarget.valueAsNumber)}
+            value={native && value === 0 ? min : value}
+            onInput={(e) => {
+              const n = e.currentTarget.valueAsNumber;
+              change({ [key]: native && n < range.min ? 0 : n });
+            }}
           />
           <output for={id}>{display}</output>
         </span>
       );
     }
-    if (key === "accent")
-      return (
-        <div class="flex items-center gap-2">
-          <button type="button" onClick={() => host.setAccent("")}>
-            {t("reset")}
-          </button>
-          <input
-            type="color"
-            id={id}
-            value={value}
-            onInput={(e) => change(e.currentTarget.value)}
-          />
-        </div>
-      );
-    if (key === "locale")
-      return (
-        <select id={id} value={value} onChange={(e) => change(e.currentTarget.value)}>
-          <option value="auto">{t("followT3", { locale: host.getDetectedLocale() })}</option>
-          {Object.entries(LOCALE_OPTIONS).map(([code, name]) => (
-            <option value={code}>{name}</option>
-          ))}
-        </select>
-      );
-    const items = choices[key as keyof typeof choices];
+    const list = choices[key as keyof typeof choices];
     return (
-      <select id={id} value={value} onChange={(e) => change(e.currentTarget.value)}>
-        {items.map((item) => (
-          <option key={item} value={item}>
-            {option(key, item)}
+      <select
+        id={id}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => change({ [key]: e.currentTarget.value })}
+      >
+        {list.map((item) => (
+          <option value={item} key={item}>
+            {label(item)}
           </option>
         ))}
       </select>
     );
   }
   function download() {
-    const blob = new Blob([JSON.stringify({ t3hud: 1, preferences: values }, null, 2)], {
+    const blob = new Blob([JSON.stringify({ t3hud: 2, preferences: preferences(host) }, null, 2)], {
       type: "application/json",
     });
-    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = url;
-    link.download = "T3HUD-preferences.json";
+    link.href = URL.createObjectURL(blob);
+    link.download = "T3HUD-appearance.json";
     try {
       link.click();
     } finally {
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
   }
-  async function upload(f: File) {
+  async function upload(file: File) {
+    const request = ++generation.current;
     try {
-      if (f.size > 65536) throw new Error("File too large");
-      const contents = await f.text();
-      if (!file.current) return;
-      importPreferences(host, contents);
+      if (file.size > 65536) throw new Error("File too large");
+      const text = await file.text();
+      if (!picker.current || generation.current !== request) return;
+      importPreferences(host, text);
       setNotice("imported");
     } catch {
-      setNotice("settingsError");
+      if (picker.current && generation.current === request) setNotice("settingsError");
     }
   }
   const sections = groups.map(([group, keys]) => {
-    const shown = matches(t(group)) ? keys : keys.filter(matchesSetting);
+    const shown = matches(t(group)) ? keys : keys.filter(show);
     if (!shown.length) return null;
-    const reset = () =>
-      applyPreferences(host, Object.fromEntries(keys.map((k) => [k, preferenceDefaults[k]])));
     return (
-      <section key={group} class="t3p-preferences" aria-label={t(group)}>
+      <section class="t3p-preferences" key={group} aria-label={t(group)}>
         <header>
-          <strong>{t(group)}</strong>
+          <h2>{t(group)}</h2>
           <button
             type="button"
+            disabled={keys.every((k) => options[k] === defaults[k])}
             aria-label={t("reset") + " " + t(group)}
-            disabled={keys.every((k) => values[k] === preferenceDefaults[k])}
-            onClick={reset}
+            onClick={() => change(Object.fromEntries(keys.map((k) => [k, defaults[k]])))}
           >
             {t("reset")}
           </button>
         </header>
         {shown.map((key) => (
-          <div key={key}>
+          <div key={key} class="t3p-row">
             <label for={"t3p-" + key}>
-              {title(key)}
-              {key === "navigator" && <small class="t3p-theme-note">⌥ J</small>}
+              {t(key)}
               {key === "glow" && <small class="t3p-theme-note">{t("beamTheme")}</small>}
             </label>
             {control(key)}
@@ -206,99 +158,75 @@ export function Preferences({ host, t, engine, store, native }: Hud) {
       </section>
     );
   });
-  const showHistory = models.length > 0 && matches(t("modelHistory"));
-  const nativePages = [
-    ["connections", "/settings/connections"],
-    ["providerSettings", "/settings/providers"],
-    ["diagnostics", "/settings/diagnostics"],
-  ] as const;
-  const showLinks = matches(t("connectionStatus")) || nativePages.some(([key]) => matches(t(key)));
   return (
-    <>
+    <div class="t3p-page-content">
+      <div class="t3p-hero">
+        <header>
+          <label for="t3p-enabled">{t("enabled")}</label>
+          {control("enabled")}
+        </header>
+        <div class="t3p-presets" role="group" aria-label={t("presets")}>
+          {(Object.keys(presets) as (keyof typeof presets)[]).map((key) => {
+            const preset = presets[key];
+            const selected = optionKeys.every((name) => options[name] === preset[name]);
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => change(preset)}
+              >
+                {t(key)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div class="t3p-pref-actions">
         <input
           type="search"
+          value={search}
           aria-label={t("searchOptions")}
           placeholder={t("searchOptions")}
-          value={search}
           onInput={(e) => setSearch(e.currentTarget.value)}
         />
-        <button type="button" onClick={() => file.current?.click()}>
+        <select
+          aria-label={t("language")}
+          value={host.getLocalePreference()}
+          onChange={(e) => {
+            generation.current++;
+            host.setLocalePreference(e.currentTarget.value);
+          }}
+        >
+          <option value="auto">{t("followT3", { locale: host.getDetectedLocale() })}</option>
+          {Object.entries(LOCALE_OPTIONS).map(([code, name]) => (
+            <option key={code} value={code}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {sections.some(Boolean) ? sections : <p role="status">{t("noOptions")}</p>}
+      <footer>
+        <input
+          hidden
+          ref={picker}
+          type="file"
+          accept=".json,application/json"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (file) void upload(file);
+          }}
+        />
+        <button type="button" onClick={() => picker.current?.click()}>
           {t("settingsImport")}
         </button>
         <button type="button" onClick={download}>
           {t("settingsExport")}
         </button>
-        <input
-          type="file"
-          hidden
-          accept=".json,application/json"
-          ref={file}
-          onChange={(e) => {
-            const f = e.currentTarget.files?.[0];
-            e.currentTarget.value = "";
-            if (f) void upload(f);
-          }}
-        />
-      </div>
-      {notice && (
-        <div role="status" class="t3p-pref-notice">
-          {t(notice)}
-        </div>
-      )}
-      {!showLinks && !showHistory && !sections.some(Boolean) && (
-        <p role="status">{t("noOptions")}</p>
-      )}
-      {sections}
-      {showLinks && (
-        <section class="t3p-preferences" aria-label={t("connectionStatus")}>
-          <header>
-            <strong>{t("connectionStatus")}</strong>
-          </header>
-          {connections && <div class="t3p-connections">{connections}</div>}
-          {nativePages.map(([key, to]) => (
-            <button
-              type="button"
-              key={key}
-              class="t3p-page-link"
-              onClick={() => {
-                const app = router();
-                if (app) void app.navigate({ to });
-                else if (location.hash.startsWith("#/") || location.protocol === "file:")
-                  location.hash = to;
-                else location.assign(to);
-              }}
-            >
-              {t(key)}
-              <span>↗</span>
-            </button>
-          ))}
-        </section>
-      )}
-      {showHistory && (
-        <section class="t3p-preferences">
-          <header>
-            <strong>{t("modelHistory")}</strong>
-            <button type="button" onClick={() => store.clearHistory()}>
-              {t("clear")}
-            </button>
-          </header>
-          {models.map(({ model, turns, avgTtftMs, avgTps }) => (
-            <div key={model}>
-              <span class="min-w-0 truncate" title={model}>
-                {model}
-                <small class="block text-muted-foreground">
-                  {t(avgTtftMs === null ? "sessionTurns" : "turnsMeta", {
-                    turns,
-                    ttft: engine.formatTtft(avgTtftMs),
-                  })}
-                </small>
-              </span>
-              <span class="font-mono shrink-0">{engine.formatTps(avgTps)} tok/s</span>
-            </div>
-          ))}
-        </section>
-      )}
-    </>
+        {notice && <span role="status">{t(notice)}</span>}
+      </footer>
+    </div>
   );
 }

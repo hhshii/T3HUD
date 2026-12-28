@@ -2,7 +2,7 @@
   "name": "t3-hud",
   "version": "0.0.1",
   "private": true,
-  "description": "Minimalist Preact + TypeScript HUD & plugin kit for T3 Code Desktop, powered by Vite+.",
+  "description": "Theme-aware appearance enhancements for T3 Code Desktop.",
   "type": "module",
   "scripts": {
     "build": "vp build",
@@ -15,8 +15,6 @@
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
-    "es-toolkit": "^1.54.0",
-    "fflate": "^0.8.4",
     "preact": "^11.3.0",
     "typescript": "^5.9.3",
     "vite-plus": "^1.11.0"

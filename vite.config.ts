@@ -9,7 +9,6 @@ const DIST_DIR = path.resolve(__dirname, "dist");
 export default defineConfig({
   plugins: [
     t3CustomFrontendPlugin({
-      projectRoot: __dirname,
       distDir: DIST_DIR,
     }),
   ],
@@ -17,7 +16,7 @@ export default defineConfig({
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
   build: {
-    outDir: path.join(DIST_DIR, "t3-plugin", "ui"),
+    outDir: path.join(DIST_DIR, "t3-plugin"),
     emptyOutDir: true,
     target: "es2022",
     cssCodeSplit: false,
@@ -25,7 +24,7 @@ export default defineConfig({
       entry: path.resolve(__dirname, "src/ui/index.tsx"),
       formats: ["iife"],
       name: "__T3PluginUiBundle",
-      fileName: () => "t3-plugin-ui.js",
+      fileName: () => "ui/t3-plugin-ui.js",
     },
     rolldownOptions: {
       onwarn(warning, defaultHandler) {
@@ -35,7 +34,7 @@ export default defineConfig({
       output: {
         assetFileNames: (assetInfo) => {
           if (assetInfo.names?.some((n) => n.endsWith(".css"))) {
-            return "t3-plugin-ui.css";
+            return "ui/t3-plugin-ui.css";
           }
           return "[name][extname]";
         },

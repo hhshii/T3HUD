@@ -1,195 +1,3 @@
-:is([data-t3p-mount], .t3p-popover, .t3p-ctx-menu, .t3p-toast) {
-  font-size: 11px;
-  line-height: 1.35;
-  user-select: none;
-  font-variant-numeric: tabular-nums;
-  max-width: calc(100vw - 24px);
-}
-.t3p-btn:is(:hover, :has(+ :popover-open)),
-.t3p-ctx-item:enabled:is(:hover, :focus) {
-  color: var(--accent-foreground);
-  background: var(--accent);
-}
-:is(.t3p-sub, .t3p-chart, .t3p-popover footer) {
-  font-size: 10px;
-}
-:is(.t3p-card, .t3p-digit, .t3p-chart, .t3p-session) {
-  contain: layout paint style;
-}
-.t3p-sub > span + span::before {
-  content: " · ";
-}
-:is(.t3p-ecg.is-live, .t3p-live) {
-  color: var(--t3p-accent, #10b981);
-}
-.t3p-ecg-pulse {
-  stroke-dasharray: 44 100;
-  animation: t3p-pulse 1.25s ease-in-out infinite;
-}
-@keyframes t3p-pulse {
-  to {
-    stroke-dashoffset: -144;
-  }
-}
-.t3p-digit > span {
-  animation: t3p-rise 0.24s cubic-bezier(0.23, 1, 0.32, 1) backwards;
-  animation-delay: inherit;
-}
-.t3p-digit > span::before {
-  position: absolute;
-  content: attr(data-prev);
-  transform: translateY(calc(var(--d) * -100%));
-}
-@keyframes t3p-rise {
-  from {
-    transform: translateY(calc(var(--d) * 100%));
-  }
-}
-.t3p-grid {
-  grid-template-columns: max-content minmax(0, 1fr);
-}
-.t3p-tools {
-  border-top: 1px solid var(--border);
-  padding-top: 6px;
-}
-.t3p-tools > div,
-.t3p-limits,
-.t3p-limits > span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-.t3p-tools > div,
-.t3p-limits {
-  width: 100%;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.t3p-tools button {
-  cursor: pointer;
-  border-radius: 5px;
-  padding: 4px;
-  font-size: 11px;
-}
-.t3p-limits > span .truncate {
-  max-width: 8ch;
-}
-.t3p-limits i {
-  flex-shrink: 0;
-}
-.t3p-overview {
-  width: calc(4ch + 24px);
-}
-.t3p-context-ring {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: conic-gradient(var(--tone) var(--used), var(--border) 0);
-  mask: radial-gradient(closest-side, transparent 62%, black 68%);
-}
-.t3p-trend {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-.t3p-trend header,
-.t3p-trend ol {
-  display: flex;
-  gap: 4px;
-  justify-content: space-between;
-}
-.t3p-trend li {
-  display: grid;
-  text-align: center;
-}
-.t3p-trend span:first-child {
-  color: var(--t3p-accent);
-}
-.t3p-trend svg {
-  display: block;
-  width: 100%;
-  height: 38px;
-  fill: none;
-  stroke-width: 1.6;
-}
-.t3p-trend path {
-  vector-effect: non-scaling-stroke;
-}
-@container composer-surface (width < 520px) {
-  .t3p-overview {
-    width: 24px;
-  }
-  .t3p-percent {
-    display: none;
-  }
-}
-.tabular-nums:has(> .t3p-turn-stats-host:not(:empty)) {
-  opacity: 1 !important;
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-@media (hover: hover) {
-  [data-message-role="assistant"]:not(:hover, :focus-within)
-    .tabular-nums:has(> .t3p-turn-stats-host:not(:empty))
-    > :not(.t3p-turn-stats-host) {
-    opacity: 0.58;
-  }
-}
-.t3p-turn-stats-host:not(:first-child, :empty)::before {
-  content: " · ";
-  opacity: 0.5;
-}
-:is(.t3p-ctx-menu, .t3p-popover) {
-  inset: auto;
-}
-.t3p-popover {
-  max-height: calc(100vh - 24px);
-  margin: 6px;
-  position-area: top span-left;
-  position-try-fallbacks:
-    flip-block,
-    flip-inline,
-    flip-block flip-inline;
-  position-visibility: anchors-visible;
-}
-.t3p-switch {
-  height: 18px;
-  background: radial-gradient(circle at 9px, var(--muted-foreground) 6.5px, transparent 7px)
-    var(--muted);
-}
-.t3p-switch:checked {
-  background: radial-gradient(circle at 23px, var(--background) 6.5px, transparent 7px)
-    var(--foreground);
-}
-[data-t3p-compact] .t3p-card {
-  gap: 4px;
-  padding: 6px 10px;
-}
-[data-t3p-compact] .t3p-grid {
-  row-gap: 1px;
-}
-[data-t3p-compact] .t3p-percent {
-  display: none;
-}
-[data-t3p-compact] .t3p-overview {
-  width: 24px;
-}
-:root {
-  --t3p-theme: var(--app-theme-accent, var(--primary, var(--ring, currentColor)));
-}
-:root[data-t3p-tint] [data-user-message-bubble] {
-  background-color: color-mix(
-    in oklab,
-    var(--t3p-theme) var(--t3p-message-tint),
-    var(--message-surface, var(--muted))
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--t3p-theme) var(--t3p-message-tint), transparent);
-}
-:root[data-t3p-weight]
-  :is([data-t3p-mount], .t3p-settings-page, .t3p-popover, [data-t3p-workspace]) {
-  font-weight: var(--t3p-text-weight);
-}
 /* T3 uses both pseudo-elements on the frame for its contrast and Ultrathink outlines. */
 [data-chat-composer-main-surface] > .t3p-composer-glow {
   --t3p-beam-color: var(--app-theme-accent, var(--primary, var(--ring, currentColor)));
@@ -217,17 +25,18 @@
   border-radius: inherit;
 }
 .t3p-beam-halo {
-  --beam-width: 5px;
+  --beam-width: calc(var(--t3p-beam-width, 2px) + 3px);
   filter: blur(6px);
-  opacity: 0.5;
+  opacity: var(--t3p-halo, 0.5);
 }
 .t3p-beam {
   /* The four strips meet on the diagonals, about 5px in from each rounded corner. */
-  --edge-x: calc(100cqw - 10px);
-  --edge-y: calc(100cqh - 10px);
+  --corner: calc(var(--t3p-composer-radius, 16px) * 0.625);
+  --edge-x: calc(100cqw - var(--corner));
+  --edge-y: calc(100cqh - var(--corner));
   --lap: calc(2 * (var(--edge-x) + var(--edge-y)));
   overflow: clip;
-  padding: var(--beam-width, 2px);
+  padding: var(--beam-width, var(--t3p-beam-width, 2px));
   mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -284,15 +93,210 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .t3p-beam > span::before {
-    animation: none;
+    content: none;
   }
   [data-chat-composer-main-surface] > .t3p-composer-glow {
     transition-duration: 180ms;
   }
-  .t3p-ecg-pulse {
-    display: none;
+  .t3p-beam {
+    background: var(--t3p-beam-color);
   }
-  .t3p-digit > span {
-    animation: none;
+}
+:root {
+  --t3p-theme: var(--app-theme-accent, var(--primary, var(--ring, currentColor)));
+}
+:root[data-t3p-focus] [data-chat-composer-main-surface]:has(.composer-tiptap:focus) {
+  outline: 1px solid color-mix(in oklab, var(--t3p-theme) 44%, transparent);
+  outline-offset: 1px;
+}
+:root[data-t3p-composer-radius]
+  :is([data-chat-composer-main-surface], [data-chat-composer-surface]) {
+  border-radius: var(--t3p-composer-radius);
+}
+:root[data-t3p-tint] [data-user-message-bubble] {
+  background-color: color-mix(
+    in oklab,
+    var(--t3p-theme) var(--t3p-tint),
+    var(--message-surface, var(--muted))
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--t3p-theme) var(--t3p-tint), transparent);
+}
+:root[data-t3p-bubble-radius] [data-user-message-bubble] {
+  border-radius: var(--t3p-bubble-radius);
+}
+:root[data-t3p-bubble-width] [data-user-message-bubble] {
+  max-width: var(--t3p-bubble-width);
+}
+:root[data-t3p-reply-rule]
+  [data-message-role="assistant"]
+  .chat-markdown:not(.chat-markdown .chat-markdown) {
+  border-inline-start: 2px solid color-mix(in oklab, var(--t3p-theme) 35%, transparent);
+  padding-inline-start: 14px;
+}
+:root[data-t3p-width="narrow"] [data-chat-column] {
+  --chat-content-max-width: 40rem;
+}
+:root[data-t3p-width="wide"] [data-chat-column] {
+  --chat-content-max-width: 64rem;
+}
+:root[data-t3p-width="full"] [data-chat-column] {
+  --chat-content-max-width: 100%;
+}
+:root[data-t3p-typeface="sans"] {
+  --t3p-family: var(--font-sans, system-ui);
+}
+:root[data-t3p-typeface="serif"] {
+  --t3p-family: "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", serif;
+}
+:root[data-t3p-typeface="mono"] {
+  --t3p-family: var(--font-mono, monospace);
+}
+:root[data-t3p-typeface]
+  :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
+  font-family: var(--t3p-family);
+}
+:root[data-t3p-text-size]
+  :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
+  font-size: var(--t3p-text-size);
+}
+:root[data-t3p-leading]
+  :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
+  line-height: var(--t3p-leading);
+}
+:root[data-t3p-weight]
+  :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
+  font-weight: var(--t3p-weight);
+}
+:root[data-t3p-code-size] [data-message-role] .chat-markdown-codeblock {
+  --font-size-code: var(--t3p-code-size);
+}
+:root[data-t3p-code-radius] [data-message-role] .chat-markdown-codeblock {
+  border-radius: var(--t3p-code-radius);
+}
+:root[data-t3p-inline-code] [data-message-role] .chat-markdown :not(pre) > code {
+  background: color-mix(in oklab, var(--t3p-theme) 12%, transparent);
+  color: color-mix(in oklab, var(--t3p-theme) 60%, var(--foreground));
+  border-radius: 4px;
+}
+:root[data-t3p-code-wrap="wrap"]
+  [data-message-role]
+  .chat-markdown-codeblock
+  :is(pre, pre code, .line) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:root[data-t3p-code-wrap="scroll"]
+  [data-message-role]
+  .chat-markdown-codeblock
+  :is(pre, pre code, .line) {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+:root[data-t3p-code-wrap="scroll"] [data-message-role] .chat-markdown-codeblock pre {
+  overflow-x: auto;
+}
+:root[data-t3p-numbers] [data-message-role] .chat-markdown-shiki pre:has(code > .line) {
+  counter-reset: t3p-line;
+  padding-inline-start: 5.2ch;
+}
+:root[data-t3p-numbers] [data-message-role] .chat-markdown-shiki code > .line::before {
+  counter-increment: t3p-line;
+  content: counter(t3p-line);
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  color: var(--muted-foreground);
+  opacity: 0.78;
+  width: 3.3ch;
+  margin-inline-start: -4.4ch;
+  margin-inline-end: 1.1ch;
+  pointer-events: none;
+  user-select: none;
+}
+:root[data-t3p-row-radius] [data-thread-item] [data-sidebar-row] {
+  border-radius: var(--t3p-row-radius);
+}
+:root:is([data-t3p-selection="stripe"], [data-t3p-selection="both"])
+  [data-thread-item]
+  [data-sidebar-row][aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 1px;
+  inset-block: 20%;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--t3p-theme);
+  pointer-events: none;
+}
+:root:is([data-t3p-selection="tinted"], [data-t3p-selection="both"])
+  [data-thread-item]
+  [data-sidebar-row][aria-current="page"] {
+  background-color: color-mix(in oklab, var(--t3p-theme) 14%, var(--sidebar, var(--background)));
+}
+:root[data-t3p-sidebar]
+  [data-thread-item]
+  [data-sidebar-row]:has(
+    .lucide-circle-dashed,
+    .lucide-circle-dot-dashed,
+    .text-warning-foreground
+  ) {
+  --t3p-state-color: var(--t3p-theme);
+  position: relative;
+}
+:root[data-t3p-sidebar] [data-thread-item] [data-sidebar-row]:has(.text-warning-foreground) {
+  --t3p-state-color: var(--warning-foreground, var(--t3p-theme));
+}
+:root[data-t3p-sidebar]
+  [data-thread-item]
+  [data-sidebar-row]:has(
+    .lucide-circle-dashed,
+    .lucide-circle-dot-dashed,
+    .text-warning-foreground
+  )::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 1px;
+  border-radius: inherit;
+  opacity: 0.85;
+  background: var(--t3p-row-effect, none);
+  box-shadow: var(--t3p-row-shadow, none);
+}
+:root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row] {
+  --t3p-row-effect: linear-gradient(90deg, transparent, var(--t3p-state-color), transparent) bottom
+    center / 52% 2px no-repeat;
+}
+:root[data-t3p-sidebar="inner"] [data-thread-item] [data-sidebar-row] {
+  --t3p-row-shadow: inset 0 0 9px color-mix(in srgb, var(--t3p-state-color) 38%, transparent);
+}
+:root[data-t3p-sidebar="outer"] [data-thread-item] [data-sidebar-row] {
+  --t3p-row-shadow:
+    0 0 0 1px color-mix(in srgb, var(--t3p-state-color) 64%, transparent),
+    0 0 7px color-mix(in srgb, var(--t3p-state-color) 34%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row]::after {
+    animation: t3p-sweep 2.5s linear infinite;
+  }
+  :root:is([data-t3p-sidebar="inner"], [data-t3p-sidebar="outer"])
+    [data-thread-item]
+    [data-sidebar-row]::after {
+    animation: t3p-soft-pulse 1.5s ease-in-out infinite alternate;
+  }
+}
+@keyframes t3p-sweep {
+  from {
+    background-position: -110% bottom;
+  }
+  to {
+    background-position: 210% bottom;
+  }
+}
+@keyframes t3p-soft-pulse {
+  from {
+    opacity: 0.38;
+  }
+  to {
+    opacity: 0.85;
   }
 }

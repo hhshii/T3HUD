@@ -1,23 +1,9 @@
 import { h, render } from "preact";
-import { EcgIcon } from "./EcgIcon.tsx";
 
 const general = "/settings/general";
 const hash = "t3hud";
 const section = `[data-settings-section="${general}"]`;
 const target = `${general}#${hash}`;
-export const tabs = [
-  "preferences",
-  "usage",
-  "activity",
-  "sessions",
-  "devices",
-  "documents",
-] as const;
-export type ToolTab = (typeof tabs)[number];
-export function toolTab(anchor: string) {
-  if (anchor === hash) return "preferences";
-  return tabs.find((tab) => anchor === `${hash}-${tab}`);
-}
 const navSelector = 'nav[data-workspace-area="settings-nav"]';
 const searchSelector = `${navSelector} input[role="combobox"]`;
 
@@ -25,8 +11,6 @@ type Router = {
   state: { location: { pathname: string; hash: string } };
   navigate(options: {
     to: string;
-    params?: { environmentId: string; threadId: string };
-    search?: Record<string, string>;
     hash?: string;
     replace?: boolean;
     hashScrollIntoView?: boolean;
@@ -38,10 +22,8 @@ export function router() {
   return (window as Window & { __TSR_ROUTER__?: Router }).__TSR_ROUTER__;
 }
 
-let targetThread: string | null = null;
-export function openSettings(tab: ToolTab = "preferences", threadId: string | null = null) {
-  targetThread = threadId;
-  const anchor = tab === "preferences" ? hash : `${hash}-${tab}`;
+export function openSettings() {
+  const anchor = hash;
   const app = router();
   if (app?.navigate) {
     const replace = app.state.location.pathname.startsWith("/settings/");
@@ -54,15 +36,8 @@ export function openSettings(tab: ToolTab = "preferences", threadId: string | nu
   }
 }
 
-export function openUsage(event: MouseEvent) {
-  const app = router();
-  if (!app?.navigate || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-  event.preventDefault();
-  void app.navigate({ to: "/usage" });
-}
-
 export function installSettingsNavigation(
-  show: (root: HTMLElement, tab: ToolTab, threadId: string | null) => void,
+  show: (root: HTMLElement) => void,
   hide: (root: HTMLElement) => void,
   signal: AbortSignal,
 ) {
@@ -80,7 +55,6 @@ export function installSettingsNavigation(
   let previous: HTMLElement | null = null;
   let unsubscribe: (() => void) | undefined;
   let frame = 0;
-  let activeTab: ToolTab | undefined;
 
   function addItem(template: HTMLButtonElement) {
     const row = template.closest("li");
@@ -97,7 +71,26 @@ export function installSettingsNavigation(
     const label = document.createElement("span");
     label.className = template.querySelector("span")?.className ?? "truncate";
     label.textContent = "T3HUD";
-    render(h(EcgIcon, { size: 16, state: "idle" }), button);
+    render(
+      h(
+        "svg",
+        {
+          width: 16,
+          height: 16,
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 1.7,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "aria-hidden": true,
+        },
+        h("path", {
+          d: "M5 3h14v8a3 3 0 0 1-3 3h-2v5a2 2 0 1 1-4 0v-5H8a3 3 0 0 1-3-3zM5 9h14M9 3v3M15 3v2",
+        }),
+      ),
+      button,
+    );
     button.append(label);
     button.onclick = () => openSettings();
     item.append(button);
@@ -146,7 +139,6 @@ export function installSettingsNavigation(
   );
 
   function close() {
-    activeTab = undefined;
     if (page.parentElement) {
       hide(page);
       page.parentElement.removeAttribute("data-t3p-open");
@@ -183,14 +175,16 @@ export function installSettingsNavigation(
     const [path, anchor] = location.hash.startsWith("#/")
       ? location.hash.slice(1).split("#")
       : [location.pathname, location.hash.slice(1)];
-    const tab = (loc?.pathname ?? path) === general ? toolTab(loc?.hash ?? anchor) : undefined;
-    const active = !!(tab && header && content?.isConnected);
+    const selected = loc?.hash ?? anchor ?? "";
+    const ours =
+      (loc?.pathname ?? path) === general && (selected === hash || selected.startsWith(hash + "-"));
+    const active = !!(ours && header && content?.isConnected);
     if (button) {
       button.dataset.active = String(active);
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
-    if (!active || !content || !header || !tab) {
+    if (!active || !content || !header) {
       close();
       return;
     }
@@ -201,14 +195,12 @@ export function installSettingsNavigation(
     }
     const trail = header.querySelector("nav ol");
     if (trail && crumb.parentElement !== trail) trail.append(crumb);
-    if (page.parentElement !== content || tab !== activeTab) {
-      activeTab = tab;
+    if (page.parentElement !== content) {
       page.parentElement?.removeAttribute("data-t3p-open");
       content.setAttribute("data-t3p-open", "");
-      if (page.parentElement !== content) content.append(page);
+      content.append(page);
       page.scrollTop = 0;
-      show(page, tab, targetThread);
-      targetThread = null;
+      show(page);
       button?.scrollIntoView({ block: "nearest" });
     }
   }
