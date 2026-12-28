@@ -1,37 +1,45 @@
-import { isPlainObject as isObj, safeCall } from "./common.ts";
-import { TpsSeries, type Interval } from "./tps-series.ts";
-import type { RetainedCurve, SpeedHistory, SpeedRecord } from "./tps-history.ts";
+import { once } from "es-toolkit/function/once";
+import { sumBy } from "es-toolkit/math/sumBy";
+import * as rpc from "./rpc.ts";
+import type * as T from "./types.ts";
 
-export type Row = Record<string, unknown>;
-const running = (status: string) =>
-  ["running", "pending", "waiting", "in_progress", "started"].includes(status);
-const OUTPUT = new Set(["assistant_message", "reasoning", "proposed_plan"]);
-const NON_TOOL_TYPES = new Set(
-  "user_message assistant_message reasoning proposed_plan todo_list notification context_handoff system_notice checkpoint compaction handoff fork thread_created run_interrupt_request run_interrupt_result error approval_request user_input_request".split(
-    " ",
-  ),
+const { isPlainObject: isObj, parseJsonMessages, rpcValues, safeCall, threadRequest } = rpc;
+export const decodeCompactIds = rpc.decodeCompactIds;
+
+const SAMPLE_MS = 250;
+const STORAGE_KEY = "t3code-tps:model-history:v2";
+const SESSION_KEY = "t3code-tps:session-ids:v1";
+const MAX_HISTORY = 200;
+const MAX_SESSIONS = 500;
+const setOf = (s: string) => new Set(s.split(" "));
+const ACTIVE = setOf("pending running in_progress started waiting");
+const OUTPUT = setOf("assistant_message reasoning proposed_plan");
+const THREAD_EVENTS = setOf(
+  "thread.updated thread.created thread.metadata-updated thread.model-selection-updated thread.provider-switched",
+);
+const NON_TOOL_TYPES = setOf(
+  "user_message assistant_message reasoning proposed_plan todo_list notification context_handoff system_notice checkpoint compaction handoff fork thread_created run_interrupt_request run_interrupt_result error approval_request user_input_request",
 );
 const HAS_CJK = /[\u3000-\uffef]/;
 const CJK_RE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/g;
 
+const running = (s: string) => s === "running" || s === "pending";
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 const str = (v: unknown) => (typeof v === "string" && v.length ? v : null);
 const clean = (v: unknown) => str(v)?.trim() || null;
 const obj = (v: unknown) => (isObj(v) ? v : null);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-
+const sec = (ms: number) => Math.round(ms / 10) / 100;
 const formatInteger = new Intl.NumberFormat().format;
-
-const isPartial = (u: Row | null) =>
+const rate2 = (v: unknown) => Math.round((num(v) ?? 0) * 100) / 100;
+const isPartial = (u: rpc.PlainObject | null) =>
   u?.usageStatus === "partial" || u?.usageStatus === "unavailable";
+const eachRow = (list: unknown, fn: (row: rpc.PlainObject) => void) => {
+  if (Array.isArray(list)) for (const r of list) if (isObj(r)) fn(r);
+};
 
-// T3 decodes dates in an open chat to Effect DateTime values.
-function ts(input: unknown) {
-  const v = isObj(input) ? (input.epochMilliseconds ?? input.epochMillis) : input;
-  const ms = typeof v === "string" ? Date.parse(v) : v;
-  return typeof ms === "number" && ms >= 0 && ms <= 8.64e15 ? ms : null;
-}
-const ctxAt = (u: Row | null) => ts(u?.updatedAt) ?? -1;
+const ts = (value: unknown) => num(typeof value === "string" ? Date.parse(value) : value);
+const ctxAt = (u: rpc.PlainObject | null) => ts(u?.updatedAt) ?? -1;
 
 export function formatModelName(model?: string | null) {
   const name = str(model)?.trim() || "Unknown Model";
@@ -62,6 +70,7 @@ export function formatTokens(n: number) {
 export const formatTps = (tps: number): string =>
   Number.isFinite(tps) && tps > 0 ? (tps >= 1000 ? tps.toFixed(0) : tps.toFixed(1)) : "0.0";
 
+type Interval = [start: number, end: number];
 function merge(intervals: Interval[]) {
   if (intervals.length < 2) return intervals;
   intervals.sort((a, b) => a[0] - b[0]);
@@ -73,9 +82,19 @@ function merge(intervals: Interval[]) {
   intervals.length = last + 1;
   return intervals;
 }
+const duration = (tools: Interval[]) => sumBy(tools, ([from, to]) => to - from);
+export function sumMergedIntervals(intervals: T.TimeInterval[], start: number, end: number) {
+  if (!Array.isArray(intervals) || !Number.isFinite(start + end)) return 0;
+  const pairs: Interval[] = [];
+  for (const { startMs, endMs } of intervals) {
+    const from = Math.max(start, startMs);
+    const to = Math.min(end, endMs);
+    if (to > from && Number.isFinite(from + to)) pairs.push([from, to]);
+  }
+  return duration(merge(pairs));
+}
 
-const duration = (tools: Interval[]) => tools.reduce((sum, [from, to]) => sum + to - from, 0);
-function toolInput(type: string, r: Row) {
+function toolInput(type: string, r: rpc.PlainObject) {
   if (type === "file_change") return str(r.newStr) ?? str(r.diffStr) ?? str(r.fileName);
   if (type === "command_execution") return str(r.input);
   if (type === "file_search") return str(r.pattern);
@@ -99,163 +118,151 @@ class Item {
   updatedAt: number | null = null;
   phase: string | null = null;
   isTool = false;
+  nonExec = false;
   length = 0;
   tokens = 0;
 }
 
-// A meter belongs to one open chat. Store counts and timings for the displayed turns.
+type Sample = { time: number; tokens: number; item?: Item };
 class Turn {
-  readonly items = new Set<Item>();
-  reply: Item | null = null;
   id: string;
+  threadId: string;
+  model: string | null;
+  providerThreadId: string | null = null;
   status = "";
   ordinal = 0;
-  model: string | null = null;
-  providerThreadId: string | null = null;
-  startedAt = 0;
+  promptDropped = false;
+  startedAt: number;
+  updatedAt: number;
   completedAt: number | null = null;
-  updatedAt = 0;
-  usage: Row | null = null;
-  live: Row | null = null;
+  firstToken = Infinity;
+  usage: rpc.PlainObject | null = null;
+  live: rpc.PlainObject | null = null;
   exact = 0;
   estimate = 0;
-  firstToken = Infinity;
+  sampled = 0;
+  items = new Set<Item>();
+  reply: Item | null = null;
+  marks: number[] = [];
   usageTimes: number[] = [];
-  stepStarts: number[] = [];
-  series?: TpsSeries;
-  pendingTextAt?: number;
-  pendingArgs?: { tokens: number; end: number };
-  measuredAt = -1;
-  cached: TurnMetrics | null = null;
-
-  constructor(id: string) {
+  samples: Sample[] = [];
+  head = 0;
+  sum = 0;
+  points: T.TpsSeriesPoint[] = [];
+  lastTick = -Infinity;
+  batch: { from: number; at: number; tokens: number } | null = null;
+  peak = 0;
+  facts: ReturnType<typeof timeline> | null = null;
+  cached: T.TurnMetrics | null = null;
+  measuredAt = 0;
+  constructor(id: string, threadId: string, model: string | null, now: number) {
     this.id = id;
+    this.threadId = threadId;
+    this.model = model;
+    this.startedAt = this.updatedAt = now;
   }
-  update(row: Row, now: number) {
-    this.status = str(row.status) ?? "";
-    this.ordinal = num(row.ordinal) ?? 0;
-    this.model = str(row.model);
-    this.providerThreadId = str(row.providerThreadId);
-    this.completedAt = ts(row.completedAt);
-    this.startedAt = ts(row.startedAt) ?? this.completedAt ?? now;
-    this.updatedAt = ts(row.updatedAt) ?? now;
-    this.usage = obj(row.turnTokenUsage);
-    const live = obj(row.tokenUsage);
-    const at = ts(live?.updatedAt);
-    if (live && (at === null || at >= ctxAt(this.live))) {
-      const previous = num(this.live?.outputTokens) ?? 0;
-      const value = num(live.outputTokens) ?? previous;
-      // Providers may restart the output counter at a tool boundary.
-      const next = value >= previous || (at !== null && at !== ctxAt(this.live)) ? value : previous;
-      this.live = { ...this.live, ...live, outputTokens: next };
-      if (next !== previous) {
-        this.exact += next >= previous ? next - previous : next;
-        const time = at ?? now;
-        if (running(this.status) && time >= this.startedAt && time <= now) {
-          this.firstToken = Math.min(this.firstToken, time);
-          if (this.usageTimes.at(-1) !== time) this.usageTimes.push(time);
-        }
-      }
-    }
-    this.cached = null;
-  }
-
-  updateItem(row: Row, item: Item, now: number) {
-    item.type = str(row.type) ?? "";
-    item.status = str(row.status) ?? "";
-    item.phase = str(row.phase);
-    item.startedAt = ts(row.startedAt);
-    item.completedAt = ts(row.completedAt);
-    item.updatedAt = ts(row.updatedAt);
-    item.isTool = !!item.type && !NON_TOOL_TYPES.has(item.type) && !row.toolNonExecutionKind;
-    const output = OUTPUT.has(item.type);
-    if (output || item.isTool) {
-      const needEstimate = running(this.status) || num(this.usage?.outputTokens) === null;
-      const body = output
-        ? (str(row.text) ?? str(row.markdown) ?? "")
-        : needEstimate
-          ? (toolInput(item.type, row) ?? "")
-          : "";
-      if (body.length !== item.length) {
-        const amount = !needEstimate
-          ? 0
-          : body.length > item.length
-            ? item.tokens + estimateTokensFromText(body.slice(item.length))
-            : estimateTokensFromText(body);
-        const delta = amount - item.tokens;
-        this.estimate += delta;
-        if (this.series && delta > 0 && running(this.status)) {
-          if (item.isTool) {
-            const end = Math.min(item.startedAt ?? item.updatedAt ?? now, now);
-            this.pendingArgs = { tokens: (this.pendingArgs?.tokens ?? 0) + delta, end };
-          } else {
-            this.pendingTextAt = clamp(item.updatedAt ?? now, this.startedAt, now);
-          }
-        }
-        item.tokens = amount;
-        item.length = body.length;
-      }
-    }
-    this.items.add(item);
-    this.cached = null;
-  }
-
-  private rememberStep(time: number) {
-    const last = this.stepStarts.at(-1);
-    if (last === undefined) {
-      this.stepStarts.push(time);
+  tick(at: number, total = Math.round(Math.max(this.estimate, this.exact))) {
+    const s = this.samples;
+    if (!s.length) return;
+    const pts = this.points;
+    const last = pts.at(-1);
+    const elapsedSec = (at - this.startedAt) / 1000;
+    const prev = last ? this.startedAt + last.elapsedSec * 1000 : -Infinity;
+    if (at < prev) return;
+    this.lastTick = at;
+    while (this.head < s.length && s[this.head].time <= at - 1000)
+      this.sum -= s[this.head++].tokens;
+    if (this.head === s.length) this.sum = 0;
+    const tps = Math.round(this.sum * 10) / 10;
+    if (tps > this.peak) this.peak = tps;
+    if (last && at - prev < SAMPLE_MS) {
+      pts[pts.length - 1] = { ...last, tps, cumulativeTokens: total };
       return;
     }
-    for (const item of this.items) {
-      if (!item.isTool || item.completedAt === null) continue;
-      if (item.completedAt > last && item.completedAt <= time) {
-        this.stepStarts.push(time);
-        return;
-      }
+    if (last && at - prev > 1000) {
+      const decay = (t: number) => {
+        let sum = 0;
+        for (let i = s.length - 1; i >= 0 && s[i].time > t - 1000; i--)
+          if (s[i].time <= t) sum += s[i].tokens;
+        pts.push({ ...last, elapsedSec: (t - this.startedAt) / 1000, tps: sum });
+      };
+      if (last.tps) decay(prev + 1000);
+      if (tps && at - SAMPLE_MS > prev + (last.tps ? 1000 : 0)) decay(at - SAMPLE_MS);
+    }
+    pts.push({ elapsedSec, tps, cumulativeTokens: total, phase: "gen" });
+    while (pts.length > 242 || pts[0].elapsedSec < elapsedSec - 60.25) pts.shift();
+    if (this.head >= 64 && this.head * 2 >= s.length) {
+      this.samples = s.slice(this.head);
+      this.head = 0;
     }
   }
-
-  private get sampleTotal() {
-    return Math.max(this.estimate, this.exact, num(this.usage?.outputTokens) ?? 0);
-  }
-
-  restoreCurve(curve: RetainedCurve, now: number) {
-    this.series = curve.series;
-    this.series.resume(now, this.sampleTotal);
-    this.stepStarts = curve.stepStarts;
-    this.firstToken = Math.min(this.firstToken, curve.firstToken);
-    this.usageTimes = curve.usageTimes.concat(
-      this.usageTimes.filter((t) => t > (curve.usageTimes.at(-1) ?? -1)),
-    );
+  add(tokens: number, time: number, now: number, item?: Item, first = time, snap = false) {
+    if (tokens <= 0) return;
+    const at = clamp(time, this.startedAt, Math.max(now, this.startedAt));
+    const issued = clamp(first, this.startedAt, at);
+    if (issued < this.firstToken) this.firstToken = issued;
+    if (item) {
+      item.tokens += tokens;
+      this.estimate += tokens;
+    }
+    this.sampled = snap ? Math.max(this.estimate, this.exact) : this.sampled + tokens;
     this.cached = null;
+    if (snap) return;
+    const s = this.samples;
+    const prev = s.at(-1);
+    const last = prev?.time ?? -Infinity;
+    const tMs = Math.max(at, last);
+    if (item?.isTool) this.addArgs(tokens, issued, last);
+    else {
+      const marks = item ? this.marks : this.usageTimes;
+      if (marks.at(-1) !== tMs) marks.push(tMs);
+      if (marks.length > 8192 && (marks.length & 4095) === 1) {
+        const keep = new Set([marks[0]]);
+        for (const it of this.items)
+          if (it.isTool && it.completedAt !== null) keep.add(firstAfter(marks, it.completedAt));
+        const cut = marks.length - 4096;
+        marks.splice(0, cut, ...marks.slice(0, cut).filter((t) => keep.has(t)));
+      }
+      if (s.length > this.head && prev?.time === tMs && prev.item === item) prev.tokens += tokens;
+      else s.push({ time: tMs, tokens, item });
+      this.sum += tokens;
+    }
+    this.tick(Math.max(tMs, this.lastTick));
   }
-
-  sample(now: number, initial: boolean) {
-    const total = this.sampleTotal;
-    // The first projection may already contain minutes of text. Only new
-    // deltas belong to the one-second rate.
-    this.series ??= new TpsSeries(this.startedAt, initial ? total : 0);
-    // T3 can append to the same message and finish a tool in one projection,
-    // in either order. Measure the step only once both items have landed.
-    if (this.pendingTextAt !== undefined) {
-      this.rememberStep(this.pendingTextAt);
-      this.pendingTextAt = undefined;
+  private addArgs(tokens: number, at: number, last: number) {
+    const b = this.batch;
+    const s = this.samples;
+    let from = last;
+    if (b && last === b.at && Math.abs(at - last) <= 250) {
+      from = b.from;
+      tokens += b.tokens;
+      at = Math.max(at, last);
+      while (s.length && s.at(-1)!.time > from) s.pop();
+      this.head = 0;
+      this.sum = sumBy(s, (sample) => sample.tokens);
+    } else {
+      if (at <= last) return;
+      const { tools, marks } = timeline(this, at, true);
+      const start = tools.at(-1)?.[1] ?? this.startedAt;
+      if (last < start)
+        from = start + Math.min(steps(this, marks, tools, at).wait, (at - start) / 2);
     }
-    let args;
-    if (this.pendingArgs) {
-      const { tokens, end } = this.pendingArgs;
-      const { marks, tools } = timeline(this, end);
-      const previous = tools.at(-1)?.[1] ?? this.startedAt;
-      const wait = steps(this, marks, tools, end).wait;
-      const from = previous + Math.min(wait, (end - previous) / 2);
-      args = { tokens, from, end };
-      this.pendingArgs = undefined;
+    this.batch = { from, at, tokens };
+    const bound = (from - this.startedAt) / 1000;
+    while (this.points.length && this.points.at(-1)!.elapsedSec > bound) this.points.pop();
+    const n = Math.max(1, Math.round((at - from) / SAMPLE_MS));
+    const total = Math.max(this.estimate, this.exact);
+    const step = tokens / n;
+    for (let i = Math.max(1, n - 246); i <= n; i++) {
+      const time = from + ((at - from) * i) / n;
+      s.push({ time, tokens: step });
+      this.sum += step;
+      this.tick(time, Math.round(total - tokens * (1 - i / n)));
     }
-    this.series.observe(total, Math.max(this.startedAt, now), args);
   }
 }
 
-function timeline(turn: Turn, end: number) {
+function timeline(turn: Turn, end: number, doneOnly = false) {
   const live = running(turn.status);
   const t0 = turn.startedAt;
   const intervals: Interval[] = [];
@@ -264,12 +271,13 @@ function timeline(turn: Turn, end: number) {
     reply: Item | null = null,
     reasoningMs = 0,
     active = 0,
-    uses = 0;
+    uses = 0,
+    stable = true;
   for (const it of turn.items) {
     const { type, startedAt: s } = it;
     const think = type === "reasoning";
     if (think && !it.length) continue;
-
+    if ((s ?? 0) > end || (it.completedAt ?? 0) > end || (think && !it.completedAt)) stable = false;
     const out = OUTPUT.has(type);
     if (type === "assistant_message" && (!it.phase || it.phase === "final_answer")) {
       if (!reply || (it.phase === reply.phase ? (s ?? 0) >= (reply.startedAt ?? 0) : it.phase))
@@ -282,17 +290,19 @@ function timeline(turn: Turn, end: number) {
     }
     if (!it.isTool) continue;
     uses++;
-    const wait = running(it.status) && it.completedAt === null;
+    const wait = ACTIVE.has(it.status) && it.completedAt === null;
     if (wait && live) active++;
-
+    if (doneOnly && (it.completedAt === null || it.completedAt > end)) continue;
     const from = Math.max(t0, s ?? it.updatedAt ?? Infinity);
     const to = Math.min(end, it.completedAt ?? (wait ? end : (it.updatedAt ?? 0)));
     if (to > from) intervals.push([from, to]);
   }
-  turn.reply = reply;
+  if (!doneOnly) turn.reply = reply;
   if (marks.length > 1) marks.sort((a, b) => a - b);
   const tools = merge(intervals);
-  return { first, reasoningMs, active, uses, marks, tools };
+  const spans = tools.map(([a, b]) => ({ startSec: sec(a - t0), endSec: sec(b - t0) }));
+  stable = stable && !active;
+  return { first, reasoningMs, active, uses, marks, tools, spans, stable };
 }
 
 function firstAfter(times: number[], start: number) {
@@ -311,7 +321,7 @@ function steps(turn: Turn, marks: number[], tools: Interval[], end: number) {
   const blind: number[] = [];
   let start = turn.startedAt,
     decode = 0;
-  const firstOutput = () => Math.min(firstAfter(marks, start), firstAfter(turn.stepStarts, start));
+  const firstOutput = () => Math.min(firstAfter(marks, start), firstAfter(turn.marks, start));
   for (const [from, to] of tools) {
     const first = firstOutput();
     if (first < from) {
@@ -327,12 +337,12 @@ function steps(turn: Turn, marks: number[], tools: Interval[], end: number) {
   } else if (!running(turn.status)) decode += end - start;
   else decode += Math.max(0, end - firstAfter(turn.usageTimes, start));
   const wait = waits.sort((a, b) => a - b)[(waits.length - 1) >> 1] ?? 0;
-  const blindMs = blind.reduce((n, gap) => n + gap, 0);
-  decode += wait ? blind.reduce((n, gap) => n + Math.max(0, gap - wait), 0) : blindMs;
+  const blindMs = sumBy(blind, (gap) => gap);
+  decode += wait ? sumBy(blind, (gap) => Math.max(0, gap - wait)) : blindMs;
   return { decode, wait, estimated: blindMs > 0 && blindMs >= decode * 0.1 };
 }
 
-function counts(u?: Row | null, live?: Row | null, output?: number) {
+function counts(u?: rpc.PlainObject | null, live?: rpc.PlainObject | null, output?: number) {
   const outputTokens = output ?? num(u?.outputTokens) ?? num(live?.outputTokens) ?? 0;
   const ex = u?.otherUsage;
   const otherTokens = isObj(ex)
@@ -354,6 +364,53 @@ function counts(u?: Row | null, live?: Row | null, output?: number) {
   };
 }
 
+function liveSeries(turn: Turn, tools: Interval[], end: number) {
+  const points = turn.points.slice();
+  const start = turn.startedAt;
+  while (points.length && points.at(-1)!.elapsedSec > (end - start) / 1000) points.pop();
+  let i = 0;
+  for (const [from, to] of tools) {
+    while (i < points.length && points[i].elapsedSec < sec(from - start)) i++;
+    while (i < points.length && points[i].elapsedSec <= sec(to - start)) {
+      points[i] = { ...points[i], phase: "tool" };
+      i++;
+    }
+    if (i === points.length) break;
+  }
+  return points;
+}
+
+function historySeries(turn: T.TurnMetrics, tools: Interval[]): T.TpsSeriesPoint[] {
+  const { wallMs: wall, ttftMs: ttft, startedAtMs: start, outputTokens: output } = turn;
+  const pts: T.TpsSeriesPoint[] = [];
+  const rate = Math.round(turn.displayTps * 10) / 10;
+  const add = (t: number, tps: number, cumulativeTokens: number, tool = false) => {
+    const elapsedSec = sec(t);
+    if (pts.at(-1)?.elapsedSec === elapsedSec) pts.pop();
+    pts.push({ elapsedSec, tps, cumulativeTokens, phase: tool ? "tool" : "gen" });
+  };
+  const first = ttft && ttft >= 200 && ttft <= 30000 ? ttft : 0;
+  if (first) {
+    add(0, 0, 0);
+    add(first - 30, 0, 0);
+  }
+  add(first, rate, 0);
+  const span = Math.max(1, wall - duration(tools));
+  let excl = 0;
+  for (const [from, to] of tools) {
+    const cnt = Math.round(((from - start - excl) * output) / span);
+    excl += to - from;
+    if (to - from < SAMPLE_MS || to - start <= first) continue;
+    const edge = Math.max(first, from - start);
+    if (edge > pts.at(-1)!.elapsedSec * 1000 + 60) add(edge - 30, rate, cnt);
+    add(edge, 0, cnt, true);
+    if (to - start < wall) add(to - start, rate, cnt);
+  }
+  const wait = tools.at(-1)?.[1] === start + wall;
+  add(wall, wait ? 0 : rate, output, wait);
+  return pts;
+}
+
 type TokenSrc = "none" | "turnTokenUsage" | "tokenUsage" | "liveTokenUsage" | "textDeltaEstimate";
 function outputOf(turn: Turn, live: boolean): [number, TokenSrc] {
   const exact = num(turn.usage?.outputTokens);
@@ -364,469 +421,773 @@ function outputOf(turn: Turn, live: boolean): [number, TokenSrc] {
   return [turn.estimate, turn.estimate ? "textDeltaEstimate" : "none"];
 }
 
-function getMetrics(turn: Turn, now: number) {
+function metrics(turn: Turn, now: number): T.TurnMetrics {
+  if (turn.cached && (!running(turn.status) || turn.measuredAt === now)) return turn.cached;
+  turn.measuredAt = now;
+  return (turn.cached = getMetrics(turn, now));
+}
+
+export function getMetrics(turn: Turn, now: number, hist?: T.HistoryTurnEntry) {
   const isRunning = running(turn.status);
   const { startedAt: start, usage, live, model } = turn;
   const end = Math.max(start, isRunning ? now : (turn.completedAt ?? turn.updatedAt));
   const wallMs = end - start;
-  const facts = timeline(turn, end);
-
-  const { reasoningMs, active, uses, marks, tools } = facts;
-  const [out, tokenSource] = outputOf(turn, isRunning);
-
-  const info = counts(usage, live, Math.round(out));
-  const vis = Math.min(marks[0] ?? Infinity, turn.stepStarts[0] ?? Infinity);
+  const facts = turn.facts ?? timeline(turn, end);
+  if (isRunning && facts.stable) turn.facts = facts;
+  const { reasoningMs, active, uses, marks, tools, spans: toolSpans } = facts;
+  const [out, src] = outputOf(turn, isRunning);
+  const tokenSource: TokenSrc = hist && !hist.isEstimated ? "turnTokenUsage" : src;
+  const info = counts(hist ?? usage, live, Math.round(out));
+  const vis = Math.min(marks[0] ?? Infinity, turn.marks[0] ?? Infinity);
   const timed = reasoningMs >= 250 || (isRunning && turn.usageTimes[0] < vis);
   const hidden = timed || tokenSource === "textDeltaEstimate" ? 0 : (info.reasoningTokens ?? 0);
   const first =
-    hidden && !tools.length && Number.isFinite(vis)
-      ? vis
-      : Math.min(facts.first, turn.firstToken, vis);
-  const decoded = Math.max(0, out - hidden);
+    hidden && !tools.length && Number.isFinite(vis) ? vis : Math.min(facts.first, turn.firstToken);
+  const decoded = hist?.decodeTokens ?? Math.max(0, out - hidden);
   const delay = first === Infinity ? null : clamp(first, start, end) - start;
   const late = !isRunning && !Number.isFinite(turn.firstToken) && delay && delay > 30000;
   const ttftMs =
     late && (delay > wallMs / 2 || decoded > 0.8 * Math.max(1, wallMs - delay)) ? null : delay;
   const ttftPending = isRunning && ttftMs === null;
-  const toolWaitMs = duration(tools);
+  const toolWaitMs = hist?.toolWaitMs ?? duration(tools);
   const toolExcluded = toolWaitMs > 0 && (wallMs - toolWaitMs >= 200 || wallMs < 200);
-  const genMs = toolExcluded ? wallMs - toolWaitMs : wallMs;
-  const m = tools.length && ttftMs !== null ? steps(turn, marks, tools, end) : null;
-  const decodeMs = m?.decode ?? (ttftMs === null ? null : wallMs - ttftMs);
+  const genMs = hist?.genMs ?? (toolExcluded ? wallMs - toolWaitMs : wallMs);
+  const m = tools.length && ttftMs !== null && !hist ? steps(turn, marks, tools, end) : null;
+  const decodeMs = hist ? hist.decodeMs : (m?.decode ?? (ttftMs === null ? null : wallMs - ttftMs));
   const rate = (ms: number) => (ms >= 150 ? (out * 1000) / ms : 0);
-  const genTps = rate(genMs);
+  const genTps = hist?.genTps ?? rate(genMs);
   const decodeTps =
-    decodeMs !== null && (isRunning || decodeMs >= 150)
+    hist?.decodeTps ??
+    (decodeMs !== null && (isRunning || decodeMs >= 150)
       ? (decoded * 1000) / Math.max(isRunning ? 1000 : 150, decodeMs)
-      : 0;
+      : 0);
   const displayTps = decoded > 0 ? decodeTps || genTps : 0;
-
+  if (isRunning && turn.lastTick !== end) turn.tick(end);
   const modelName = formatModelName(model);
   const names: unknown[] = Array.isArray(usage?.models) ? usage.models : [];
   const raw = names.filter((x): x is string => !!clean(x));
   const models = raw.length ? [...new Set(raw.map(formatModelName))] : model ? [modelName] : [];
   const estimated = tokenSource === "textDeltaEstimate" || usage?.usageStatus === "partial";
-  turn.series?.tick(end, out);
-
-  return {
+  const sampled = wallMs >= 150 && turn.points.length;
+  const tpsSeries = sampled ? liveSeries(turn, tools, end) : [];
+  const result = {
     ...info,
     turnId: turn.id,
-    model: model ? modelName : (models[0] ?? modelName),
-    completedAtMs: isRunning ? null : turn.completedAt,
+    threadId: turn.threadId,
     ordinal: turn.ordinal,
-    models,
     status: turn.status,
+    model: modelName,
+    rawModel: model,
+    models,
     isRunning,
     waitingOnTool: isRunning && active > 0,
-    toolUses: uses,
-    hasSubagents: usage?.hasSubagents === true,
+    activeToolCount: active,
+    toolUses: hist?.toolUses ?? uses,
+    hasSubagents: Boolean(usage?.hasSubagents),
     isPartialUsage: isPartial(usage),
-    isEstimated: estimated,
+    isEstimated: hist?.isEstimated ?? estimated,
     tokenSource,
     decodeTokens: Math.round(decoded),
-    isSpeedEstimated: (!!m?.estimated && decodeTps > 0) || (!decodeTps && displayTps > 0),
+    isSpeedEstimated: hist?.isSpeedEstimated ?? (!!m?.estimated && decodeTps > 0),
     wallMs,
     genMs,
     decodeMs,
     toolWaitMs,
+    toolExcluded,
     ttftMs,
     ttftPending,
     liveTtftMs: ttftPending ? wallMs : ttftMs,
     genTps,
     decodeTps,
     displayTps,
-    rollingTps: isRunning ? (turn.series?.rate ?? 0) : 0,
-    peakTps: turn.series?.peak || displayTps,
-    tpsSeries: turn.series?.snapshot(tools, end) ?? [],
-    toolSpans: tools.map(([from, to]) => ({
-      startSec: (from - start) / 1000,
-      endSec: (to - start) / 1000,
-    })),
+    wallTps: hist?.wallTps ?? rate(wallMs),
+    sparkBars: null as number[] | null,
+    rollingTps: isRunning ? turn.sum : 0,
+    peakTps: turn.peak || displayTps,
+    tpsSeries,
+    toolSpans,
+    startedAtMs: start,
+    firstTokenAtMs: ttftMs === null ? null : start + ttftMs,
+    completedAtMs: isRunning ? null : end,
   };
-}
-export type TurnMetrics = ReturnType<typeof getMetrics>;
-function metrics(turn: Turn, now: number) {
-  if (turn.cached && (!running(turn.status) || turn.measuredAt === now)) return turn.cached;
-  turn.measuredAt = now;
-  return (turn.cached = getMetrics(turn, now));
+  if (!isRunning && !sampled && displayTps && wallMs >= 150)
+    Object.defineProperty(result, "tpsSeries", { get: once(() => historySeries(result, tools)) });
+  return result;
 }
 
-function restoreSpeed(saved: SpeedRecord): TurnMetrics {
-  const turn = new Turn(saved.turnId);
-  turn.model = saved.model;
-  turn.status = "completed";
-  turn.startedAt = saved.completedAtMs - saved.wallMs;
-  turn.completedAt = saved.completedAtMs;
-  turn.exact = saved.outputTokens;
-  const decodeTps = saved.decodeMs ? (saved.decodeTokens * 1000) / saved.decodeMs : 0;
-  const genTps = (saved.outputTokens * 1000) / saved.genMs;
-  return {
-    ...getMetrics(turn, saved.completedAtMs),
-    ...saved,
-    genTps,
-    decodeTps,
-    displayTps: decodeTps || genTps,
-    peakTps: decodeTps || genTps,
-  };
+function restore(e: T.HistoryTurnEntry) {
+  const start = Math.max(0, e.completedAtMs - e.wallMs);
+  const turn = Object.assign(new Turn(e.turnId, e.threadId, e.model, start), {
+    status: "completed",
+    completedAt: e.completedAtMs,
+    firstToken: e.ttftMs === null ? Infinity : start + e.ttftMs,
+    [e.isEstimated ? "estimate" : "exact"]: e.outputTokens,
+  });
+  return getMetrics(turn, e.completedAtMs, e);
 }
-function rows(raw: unknown): Row[] {
-  return Array.isArray(raw) ? raw.filter(isObj) : [];
+
+type Provider = {
+  id: string;
+  driver: string | null;
+  context: rpc.PlainObject | null;
+  updated: number | null;
+  ordinal: number;
+  sessionId: string | null;
+};
+
+class Ledger {
+  exact = false;
+  missing = false;
+  partial = false;
+  missingCache = false;
+  inputTokens = 0;
+  outputTokens = 0;
+  cachedInputTokens = 0;
+  cacheCreationTokens = 0;
+  reasoningTokens = 0;
+  otherTokens = 0;
+  latest: rpc.PlainObject | null = null;
+  add(turn: Turn, pid: string | null) {
+    const { usage: u, live } = turn;
+    if (isPartial(u)) this.partial = true;
+    const ok =
+      u && (num(u.inputTokens) !== null || num(u.outputTokens) !== null || isObj(u.otherUsage));
+    if (ok) {
+      const i = counts(u);
+      this.exact = true;
+      if (i.inputTokens && i.cachedInputTokens === null) this.missingCache = true;
+      this.inputTokens += i.inputTokens ?? 0;
+      this.outputTokens += i.outputTokens;
+      this.cachedInputTokens += i.cachedInputTokens ?? 0;
+      this.cacheCreationTokens += i.cacheCreationTokens ?? 0;
+      this.reasoningTokens += Math.min(i.outputTokens, i.reasoningTokens ?? 0);
+      this.otherTokens += i.otherTokens;
+    } else if (!running(turn.status)) this.missing = true;
+    if (live && (!pid || !turn.providerThreadId || turn.providerThreadId === pid))
+      if (!this.latest || ctxAt(live) > ctxAt(this.latest)) this.latest = live;
+  }
 }
-function* turnItems(projection: Row) {
-  const seen = new Set<string>();
-  for (const list of [projection.turnItems, projection.visibleTurnItems]) {
-    for (const wrapper of rows(list)) {
-      const item = obj(wrapper.item) ?? wrapper;
-      const id = str(item.id);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      yield item;
+
+export function sessionMetrics(thread: Thread, settled: Ledger, size: number) {
+  const cur = thread.provider;
+  const pid = thread.activeProvider ?? cur?.id ?? null;
+  const ledger = thread.active.size ? Object.assign(new Ledger(), settled) : settled;
+  for (const t of thread.active) ledger.add(t, pid);
+  const ctx = cur?.context;
+  const { latest, exact, partial, missing } = ledger;
+  const newer = latest && (!ctx || ctxAt(latest) > (cur.updated ?? -1));
+  const primary = newer ? latest : ctx;
+  const fallback = newer ? ctx : latest;
+  let at = newer ? ts(latest.updatedAt) : (cur?.updated ?? null);
+  let used = num(primary?.usedTokens) ?? num(fallback?.usedTokens);
+  const max = num(primary?.maxTokens) || num(fallback?.maxTokens) || null;
+  const auto = num(primary?.autoCompactThreshold) || num(fallback?.autoCompactThreshold) || null;
+  const compactFirst = auto !== null && (max === null || auto <= max);
+  const limit = compactFirst ? auto : max;
+  for (const [k, c] of thread.compactions)
+    if ((!k || !pid || k === pid) && c.at > (at ?? -1)) {
+      at = c.at;
+      used = c.after;
     }
-  }
-}
-
-type Totals = ReturnType<typeof counts>;
-function emptyTotals() {
+  const has = (r?: rpc.PlainObject | null) =>
+    num(r?.inputTokens) !== null || num(r?.outputTokens) !== null;
+  const fb = has(ctx) ? ctx : has(latest) ? latest : undefined;
+  const usageSource: "turns" | "context" | "none" = exact ? "turns" : fb ? "context" : "none";
+  const totals = exact ? counts({ ...ledger }) : counts(null, fb);
+  const cost = obj(ctx?.cost);
+  const amt = num(cost?.amount);
+  const currency = clean(cost?.currency);
   return {
-    turns: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    cachedInputTokens: 0,
-    cacheCreationTokens: 0,
-    reasoningTokens: 0,
-    otherTokens: 0,
-    missingCache: false,
-    partial: false,
+    turns: size,
+    usageSource,
+    isPartial: partial || (exact ? missing : !!fb),
+    ...totals,
+    cacheHitRate: ledger.missingCache ? null : totals.cacheHitRate,
+    inputTokens: totals.inputTokens ?? 0,
+    cachedInputTokens: totals.cachedInputTokens ?? 0,
+    cacheCreationTokens: totals.cacheCreationTokens ?? 0,
+    reasoningTokens: Math.min(totals.outputTokens, totals.reasoningTokens ?? 0),
+    toolUses: num(ctx?.toolUses) ?? (thread.id ? thread.toolCount : null),
+    durationMs: num(ctx?.durationMs),
+    cost: amt !== null && currency ? { amount: amt, currency } : null,
+    contextUsedTokens: used,
+    contextMaxTokens: max,
+    contextUsedPercent: max && used !== null ? Math.min(100, (used / max) * 100) : null,
+    contextAutoCompactTokens: auto,
+    contextBudget:
+      limit !== null && used !== null
+        ? { limit, remaining: Math.max(0, limit - used), compactFirst }
+        : null,
+    updatedAtMs: at,
   };
 }
-function accumulate(sum: ReturnType<typeof emptyTotals>, info: Totals) {
-  sum.turns++;
-  sum.inputTokens += info.inputTokens ?? 0;
-  sum.outputTokens += info.outputTokens;
-  sum.cachedInputTokens += info.cachedInputTokens ?? 0;
-  sum.cacheCreationTokens += info.cacheCreationTokens ?? 0;
-  sum.reasoningTokens += Math.min(info.outputTokens, info.reasoningTokens ?? 0);
-  sum.otherTokens += info.otherTokens;
-  if (info.inputTokens && info.cachedInputTokens === null) sum.missingCache = true;
-}
 
-// Older pages contribute only counters. Loaded turns always win over a late
-// history response, including corrections and dropped prompts.
-export function olderTurnCounts(values: unknown) {
-  const history = new Map<string, Turn>();
-  for (const row of rows(values)) {
-    const id = str(row.id);
-    if (!id || row.promptDropped || running(str(row.status) ?? "")) continue;
-    const turn = new Turn(id);
-    turn.update(row, ts(row.completedAt) ?? ts(row.startedAt) ?? 0);
-    history.set(id, turn);
+class Thread {
+  id: string;
+  title = "";
+  model: string | null = null;
+  activeProvider: string | null = null;
+  providers = new Map<string, Provider>();
+  compactions = new Map<string, { at: number; after: number }>();
+  turns = new Map<string, Turn>();
+  messages = new Map<string, Item>();
+  active = new Set<Turn>();
+  changed = new Set<Turn>();
+  lastTurn: Turn | null = null;
+  toolCount = 0;
+  updated = 0;
+  version = 0;
+  readAt = 0;
+  summary: T.ThreadSummary | null = null;
+  session: T.SessionMetrics | null = null;
+  view: ReturnType<Thread["layout"]> | null = null;
+  constructor(id: string) {
+    this.id = id;
   }
-  return history;
-}
-
-export class TpsStore {
-  private turns = new Map<string, Turn>();
-  private messages = new Map<string, Item>();
-  private items = new Map<string, Item>();
-  private sourceRows = new WeakMap<Turn | Item, WeakRef<Row>>();
-  private ordered: Turn[] = [];
-  private history?: ReturnType<typeof olderTurnCounts>;
-  private dropped = new Set<string>();
-  private providerId: string | null = null;
-  private truncated = false;
-  private context: Row | null = null;
-  private contextAt = -1;
-  private compacted: { at: number; after: number } | undefined;
-  private totals?: ReturnType<typeof this.aggregate>;
-  private summary?: {
-    currentTurn: TurnMetrics | null;
-    recentCompletedTurns: TurnMetrics[];
-    session: ReturnType<TpsStore["aggregate"]>;
-  };
-  private previousUpdate?: number;
-  private recent?: TurnMetrics[];
-
-  readonly threadId: string;
-  private readonly speeds?: SpeedHistory;
-  private readonly environmentId: string;
-
-  constructor(threadId: string, speeds?: SpeedHistory, environmentId = "") {
-    this.threadId = threadId;
-    this.speeds = speeds;
-    this.environmentId = environmentId;
+  get current() {
+    let latest: Turn | undefined;
+    for (const t of this.active) if (!latest || latest.ordinal <= t.ordinal) latest = t;
+    return latest;
   }
-
-  get needsHistory() {
-    return this.truncated;
+  get provider() {
+    if (this.activeProvider) return this.providers.get(this.activeProvider);
+    const compare = (a: Provider, b: Provider) =>
+      b.ordinal - a.ordinal || (b.updated ?? 0) - (a.updated ?? 0);
+    return [...this.providers.values()].sort(compare).at(0);
   }
-
-  retainCurrentCurve() {
-    const current = this.summary?.currentTurn;
-    if (!current?.tpsSeries.length) return;
-    const turn = this.turns.get(current.turnId);
-    if (!turn?.series) return;
-    const { series, stepStarts, firstToken, usageTimes } = turn;
-    this.speeds?.keepCurve(this.environmentId, this.threadId, turn.id, {
-      series,
-      stepStarts,
-      firstToken,
-      usageTimes,
+  layout() {
+    const ordered = [...this.turns.values()].filter((t) => t.status && !t.promptDropped);
+    ordered.sort((a, b) => b.ordinal - a.ordinal || b.startedAt - a.startedAt);
+    const ledger = new Ledger();
+    const pid = this.activeProvider ?? this.provider?.id ?? null;
+    const live: Turn[] = [];
+    const recent: T.TurnMetrics[] = [];
+    const rows = ordered.map((turn) => {
+      if (this.active.has(turn)) {
+        live.push(turn);
+        return null;
+      }
+      ledger.add(turn, pid);
+      const row = metrics(turn, turn.updatedAt);
+      if (recent.length < 5 && turn.status === "completed") recent.push(row);
+      return row;
     });
+    return { rows, live, ledger, recent: recent.reverse() };
   }
-
-  setHistory(counts: ReturnType<typeof olderTurnCounts>) {
-    if (!this.truncated) return;
-    this.history = counts;
-    this.recent = undefined;
-    this.totals = undefined;
-    this.summary = undefined;
+  private touch(turn: Turn) {
+    if (!this.active.has(turn) && turn.status) {
+      this.changed.add(turn);
+      this.view = null;
+    }
+    turn.cached = turn.facts = null;
+    this.session = null;
   }
-
-  update(projection: Row, truncated = false, now = Date.now()) {
-    const thread = obj(projection.thread);
-    if (!thread || thread.id !== this.threadId) return false;
-    this.truncated = truncated;
-    const providers = rows(projection.providerThreads);
-    const provider =
-      providers.find((row) => row.id === thread.activeProviderThreadId) ??
-      providers.toSorted(
-        (a, b) =>
-          (num(b.lastRunOrdinal) ?? 0) - (num(a.lastRunOrdinal) ?? 0) || ctxAt(b) - ctxAt(a),
-      )[0];
-    this.context = obj(provider?.contextUsage);
-    this.providerId = str(provider?.id);
-    this.contextAt = ctxAt(provider ?? null);
-    this.compacted = undefined;
-    const next = new Map<string, Turn>();
-    for (const row of rows(projection.providerTurns)) {
-      const id = str(row.id);
-      if (!id) continue;
-      if (row.promptDropped) {
-        this.dropped.add(id);
-        this.speeds?.remove(this.environmentId, this.threadId, id);
-        continue;
-      }
-      this.dropped.delete(id);
-      const turn = this.turns.get(id) ?? new Turn(id);
-      if (this.sourceRows.get(turn)?.deref() !== row) {
-        turn.update(row, now);
-        this.sourceRows.set(turn, new WeakRef(row));
-      }
-      next.set(id, turn);
+  private turn(id: string, now: number) {
+    if (this.lastTurn?.id === id) return this.lastTurn;
+    let t = this.turns.get(id);
+    if (!t) this.turns.set(id, (t = new Turn(id, this.id, this.model, now)));
+    return (this.lastTurn = t);
+  }
+  metadata(r: rpc.PlainObject) {
+    if (typeof r.title === "string") this.title = r.title;
+    this.model = str(obj(r.modelSelection)?.model) ?? this.model;
+    if (typeof r.activeProviderThreadId === "string" || r.activeProviderThreadId === null)
+      this.activeProvider = r.activeProviderThreadId;
+    this.view = this.session = null;
+  }
+  updateProvider(r: rpc.PlainObject, now: number, snap = false, turn?: Turn) {
+    const fallback = turn?.providerThreadId ?? this.activeProvider;
+    const id = turn ? (fallback ?? `turn:${turn.id}`) : str(r.id);
+    if (!id) return;
+    const old = this.providers.get(id);
+    const at = turn
+      ? (turn.completedAt ?? turn.startedAt)
+      : (ts(r.updatedAt) ?? (!snap && r.contextUsage ? now : null));
+    const ref = r.nativeThreadRef;
+    const nat = obj(ref);
+    const sessionId =
+      clean(nat?.nativeId ?? ref) ?? (ref === null ? null : (old?.sessionId ?? null));
+    if (turn && old?.sessionId && (old.ordinal > turn.ordinal || old.sessionId === sessionId))
+      return;
+    this.providers.set(id, {
+      id,
+      sessionId,
+      driver: clean(nat?.driver) ?? clean(r.driver) ?? old?.driver ?? null,
+      context: r.contextUsage === undefined ? (old?.context ?? null) : obj(r.contextUsage),
+      ordinal: num(r.lastRunOrdinal) ?? turn?.ordinal ?? old?.ordinal ?? 0,
+      updated: at ?? old?.updated ?? null,
+    });
+    const blank =
+      r.status === "not_loaded" &&
+      (r.firstRunOrdinal ?? r.nativeThreadRef ?? r.providerSessionId) == null;
+    if (!snap && !turn && !blank && r.status !== "archived" && r.status !== "closed")
+      this.activeProvider = id;
+    this.view = this.session = null;
+  }
+  updateTurn(r: rpc.PlainObject, now: number, snap = false) {
+    const id = str(r.id);
+    if (!id) return;
+    const t = this.turn(id, now);
+    const was = this.active.has(t);
+    const ord = num(r.ordinal) ?? t.ordinal;
+    if (!was && t.status) this.changed.add(t);
+    if (!was || ord !== t.ordinal) this.view = null;
+    t.ordinal = ord;
+    t.model = str(r.model) ?? t.model;
+    t.providerThreadId = str(r.providerThreadId) ?? t.providerThreadId;
+    t.startedAt = ts(r.startedAt) ?? t.startedAt;
+    t.completedAt = ts(r.completedAt) ?? t.completedAt;
+    t.updatedAt = now;
+    t.status = str(r.status) ?? (t.status || "running");
+    if (typeof r.promptDropped === "boolean" && t.promptDropped !== r.promptDropped) {
+      for (const it of t.items) if (it.isTool) this.toolCount += r.promptDropped ? -1 : 1;
+      t.promptDropped = r.promptDropped;
     }
-    // T3 can finish paging the timeline while keeping only a bounded set
-    // of provider turns. The two windows have independent lifetimes.
-    const projectedItems = [...turnItems(projection)];
-    for (const row of projectedItems) {
-      const id = str(row.providerTurnId);
-      if (!id || next.has(id) || this.dropped.has(id)) continue;
-      this.truncated = true;
-      const previous = this.history?.get(id) ?? this.turns.get(id);
-      if (previous && !running(previous.status)) next.set(id, previous);
-    }
-    if (!this.truncated) this.history = undefined;
-    if (this.history)
-      for (const [id, turn] of this.turns) {
-        if (next.has(id) || this.dropped.has(id) || running(turn.status)) continue;
-        this.history.set(id, turn);
-      }
-    this.turns = next;
-    this.ordered = [...next.values()].sort(
-      (a, b) =>
-        Number(running(b.status)) - Number(running(a.status)) ||
-        b.ordinal - a.ordinal ||
-        b.startedAt - a.startedAt,
-    );
-    const active = this.ordered.find((t) => running(t.status));
-    const items = new Map<string, Item>();
-    this.messages.clear();
-    for (const row of projectedItems) {
-      const id = str(row.id)!;
-      const after = num(row.afterTokenCount);
-      if (
-        row.type === "compaction" &&
-        row.status === "completed" &&
-        after !== null &&
-        (!provider || !row.providerThreadId || row.providerThreadId === provider.id)
-      ) {
-        const at = ts(row.completedAt) ?? ctxAt(row);
-        if (at > (this.compacted?.at ?? -1)) this.compacted = { at, after };
-      }
-      const item = this.items.get(id) ?? new Item();
-      const turnId = str(row.providerTurnId);
-      const turn = turnId ? next.get(turnId) : (item.owner ?? active);
-      if (!turn || !next.has(turn.id)) continue;
-      if (item.owner !== turn || this.sourceRows.get(item)?.deref() !== row) {
-        if (item.owner !== turn && item.owner) this.remove(item);
-        item.owner = turn;
-        turn.updateItem(row, item, now);
-        this.sourceRows.set(item, new WeakRef(row));
-      }
-      items.set(id, item);
-      if (item.type === "assistant_message") this.messages.set(str(row.messageId) ?? id, item);
-    }
-    for (const [id, item] of this.items) if (!items.has(id)) this.remove(item);
-    this.items = items;
-    const latest = this.ordered[0];
-    if (latest && !latest.series && this.speeds) {
-      const curve = this.speeds.takeCurve(
-        this.environmentId,
-        this.threadId,
-        latest.id,
-        latest.startedAt,
-      );
-      if (curve) latest.restoreCurve(curve, now);
-    }
-    for (const turn of this.ordered) {
-      if (running(turn.status)) {
-        turn.sample(now, this.previousUpdate === undefined || turn.startedAt < this.previousUpdate);
-      } else if (!turn.cached && this.speeds) {
-        this.speeds.record(this.environmentId, this.threadId, metrics(turn, now));
+    if (r.nativeThreadRef) this.updateProvider(r, now, snap, t);
+    if (!t.promptDropped && running(t.status)) this.active.add(t);
+    else this.active.delete(t);
+    t.usage = obj(r.turnTokenUsage) ?? t.usage;
+    const u = obj(r.tokenUsage);
+    const at = ts(u?.updatedAt);
+    if (u && (at === null || at >= ctxAt(t.live))) {
+      const last = num(t.live?.outputTokens) ?? 0;
+      const cnt = num(u.outputTokens) ?? last;
+      const next = cnt >= last || (at !== null && at !== ctxAt(t.live)) ? cnt : last;
+      t.live = { ...t.live, ...u };
+      if (next || num(u.outputTokens) !== null) t.live.outputTokens = next;
+      if (next !== last) {
+        t.exact += next >= last ? next - last : next;
+        t.lastTick = -Infinity;
+        if (snap) t.sampled = Math.max(t.sampled, t.exact);
+        else if (this.active.has(t)) t.add(t.exact - t.sampled, at ?? now, now);
       }
     }
-    this.speeds?.save();
-    this.previousUpdate = now;
-    this.recent = undefined;
-    this.totals = undefined;
-    this.summary = undefined;
+    if (was && !this.active.has(t))
+      t.tick(t.completedAt ?? now, num(t.usage?.outputTokens) ?? undefined);
+    this.touch(t);
+  }
+  private item(id: string | null, alias: string | null) {
+    const p = id ? this.messages.get(id) : null;
+    const m = alias ? this.messages.get(alias) : null;
+    const it = p ?? m ?? new Item();
+    if (m && p && p !== m && m.owner) {
+      const turn = m.owner;
+      if (!p.owner) this.bind(p, turn);
+      if (p.owner === turn) {
+        let overlap = Math.min(p.tokens, m.tokens);
+        turn.estimate -= overlap;
+        turn.sampled = Math.max(turn.exact, turn.sampled - overlap);
+        // Deduct the later copies, preserving other messages in the same millisecond.
+        for (let i = turn.samples.length - 1; overlap > 0 && i >= turn.head; i--) {
+          const sample = turn.samples[i];
+          if (sample.item !== p && sample.item !== m) continue;
+          const remove = Math.min(overlap, sample.tokens);
+          sample.tokens -= remove;
+          turn.sum -= remove;
+          overlap -= remove;
+        }
+        p.tokens = Math.max(p.tokens, m.tokens);
+        p.length = Math.max(p.length, m.length);
+        turn.lastTick = -Infinity;
+        turn.items.delete(m);
+        this.touch(turn);
+      }
+    }
+    if (id && !p) this.messages.set(id, it);
+    if (alias && m !== it) this.messages.set(alias, it);
+    return it;
+  }
+  private bind(it: Item, turn: Turn) {
+    if (it.owner === turn) return;
+    if (it.owner) {
+      it.owner.items.delete(it);
+      this.touch(it.owner);
+    }
+    it.owner = turn;
+    turn.items.add(it);
+  }
+  updateItem(raw: rpc.PlainObject, now: number, snap = false) {
+    const r = obj(raw.item) ?? raw;
+    const id = str(r.id);
+    if (!id) return;
+    const it = this.item(id, str(r.messageId) ?? str(r.planId));
+    const counted = it.isTool && !it.owner?.promptDropped;
+    it.phase = str(r.phase) ?? it.phase;
+    it.type = str(r.type) ?? it.type;
+    it.status = str(r.status) ?? it.status;
+    it.startedAt = ts(r.startedAt) ?? it.startedAt;
+    it.completedAt = ts(r.completedAt) ?? it.completedAt;
+    it.updatedAt = ts(r.updatedAt) ?? it.updatedAt;
+    if (r.toolNonExecutionKind !== undefined) it.nonExec = !!r.toolNonExecutionKind;
+    it.isTool = !!it.type && !NON_TOOL_TYPES.has(it.type) && !it.nonExec;
+    const start = it.startedAt ?? it.completedAt ?? it.updatedAt;
+    const act = snap ? undefined : this.current;
+    const tid = str(r.providerTurnId);
+    const turn = tid
+      ? this.turn(tid, now)
+      : (it.owner ?? (act && (start ?? now) >= act.startedAt ? act : undefined));
+    if (turn) this.bind(it, turn);
+    this.toolCount += Number(it.isTool && !turn?.promptDropped) - Number(counted);
+    const at = it.updatedAt ?? it.completedAt ?? start ?? now;
+    const after = num(r.afterTokenCount);
+    if (it.type === "compaction" && it.status === "completed" && after !== null) {
+      const k = str(r.providerThreadId) ?? turn?.providerThreadId ?? "";
+      const time = it.completedAt ?? at;
+      if (time >= (this.compactions.get(k)?.at ?? 0)) this.compactions.set(k, { after, at: time });
+    }
+    if (OUTPUT.has(it.type)) {
+      const text = str(r.text) ?? str(r.markdown) ?? "";
+      if (turn && this.active.has(turn) && text.length > it.length)
+        turn.add(estimateTokensFromText(text.slice(it.length)), at, now, it, start ?? at, snap);
+      if (text.length > it.length) it.length = text.length;
+    } else if (turn && it.isTool && this.active.has(turn)) {
+      const tokens = estimateTokensFromText(toolInput(it.type, r) ?? "");
+      turn.add(tokens - it.tokens, at, now, it, start ?? at, snap);
+    }
+    if (turn) this.touch(turn);
+    else this.session = null;
+  }
+  delta(r: rpc.PlainObject, now: number) {
+    const chunk = str(r.chunk);
+    if (!chunk || !this.active.size) return false;
+    const id = str(r.id);
+    const mirror = str(r.mirrorItemId);
+    const previous = mirror && id && this.messages.get(id);
+    const it = this.item(mirror ?? id, mirror ? id : null);
+    const turn = it.owner ?? this.current;
+    if (!turn || !this.active.has(turn)) return false;
+    if (id || mirror) this.bind(it, turn);
+    const off = num(r.offset) ?? it.length;
+    if (off + chunk.length <= it.length) return !!previous && previous !== it;
+    const slice = it.length > off ? chunk.slice(it.length - off) : chunk;
+    if (!it.length && it.type) turn.facts = null;
+    it.length = off + chunk.length;
+    const at = ts(r.occurredAt) ?? ts(r.updatedAt) ?? now;
+    turn.add(estimateTokensFromText(slice), at, now, it);
+    this.updated = Math.max(this.updated, Math.min(now, at));
     return true;
   }
-  private remove(item: Item) {
-    const owner = item.owner;
-    if (!owner) return;
-    owner.items.delete(item);
-    owner.estimate = Math.max(0, owner.estimate - item.tokens);
-    owner.cached = null;
-    item.length = 0;
-    item.tokens = 0;
-    item.owner = null;
-  }
-
-  private aggregate() {
-    const sum = emptyTotals();
-    let latest: Row | null = null;
-    let estimated = false;
-    let toolUses = 0;
-    let reported = false;
-    for (const turn of this.ordered) {
-      const live = running(turn.status);
-      const [output, source] = outputOf(turn, live);
-      const usage = turn.usage;
-      reported ||= num(usage?.inputTokens) !== null || num(usage?.outputTokens) !== null;
-      if (source === "textDeltaEstimate") estimated = true;
-      if (isPartial(usage) || (!usage && !live)) sum.partial = true;
-      // A provider's context counters may be cumulative. Never add those inputs
-      // or cache reads on top of settled per-turn totals.
-      accumulate(sum, counts(usage, null, Math.round(output)));
-      for (const item of turn.items) if (item.isTool) toolUses++;
-      if (
-        turn.live &&
-        (!this.providerId || !turn.providerThreadId || this.providerId === turn.providerThreadId) &&
-        (!latest || ctxAt(turn.live) > ctxAt(latest))
-      )
-        latest = turn.live;
-    }
-    for (const [id, turn] of this.history ?? []) {
-      if (this.turns.has(id) || this.dropped.has(id)) continue;
-      reported ||= !!turn.usage;
-      accumulate(sum, counts(turn.usage));
-      sum.partial ||= !turn.usage || isPartial(turn.usage);
-    }
-    const ctx = this.context;
-    const newer = ctxAt(latest) > this.contextAt;
-    const primary = newer ? latest : ctx,
-      fallback = newer ? ctx : latest;
-    const used =
-      this.compacted && this.compacted.at > Math.max(this.contextAt, ctxAt(latest))
-        ? this.compacted.after
-        : (num(primary?.usedTokens) ?? num(fallback?.usedTokens));
-    const max = num(primary?.maxTokens) || num(fallback?.maxTokens);
-    const automatic = primary?.compactsAutomatically ?? fallback?.compactsAutomatically;
-    const threshold =
-      automatic === false
-        ? null
-        : num(primary?.autoCompactThreshold) || num(fallback?.autoCompactThreshold);
-    const compactFirst = !!threshold && (!max || threshold <= max);
-    const limit = compactFirst ? threshold : max;
-    if (!reported) {
-      const fallbackTotals = counts(primary, fallback);
-      if (fallbackTotals.totalTokens) {
-        sum.inputTokens = fallbackTotals.inputTokens ?? 0;
-        sum.cachedInputTokens = fallbackTotals.cachedInputTokens ?? 0;
-        sum.missingCache = !!sum.inputTokens && fallbackTotals.cachedInputTokens === null;
-        sum.outputTokens = Math.max(sum.outputTokens, fallbackTotals.outputTokens);
-        sum.reasoningTokens = Math.min(
-          sum.outputTokens,
-          fallbackTotals.reasoningTokens ?? sum.reasoningTokens,
-        );
-        sum.partial = true;
-      }
-    }
-    const totals = counts(sum);
-    return {
-      ...sum,
-      totalTokens: totals.totalTokens,
-      cacheHitRate: sum.missingCache ? null : totals.cacheHitRate,
-      isPartial: sum.partial || (this.truncated && !this.history),
-      estimated,
-      toolUses: num(ctx?.toolUses) ?? (!this.truncated ? toolUses : null),
-      durationMs: num(ctx?.durationMs),
-      contextUsedTokens: used,
-      contextMaxTokens: max,
-      contextUsedPercent: max && used !== null ? Math.min(100, (used / max) * 100) : null,
-      contextBudget:
-        limit && used !== null
-          ? { limit, remaining: Math.max(0, limit - used), compactFirst }
-          : null,
-    };
-  }
-  get active() {
-    const first = this.ordered[0];
-    return !!first && running(first.status);
-  }
-  private recentTurns(now: number) {
-    const completed: Turn[] = [];
-    for (const turn of this.ordered) {
-      if (turn.status === "completed") completed.push(turn);
-      if (completed.length === 5) break;
-    }
-    if (completed.length < 5 && this.history) {
-      for (const [id, turn] of this.history) {
-        if (!this.turns.has(id) && !this.dropped.has(id) && turn.status === "completed")
-          completed.push(turn);
-      }
-      completed.sort((a, b) => b.ordinal - a.ordinal || b.startedAt - a.startedAt);
-    }
-    return completed
-      .slice(0, 5)
-      .reverse()
-      .map((turn) => metrics(turn, now));
-  }
-  getThreadSummary(now = Date.now()) {
-    if (!this.active && this.summary) return this.summary;
-    const first = this.ordered[0];
-    let currentTurn = first ? metrics(first, now) : null;
-    if (!currentTurn?.isRunning && !currentTurn?.displayTps) {
-      const last = this.ordered.find((turn) => metrics(turn, now).displayTps > 0);
-      if (last) currentTurn = metrics(last, now);
-      else {
-        const saved = this.speeds?.latest(this.environmentId, this.threadId);
-        if (saved && !this.dropped.has(saved.turnId)) currentTurn = restoreSpeed(saved);
-      }
-    }
-    return (this.summary = {
-      currentTurn,
-      recentCompletedTurns: (this.recent ??= this.recentTurns(now)),
-      session: (this.totals ??= this.aggregate()),
-    });
-  }
-  getTurnByMessageId(id: string, now = Date.now()) {
-    const item = this.messages.get(id);
-    const owner = item?.owner;
-    if (!owner) return null;
-    const result = metrics(owner, now);
-    return owner.reply === item ? result : null;
-  }
 }
 
-export type ThreadSummary = ReturnType<TpsStore["getThreadSummary"]>;
+const emptySession = sessionMetrics(new Thread(""), new Ledger(), 0);
+export function historyEntry(r: rpc.PlainObject) {
+  const turnId = str(r.turnId),
+    threadId = str(r.threadId),
+    model = clean(r.model),
+    completedAtMs = num(r.completedAtMs),
+    genMs = num(r.genMs),
+    genTps = rate2(r.genTps),
+    decodeTps = rate2(r.decodeTps);
+  if (!turnId || !threadId || !model || completedAtMs === null || !genMs) return null;
+  if (!num(r.outputTokens) || r.decodeTokens === 0 || !(genTps || decodeTps)) return null;
+  return {
+    ...counts(r),
+    turnId,
+    threadId,
+    model,
+    completedAtMs,
+    genMs,
+    decodeTps,
+    genTps,
+    wallTps: rate2(r.wallTps),
+    wallMs: num(r.wallMs) ?? genMs,
+    toolWaitMs: num(r.toolWaitMs) ?? 0,
+    toolUses: num(r.toolUses) ?? 0,
+    ttftMs: num(r.ttftMs),
+    decodeMs: num(r.decodeMs),
+    decodeTokens: num(r.decodeTokens) ?? Number(r.outputTokens),
+    isEstimated: r.isEstimated === true,
+    isSpeedEstimated: r.isSpeedEstimated === true,
+  };
+}
+
+function buildLeaderboard(history: T.HistoryTurnEntry[]) {
+  const groups = Map.groupBy(history, (row) => row.model);
+  return Array.from(groups, ([model, rows]) => {
+    const decoded = (r: T.HistoryTurnEntry) => r.decodeTps > 0 && (r.decodeMs ?? 0) >= 150;
+    const totalDecodeTokens = sumBy(rows, (r) => (decoded(r) ? r.decodeTokens : r.outputTokens));
+    const totalGenMs = sumBy(rows, (r) => (decoded(r) ? r.decodeMs! : r.genMs));
+    const totalTtftMs = sumBy(rows, (r) => r.ttftMs ?? 0);
+    const ttftCount = rows.filter((r) => r.ttftMs !== null).length;
+    return {
+      model,
+      turns: rows.length,
+      totalTokens: sumBy(rows, (r) => r.outputTokens),
+      totalDecodeTokens,
+      totalGenMs,
+      totalTtftMs,
+      ttftCount,
+      peakTps: Math.max(...rows.map((r) => r.decodeTps || r.genTps)),
+      lastSeenAtMs: rows.at(-1)!.completedAtMs,
+      avgTps: (totalDecodeTokens * 1000) / totalGenMs,
+      avgTtftMs: ttftCount ? totalTtftMs / ttftCount : null,
+    };
+  }).sort((a, b) => b.avgTps - a.avgTps);
+}
+
+const byDate = (a: T.HistoryTurnEntry, b: T.HistoryTurnEntry) => a.completedAtMs - b.completedAtMs;
+const hKey = (threadId: string, turnId: string) => `${threadId}\0${turnId}`;
+const sameEntry = (a: T.HistoryTurnEntry, b: T.HistoryTurnEntry) => {
+  for (const k in b)
+    if (a[k as keyof T.HistoryTurnEntry] !== b[k as keyof T.HistoryTurnEntry]) return false;
+  return true;
+};
+
+export class TpsStore {
+  now: () => number;
+  storage: T.StorageLike | null;
+  autoSwitchOnSubscribe: boolean;
+  threads = new Map<string, Thread>();
+  requestToThread = new Map<string, string>();
+  private conns = new WeakMap<object, Map<string, string>>();
+  sessionIds = new Map<string, T.ThreadSessionIdentity>();
+  activeThreadId: string | null = null;
+  private dirty = new Set<Thread>();
+  private events = rpc.channel<[]>();
+  subscribe = this.events.on;
+  history: T.HistoryTurnEntry[] = [];
+  private historyMap = new Map<string, T.HistoryTurnEntry>();
+  historyVersion = 0;
+  private replyVersion = 0;
+  private leaderboard: ReturnType<typeof buildLeaderboard> | null = null;
+
+  constructor(opts: T.TpsStoreOptions = {}) {
+    this.now = opts.now ?? Date.now;
+    this.storage = opts.storage ?? null;
+    this.autoSwitchOnSubscribe = opts.autoSwitchOnSubscribe !== false;
+    const read = (k: string) => {
+      const p: unknown = safeCall(() => JSON.parse(this.storage?.getItem(k) || "[]"));
+      return Array.isArray(p) ? p.filter(isObj) : [];
+    };
+    const valid = read(STORAGE_KEY)
+      .map(historyEntry)
+      .filter((e) => e !== null);
+    const loaded = valid.sort(byDate).slice(-MAX_HISTORY);
+    for (const e of loaded) this.historyMap.set(hKey(e.threadId, e.turnId), e);
+    this.history = [...this.historyMap.values()].sort(byDate);
+    for (const r of read(SESSION_KEY).slice(0, MAX_SESSIONS)) {
+      const threadId = clean(r.threadId),
+        sessionId = clean(r.sessionId);
+      if (!threadId || !sessionId) continue;
+      const driver = clean(r.driver),
+        providerThreadId = clean(r.providerThreadId);
+      const updatedAtMs = num(r.updatedAtMs) ?? 0;
+      this.sessionIds.set(threadId, { threadId, sessionId, driver, providerThreadId, updatedAtMs });
+    }
+  }
+  private requests(conn?: object) {
+    if (!conn) return this.requestToThread;
+    let map = this.conns.get(conn);
+    if (!map) this.conns.set(conn, (map = new Map()));
+    return map;
+  }
+  private save = (k: string, d: unknown) =>
+    safeCall(() => this.storage?.setItem(k, JSON.stringify(d)));
+  private thread(id?: string | null) {
+    return this.threads.get(id || this.activeThreadId || "");
+  }
+  getHistoryVersion = () => this.historyVersion;
+  getReplyVersion = () => this.replyVersion;
+  getThreadVersion = (id?: string | null) => this.thread(id)?.version ?? 0;
+  hasActiveTurn = (id?: string | null) => !!this.thread(id)?.active.size;
+  setActiveThreadId(id: string | null) {
+    if (!id || this.activeThreadId === id) return;
+    this.activeThreadId = id;
+    this.events.emit();
+  }
+  private saveHistory() {
+    this.history = [...this.historyMap.values()].sort(byDate).slice(-MAX_HISTORY);
+    if (this.history.length !== this.historyMap.size)
+      this.historyMap = new Map(this.history.map((r) => [hKey(r.threadId, r.turnId), r]));
+    this.historyVersion++;
+    this.leaderboard = null;
+    this.save(STORAGE_KEY, this.history);
+  }
+  clearHistory() {
+    this.historyMap.clear();
+    this.saveHistory();
+    for (const t of this.threads.values()) t.summary = null;
+    this.events.emit();
+  }
+  private record(turn: Turn, now: number, cutoff: number) {
+    const key = hKey(turn.threadId, turn.id);
+    const old = this.historyMap.get(key);
+    if (!old && (turn.completedAt ?? turn.updatedAt) <= cutoff) return false;
+    const val = !turn.promptDropped && !running(turn.status) && historyEntry(metrics(turn, now));
+    if (!val) return this.historyMap.delete(key);
+    if (old && sameEntry(old, val)) return false;
+    this.historyMap.set(key, val);
+    return true;
+  }
+  private syncIdentity(thread: Thread) {
+    const { provider: p, id } = thread;
+    const prev = this.sessionIds.get(id);
+    if (!p?.sessionId) {
+      const ch = thread.activeProvider && thread.activeProvider !== prev?.providerThreadId;
+      return ch || p ? this.sessionIds.delete(id) : false;
+    }
+    const { id: providerThreadId, sessionId, driver } = p;
+    const same = prev?.providerThreadId === providerThreadId && prev.sessionId === sessionId;
+    if (same && prev.driver === driver) return false;
+    const updatedAtMs = p.updated ?? thread.updated;
+    this.sessionIds.set(id, { threadId: id, providerThreadId, sessionId, driver, updatedAtMs });
+    return true;
+  }
+  getSessionIdentity = (id?: string | null) =>
+    this.sessionIds.get(clean(id) ?? this.activeThreadId ?? "") ?? null;
+  handleOutboundMessage(raw: string, parsed?: T.RpcMessage[] | null, conn?: object) {
+    if (parsed === null) return;
+    const reqs = this.requests(conn);
+    for (const m of parsed ?? parseJsonMessages(raw)) {
+      if (m._tag === "Interrupt") reqs.delete(String(m.requestId));
+      const id = threadRequest(m);
+      if (!id || m.id == null) continue;
+      reqs.set(String(m.id), id);
+      const sel = this.autoSwitchOnSubscribe || !this.activeThreadId;
+      if (sel && m.tag !== "orchestration.getThreadProjection") this.setActiveThreadId(id);
+    }
+  }
+  handleInboundMessage(raw: string, parsed?: T.RpcMessage[] | null, conn?: object) {
+    if (parsed === null) return;
+    const reqs = this.requests(conn),
+      now = this.now();
+    for (const msg of parsed ?? parseJsonMessages(raw)) {
+      const key = msg.requestId == null ? null : String(msg.requestId),
+        req = key === null ? null : reqs.get(key),
+        exit = msg._tag === "Exit";
+      if (exit && key !== null) reqs.delete(key);
+      for (const v of rpcValues(msg)) {
+        if (!isObj(v)) continue;
+        if (v.ids) decodeCompactIds(v);
+        const direct = exit && (Array.isArray(v.providerTurns) || Array.isArray(v.providerThreads));
+        const proj = obj(v.projection) ?? (direct ? v : null);
+        const meta = obj(proj?.thread),
+          ev = obj(v.event),
+          row = obj(ev?.payload);
+        const fb = str(v.threadId) ?? (key === null ? this.activeThreadId : null);
+        const id = str(meta?.id) ?? req ?? str(ev?.threadId) ?? str(row?.threadId) ?? fb;
+        if (!id) continue;
+        const existing = this.threads.get(id);
+        const t = existing ?? new Thread(id);
+        if (proj) {
+          t.updated = ts(proj.updatedAt) ?? now;
+          if (meta) t.metadata(meta);
+          eachRow(proj.providerThreads, (r) => t.updateProvider(r, now, true));
+          eachRow(proj.providerTurns, (r) => t.updateTurn(r, now, true));
+          eachRow(proj.turnItems, (r) => t.updateItem(r, now, true));
+          eachRow(proj.visibleTurnItems, (r) => t.updateItem(r, now, true));
+          this.activeThreadId ??= id;
+        } else if (v.kind === "text-delta") {
+          if (!t.delta(v, now)) continue;
+        } else if (row && ev) {
+          t.updated = ts(ev.occurredAt) ?? now;
+          const type = ev.type;
+          if (type === "provider-turn.updated") t.updateTurn(row, now);
+          else if (type === "turn-item.updated") t.updateItem(row, now);
+          else if (type === "provider-thread.updated") t.updateProvider(row, now);
+          else if (typeof type === "string" && THREAD_EVENTS.has(type)) t.metadata(row);
+          else continue;
+        } else continue;
+        if (!existing) this.threads.set(id, t);
+        t.version++;
+        this.dirty.add(t);
+      }
+    }
+    if (!this.dirty.size) return;
+    let saveTurns = false,
+      saveIds = false;
+    const cutoff = this.history.length >= MAX_HISTORY ? this.history[0].completedAtMs : -1;
+    for (const t of this.dirty) {
+      t.summary = null;
+      if (!t.view && this.syncIdentity(t)) saveIds = true;
+      if (!t.changed.size) continue;
+      this.replyVersion++;
+      for (const turn of t.changed) if (this.record(turn, now, cutoff)) saveTurns = true;
+      t.changed.clear();
+    }
+    this.dirty.clear();
+    if (saveTurns) this.saveHistory();
+    if (saveIds) {
+      const ids = [...this.sessionIds.values()]
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+        .slice(0, MAX_SESSIONS);
+      if (ids.length < this.sessionIds.size)
+        this.sessionIds = new Map(ids.map((r) => [r.threadId, r]));
+      this.save(SESSION_KEY, ids);
+    }
+    this.events.emit();
+  }
+  getTurnByMessageId(msg: string, id?: string | null, finalOnly = false) {
+    if (!msg) return null;
+    let it = this.thread(id)?.messages.get(msg);
+    if (!it && !finalOnly)
+      for (const t of this.threads.values()) if ((it = t.messages.get(msg))) break;
+    const turn = it?.owner;
+    if (!turn?.status || turn.promptDropped) return null;
+    const res = metrics(turn, this.now());
+    return finalOnly && it?.type === "assistant_message" && turn.reply !== it ? null : res;
+  }
+  getLatestHistoryTurn = (id?: string | null, exact = false) => {
+    const latest = this.history.findLast((r) => r.threadId === (id || this.activeThreadId));
+    const entry = latest ?? (exact ? undefined : this.history.at(-1));
+    return entry ? restore(entry) : null;
+  };
+  getThreadSummary(id?: string | null): T.ThreadSummary {
+    const thread = this.thread(id);
+    const now = this.now();
+    if (thread?.summary && (!thread.active.size || thread.readAt === now)) return thread.summary;
+    const threadId = id || this.activeThreadId;
+    const identity = this.getSessionIdentity(threadId);
+    const view = thread && (thread.view ??= thread.layout());
+    const rows = view?.rows ?? [];
+    const live = view?.live.map((turn) => metrics(turn, now)) ?? [];
+    const currentTurn =
+      live[0] ??
+      rows.find((r) => r?.displayTps) ??
+      this.getLatestHistoryTurn(threadId, true) ??
+      rows.find((r) => r?.outputTokens) ??
+      rows[0] ??
+      null;
+    if (!view && currentTurn) rows.push(currentTurn);
+    const size = rows.length;
+    if (thread && view) thread.session ??= sessionMetrics(thread, view.ledger, size);
+    const session = thread?.session ?? { ...emptySession, turns: size };
+    let snapshot: T.TurnMetrics[] | undefined;
+    const stamp = thread && size > 0 && session.updatedAtMs === null;
+    const summary: T.ThreadSummary = {
+      threadId,
+      title: thread?.title ?? "",
+      currentTurn,
+      recentCompletedTurns: view?.recent ?? [],
+      get turns() {
+        let next = 0;
+        return (snapshot ??= rows.map((row) => row ?? live[next++]));
+      },
+      model: thread
+        ? formatModelName(currentTurn?.rawModel || thread.model)
+        : (currentTurn?.model ?? null),
+      sessionId: identity?.sessionId ?? null,
+      driver: identity?.driver ?? null,
+      session: stamp ? { ...session, updatedAtMs: thread.updated } : session,
+    };
+    if (thread) {
+      thread.readAt = now;
+      thread.summary = summary;
+    }
+    return summary;
+  }
+  getModelLeaderboard = () => (this.leaderboard ??= buildLeaderboard(this.history));
+}
+
+export const tpsEngineApi = {
+  TpsStore,
+  decodeCompactIds,
+  estimateTokensFromText,
+  sumMergedIntervals,
+  formatModelName,
+  formatDuration,
+  formatTtft,
+  formatTokens,
+  formatTps,
+};
+globalThis.T3TpsEngine = tpsEngineApi;

@@ -1,9 +1,9 @@
 import { minBy } from "es-toolkit/array/minBy";
 import { h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { formatTps, type TurnMetrics } from "../core/tps-engine.ts";
-import { historySeries } from "../core/tps-series.ts";
+import type { TurnMetrics } from "../core/types.ts";
 import { stroke } from "./EcgIcon.tsx";
+import { useDomId } from "./SettingsPopover.tsx";
 
 export function fmtTime(seconds: number, axis = false) {
   if (!Number.isFinite(seconds) || seconds < 0 || (axis && !seconds)) return "0s";
@@ -17,14 +17,11 @@ export function fmtTime(seconds: number, axis = false) {
 const [WIN, LEFT, BASE, AMBER] = [60, 30, 72, "#f59e0b"];
 const TIP =
   "t3p-chart-tooltip absolute top-1 pointer-events-none rounded-md shadow-lg bg-popover px-2 py-1";
-let sequence = 0;
 const PATH = { stroke: "currentColor" };
 type Pt = { x: number; y: number; time: number; tps: number };
 
 function plot(turn: TurnMetrics, width: number, grad: string) {
-  const { tpsSeries, toolSpans, isRunning } = turn;
-  const series = tpsSeries.length ? tpsSeries : historySeries(turn);
-  const peak = series.length ? turn.peakTps : 0;
+  const { tpsSeries: series, toolSpans, peakTps: peak, isRunning } = turn;
   const end = Math.max(WIN, turn.wallMs / 1000, series.at(-1)?.elapsedSec ?? 0);
   const start = end - WIN;
   const target = Math.max(10, peak * 1.12);
@@ -32,7 +29,7 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   const limit = unit * ([1, 2, 4, 5, 6, 8, 10].find((n) => n * unit >= target) ?? 10);
   const x = (t: number) => LEFT + ((t - start) * (width - LEFT - 6)) / WIN;
   const y = (r: number) => BASE - (r * 56) / limit;
-  const color = isRunning ? "var(--t3p-tps-accent)" : "var(--foreground)";
+  const color = isRunning ? "#10b981" : "var(--foreground)";
   const spans = toolSpans.filter((s) => s.endSec > start && s.startSec < end);
   const bands = spans.map((s) => ({
     x: x(Math.max(start, s.startSec)),
@@ -46,10 +43,10 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   for (let i = 0; i < series.length; i++) {
     const { elapsedSec: time, tps, phase } = series[i];
     const next = series[i + 1];
-    if (time < start && (!next || next.elapsedSec <= start || next.gapBefore)) continue;
+    if (time < start && (!next || next.elapsedSec <= start)) continue;
     const prev = segment.at(-1)?.time ?? time;
     while (band < gaps.length && gaps[band].endSec <= prev + 0.01) band++;
-    if (series[i].gapBefore || phase === "tool" || gaps[band]?.startSec < time - 0.01) segment = [];
+    if (phase === "tool" || gaps[band]?.startSec < time - 0.01) segment = [];
     if (phase === "tool") continue;
     const rate =
       time < start ? tps + ((next.tps - tps) * (start - time)) / (next.elapsedSec - time) : tps;
@@ -94,9 +91,9 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   return { graphic, points, bands, color, ticks, peak, labelY: y(peak) - 4 };
 }
 
-type ChartProps = { turn: TurnMetrics; label: string };
-export function TpsCurveChart({ turn, label: title }: ChartProps) {
-  const [grad] = useState(() => "t3p-curve-" + ++sequence);
+type ChartProps = { turn: TurnMetrics; formatTps: (r: number) => string };
+export function TpsCurveChart({ turn, formatTps }: ChartProps) {
+  const grad = useDomId();
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(220);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -130,12 +127,7 @@ export function TpsCurveChart({ turn, label: title }: ChartProps) {
   const svgProps = { width: "100%", height: 88, "aria-hidden": true, onPointerMove };
   return h(
     "div",
-    {
-      ref,
-      class: "t3p-chart relative font-mono cursor-crosshair",
-      role: "figure",
-      "aria-label": title,
-    },
+    { ref, class: "t3p-chart relative font-mono cursor-crosshair" },
     h("svg", { ...svgProps, onPointerLeave: () => setCursor(null) }, graphic, label, guide),
     tip,
     h("div", { class: "flex justify-between opacity-80" }, ticks),

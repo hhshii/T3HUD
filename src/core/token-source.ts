@@ -1,7 +1,5 @@
-import { isPlainObject } from "./common.ts";
-import { olderTurnCounts, TpsStore, type Row } from "./tps-engine.ts";
-import type { SpeedHistory } from "./tps-history.ts";
-import { sampleMs } from "./tps-series.ts";
+import { isPlainObject, safeCall, type PlainObject as Row } from "./rpc.ts";
+import type { TpsStoreLike } from "./types.ts";
 
 export interface ThreadRef {
   environmentId: string;
@@ -70,86 +68,139 @@ export async function loadTokenSource(): Promise<Source> {
   return source;
 }
 
-export function observeTokens(
-  source: Source,
-  ref: ThreadRef,
-  render: (store: TpsStore | null) => void,
-  speedHistory?: SpeedHistory,
-) {
+// T3 caches a decoded projection and may resume its subscription without
+// replaying the snapshot. Translate only the timestamp fields the RPC reader uses.
+function wireTime(value: unknown) {
+  return isPlainObject(value) ? (value.epochMilliseconds ?? value.epochMillis) : value;
+}
+function wireRow(row: Row): Row {
+  if (isPlainObject(row.item)) return wireRow(row.item);
+  return {
+    ...row,
+    startedAt: wireTime(row.startedAt),
+    completedAt: wireTime(row.completedAt),
+    updatedAt: wireTime(row.updatedAt),
+    tokenUsage: isPlainObject(row.tokenUsage)
+      ? { ...row.tokenUsage, updatedAt: wireTime(row.tokenUsage.updatedAt) }
+      : row.tokenUsage,
+  };
+}
+const rows = (raw: unknown) => (Array.isArray(raw) ? raw.filter(isPlainObject).map(wireRow) : []);
+
+export function observeSnapshots(source: Source, ref: ThreadRef, store: TpsStoreLike) {
   const { registry, details } = source;
   const atom = details.stateAtom(ref);
-  let disposed = false;
-  const store = new TpsStore(ref.threadId, speedHistory, ref.environmentId);
-  let historyRead: AbortController | undefined;
-  let timer: number | undefined;
-  let current: WeakRef<Row> | undefined;
-  function resetHistory() {
-    historyRead?.abort();
-    historyRead = undefined;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let hydrated = false,
+    requested = false;
+  let cursor: unknown;
+
+  function snapshot(projection: Row) {
+    store.handleInboundMessage("", [{ _tag: "Chunk", values: [{ kind: "snapshot", projection }] }]);
   }
-  function update() {
-    if (disposed) return;
+
+  function read() {
+    if (signal.aborted) return;
     const state = registry.get(atom);
-    const projection = isPlainObject(state) && isPlainObject(state.data) && state.data.value;
-    if (
-      !isPlainObject(state) ||
-      !isPlainObject(projection) ||
-      state.status === "failed" ||
-      state.status === "deleted" ||
-      !isPlainObject(projection.thread) ||
-      projection.thread.id !== ref.threadId
-    ) {
-      current = undefined;
-      resetHistory();
-      render(null);
+    if (!isPlainObject(state) || state.status !== "live" || !isPlainObject(state.data)) {
+      hydrated = false;
       return;
     }
+    const data = state.data.value;
+    if (!isPlainObject(data) || !isPlainObject(data.thread) || data.thread.id !== ref.threadId)
+      return;
     const history = isPlainObject(state.history) ? state.history : null;
-    const truncated =
-      history?.hasMoreHistory === true || (Array.isArray(history?.gaps) && history.gaps.length > 0);
-    if (current?.deref() !== state) {
-      if (!store.update(projection, truncated)) return render(null);
-      current = new WeakRef(state);
-    }
-    if (!store.needsHistory || state.status !== "live") resetHistory();
-    if (store.needsHistory && state.status === "live" && !historyRead && source.readTurns) {
-      const request = new AbortController();
-      historyRead = request;
-      source
-        .readTurns(ref, request.signal)
-        .then((rows) => {
-          if (request.signal.aborted) return;
-          store.setHistory(olderTurnCounts(rows));
-          current = undefined;
-          update();
-        })
-        .catch(() => {
-          /* The visible rows stay marked partial when T3 cannot read older counts. */
-        });
-    }
-    render(store);
-    if (store.active && state.status === "live") schedule();
+    // Let the original RPC engine process all streaming updates between pages.
+    if (hydrated && cursor === history?.historyCursor) return;
+    hydrated = true;
+    cursor = history?.historyCursor;
+    const turnItems = rows(data.turnItems),
+      visibleTurnItems = rows(data.visibleTurnItems);
+    snapshot({
+      thread: data.thread,
+      updatedAt: wireTime(data.updatedAt),
+      providerThreads: rows(data.providerThreads),
+      providerTurns: rows(data.providerTurns),
+      turnItems,
+      visibleTurnItems,
+    });
+    if (requested || !source.readTurns) return;
+    const turns = store.threads.get(ref.threadId)?.turns;
+    const missing = (row: Row) =>
+      typeof row.providerTurnId === "string" && !turns?.get(row.providerTurnId)?.status;
+    if (
+      !history?.hasMoreHistory &&
+      !(Array.isArray(history?.gaps) && history.gaps.length) &&
+      !turnItems.some(missing) &&
+      !visibleTurnItems.some(missing)
+    )
+      return;
+    requested = true;
+    source
+      .readTurns(ref, signal)
+      .then((values) => {
+        if (signal.aborted) return;
+        const earlier = values
+          .filter(isPlainObject)
+          .filter((r) => typeof r.id === "string" && !turns?.get(r.id)?.status);
+        if (earlier.length)
+          snapshot({ thread: { id: ref.threadId }, providerTurns: earlier.map(wireRow) });
+      })
+      .catch(() => {
+        requested = false;
+      });
   }
-  function schedule() {
-    if (timer !== undefined || disposed) return;
-    timer = window.setTimeout(() => {
-      timer = undefined;
-      update();
-    }, sampleMs);
-  }
-  const unsubscribe = registry.subscribe(atom, schedule);
-  const dispose = () => {
-    disposed = true;
-    resetHistory();
-    window.clearTimeout(timer);
-    unsubscribe();
-    store.retainCurrentCurve();
-  };
+  const stop = registry.subscribe(atom, read);
   try {
-    update();
+    read();
   } catch (error) {
-    dispose();
+    controller.abort();
+    stop();
     throw error;
   }
-  return dispose;
+  return () => {
+    controller.abort();
+    stop();
+  };
+}
+
+export function installSnapshots(store: TpsStoreLike, signal: AbortSignal) {
+  const active = new Map<string, () => void>();
+  let source: Source | undefined;
+  const sync = () => {
+    if (!source || signal.aborted) return;
+    const keys = new Set(
+      Array.from(
+        document.querySelectorAll<HTMLElement>("[data-thread-find-key]"),
+        (el) => el.dataset.threadFindKey,
+      ),
+    );
+    for (const [key, stop] of active)
+      if (!keys.has(key)) {
+        stop();
+        active.delete(key);
+      }
+    for (const key of keys) {
+      if (!key || active.has(key)) continue;
+      const split = key.indexOf(":");
+      if (split < 1 || split === key.length - 1) continue;
+      const ref = { environmentId: key.slice(0, split), threadId: key.slice(split + 1) };
+      const stop = safeCall(() => observeSnapshots(source!, ref, store));
+      if (stop) active.set(key, stop);
+    }
+  };
+  signal.addEventListener("abort", () => {
+    active.forEach((stop) => stop());
+    active.clear();
+  });
+  loadTokenSource()
+    .then((api) => {
+      source = api;
+      sync();
+    })
+    .catch(() => {
+      /* The WebSocket reader also works on older clients. */
+    });
+  return sync;
 }

@@ -14,6 +14,59 @@ function makeMemoryStorage(): StorageLike {
 }
 
 describe("T3HUD Host", () => {
+  it("registers plugins, fans out RPC frames, and handles enable/disable lifecycle", () => {
+    const storage = makeMemoryStorage();
+    const host = createPluginHost({ storage, windowObj: null, documentObj: null });
+
+    const seenInbound: string[] = [];
+    const seenThreads: string[] = [];
+    let disposedCount = 0;
+
+    host.registerPlugin({
+      id: "sample",
+      name: "Sample Plugin",
+      description: "Test plugin",
+      setup(ctx) {
+        ctx.onRpcInbound((raw) => seenInbound.push(raw));
+        ctx.onThreadChange((id) => seenThreads.push(id));
+        return {
+          dispose() {
+            disposedCount += 1;
+          },
+        };
+      },
+    });
+
+    expect(host.listPlugins()).toHaveLength(1);
+    expect(host.listPlugins()[0].active).toBe(true);
+
+    host.emitOutbound(
+      JSON.stringify({
+        _tag: "Request",
+        id: "1",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "thread-xyz" },
+      }),
+    );
+    host.emitInbound('{"_tag":"Chunk","requestId":"1","values":[]}');
+
+    expect(seenThreads).toEqual(["thread-xyz"]);
+    expect(seenInbound).toHaveLength(1);
+    expect(host.getActiveThreadId()).toBe("thread-xyz");
+
+    host.setEnabled("sample", false);
+    expect(disposedCount).toBe(1);
+    expect(host.listPlugins()[0].active).toBe(false);
+
+    host.emitInbound('{"_tag":"Chunk","requestId":"1","values":[]}');
+    expect(seenInbound).toHaveLength(1);
+
+    host.setEnabled("sample", true);
+    expect(host.listPlugins()[0].active).toBe(true);
+    host.emitInbound('{"_tag":"Chunk","requestId":"1","values":[]}');
+    expect(seenInbound).toHaveLength(2);
+  });
+
   it("follows T3 Code <html lang> automatically and supports manual locale override", () => {
     const storage = makeMemoryStorage();
     const fakeDoc = { documentElement: { lang: "zh-CN" } };
@@ -100,5 +153,169 @@ describe("T3HUD Host", () => {
 
     host.setEnabled("beta", true);
     expect(host.listHudTabs().map((t) => t.id)).toEqual(["tab-a", "tab-b"]);
+  });
+
+  it("persists HUD display mode (thread-details/model-inline), migrates legacy modes, and notifies listeners", () => {
+    const storage = makeMemoryStorage();
+    const host = createPluginHost({ storage, windowObj: null, documentObj: null });
+    const modes: string[] = [];
+    const hudReasons: string[] = [];
+    host.onHudModeChange((mode) => modes.push(mode));
+    host.subscribeHud((reason) => hudReasons.push(reason));
+
+    expect(host.getHudMode()).toBe("thread-details");
+
+    host.setHudMode("floating");
+    host.setHudMode("sidebar");
+    expect(host.getHudMode()).toBe("thread-details");
+    expect(modes).toEqual([]);
+
+    host.setHudMode("model-inline");
+    expect(host.getHudMode()).toBe("model-inline");
+    expect(modes).toEqual(["model-inline"]);
+    expect(hudReasons).toContain("mode");
+
+    const host2 = createPluginHost({ storage, windowObj: null, documentObj: null });
+    expect(host2.getHudMode()).toBe("model-inline");
+
+    storage.setItem("t3code-plugin:hud:mode:v1", "sidebar");
+    const host3 = createPluginHost({ storage, windowObj: null, documentObj: null });
+    expect(host3.getHudMode()).toBe("thread-details");
+  });
+
+  it("pre-parses relevant inbound frames once and skips parsing irrelevant noise frames", () => {
+    const storage = makeMemoryStorage();
+    const host = createPluginHost({ storage, windowObj: null, documentObj: null });
+    const received: Array<{ raw: string; parsed: unknown }> = [];
+
+    host.registerPlugin({
+      id: "inspector",
+      name: "Inspector",
+      setup(ctx) {
+        ctx.onRpcInbound((raw, parsed) => received.push({ raw, parsed }));
+      },
+    });
+
+    host.emitInbound(
+      '{"_tag":"Chunk","requestId":"term-1","values":[{"kind":"terminal-output","data":"hello"}]}',
+    );
+    expect(received).toHaveLength(1);
+    expect(received[0].parsed).toBeNull();
+
+    host.emitInbound(
+      '{"_tag":"Chunk","requestId":"req-1","values":[{"kind":"text-delta","chunk":"hi"}]}',
+    );
+    expect(received).toHaveLength(2);
+    expect(Array.isArray(received[1].parsed)).toBe(true);
+
+    host.emitInbound(
+      '{"_tag":"Chunk","requestId":"req-1","values":[{"kind":"event","sequence":2,"event":{"type":"provider-thread.updated","payload":{"id":"pt-1","contextUsage":{"usedTokens":1200,"maxTokens":100000}}}}]}',
+    );
+    expect(received).toHaveLength(3);
+    expect(Array.isArray(received[2].parsed)).toBe(true);
+  });
+
+  it("locks activeThreadId to the URL main thread so side-chat subscribeThread does not hijack it", () => {
+    const mainId = "11111111-1111-4111-8111-111111111111";
+    const sideId = "22222222-2222-4222-8222-222222222222";
+    const storage = makeMemoryStorage();
+    const fakeWin = {
+      location: { protocol: "t3code:", pathname: `/threads/${mainId}` },
+      history: { pushState() {}, replaceState() {} },
+      addEventListener() {},
+    };
+    const host = createPluginHost({ storage, windowObj: fakeWin, documentObj: null });
+    host.syncActiveThreadFromLocation();
+
+    host.emitOutbound(
+      JSON.stringify({
+        _tag: "Request",
+        id: "1",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: mainId },
+      }),
+    );
+    expect(host.getActiveThreadId()).toBe(mainId);
+
+    host.emitOutbound(
+      JSON.stringify({
+        _tag: "Request",
+        id: "2",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: sideId },
+      }),
+    );
+    expect(host.getActiveThreadId()).toBe(mainId);
+  });
+
+  it("persists showTurnStats, defaults to true on absent/unrecognized values, notifies listeners, and auto-cleans plugin subscriptions", () => {
+    const storage = makeMemoryStorage();
+    const host = createPluginHost({ storage, windowObj: null, documentObj: null });
+    const seen: boolean[] = [];
+    const hudReasons: string[] = [];
+    const unsub = host.onShowTurnStatsChange((enabled) => seen.push(enabled));
+    host.subscribeHud((reason) => hudReasons.push(reason));
+
+    expect(host.getShowTurnStats()).toBe(true);
+
+    // Setting same value is a no-op
+    expect(host.setShowTurnStats(true)).toBe(true);
+    expect(seen).toEqual([]);
+    expect(hudReasons).toEqual([]);
+    expect(storage.getItem("t3code-plugin:turn-stats:v1")).toBeNull();
+
+    // Toggling off persists and notifies
+    expect(host.setShowTurnStats(false)).toBe(false);
+    expect(host.getShowTurnStats()).toBe(false);
+    expect(storage.getItem("t3code-plugin:turn-stats:v1")).toBe("false");
+    expect(seen).toEqual([false]);
+    expect(hudReasons).toEqual(["turn-stats"]);
+
+    // Fresh host restores persisted false
+    const host2 = createPluginHost({ storage, windowObj: null, documentObj: null });
+    expect(host2.getShowTurnStats()).toBe(false);
+
+    // "0" also disables; unrecognized values default to true
+    storage.setItem("t3code-plugin:turn-stats:v1", "0");
+    expect(
+      createPluginHost({ storage, windowObj: null, documentObj: null }).getShowTurnStats(),
+    ).toBe(false);
+
+    storage.setItem("t3code-plugin:turn-stats:v1", "1");
+    expect(
+      createPluginHost({ storage, windowObj: null, documentObj: null }).getShowTurnStats(),
+    ).toBe(true);
+
+    storage.setItem("t3code-plugin:turn-stats:v1", "unexpected");
+    expect(
+      createPluginHost({ storage, windowObj: null, documentObj: null }).getShowTurnStats(),
+    ).toBe(true);
+
+    // Unsubscribe stops direct notifications
+    unsub();
+    expect(host.setShowTurnStats(true)).toBe(true);
+    expect(seen).toEqual([false]);
+    expect(hudReasons).toEqual(["turn-stats", "turn-stats"]);
+
+    // Plugin subscription is auto-cleaned when plugin is disabled
+    const pluginSeen: boolean[] = [];
+    host.registerPlugin({
+      id: "turn-stats-watcher",
+      name: "Turn Stats Watcher",
+      setup(ctx) {
+        ctx.onShowTurnStatsChange((enabled) => pluginSeen.push(enabled));
+      },
+    });
+
+    host.setShowTurnStats(false);
+    expect(pluginSeen).toEqual([false]);
+
+    host.setEnabled("turn-stats-watcher", false);
+    host.setShowTurnStats(true);
+    expect(pluginSeen).toEqual([false]);
+
+    host.setEnabled("turn-stats-watcher", true);
+    host.setShowTurnStats(false);
+    expect(pluginSeen).toEqual([false, false]);
   });
 });

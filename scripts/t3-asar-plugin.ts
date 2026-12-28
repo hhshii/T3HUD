@@ -2,11 +2,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Plugin } from "vite-plus";
+import { build, type Plugin } from "vite-plus";
 
 type AsarFiles = Record<string, AsarNode>;
 type AsarNode = { files?: AsarFiles; size?: number; offset?: string; unpacked?: boolean };
-export type T3AsarPluginOptions = { distDir: string; forceClean?: boolean };
+export type T3AsarPluginOptions = { projectRoot: string; distDir: string; forceClean?: boolean };
+const CORE = [
+  ["src/core/plugin-host.ts", "plugin-host.js", "__T3PluginHostBundle"],
+  ["src/core/tps-engine.ts", "tps-engine.js", "__T3TpsEngineBundle"],
+] as const;
 const readAt = (fd: number, len: number, pos: number) => {
   const buf = Buffer.alloc(len);
   if (len > 0) fs.readSync(fd, buf, 0, len, pos);
@@ -117,34 +121,54 @@ export function nativeModules(distDir: string, html: string) {
 }
 
 export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
-  const { distDir, forceClean = false } = opts;
+  const { projectRoot, distDir, forceClean = false } = opts;
+  let t0 = 0;
+  let isWatch = false;
   return {
     name: "t3-code-custom-frontend",
     apply: "build",
+    configResolved: (c) => void (isWatch = Boolean(c.build.watch)),
     buildStart() {
+      t0 = Date.now();
       ensureBaseFrontendExtracted(distDir, forceClean || process.env.T3_CLEAN === "1");
+      if (isWatch)
+        for (const p of [...CORE.map(([s]) => s), "src/core/rpc.ts", "src/core/types.ts"])
+          this.addWatchFile(path.join(projectRoot, p));
     },
-    closeBundle() {
+    async closeBundle() {
+      const [coreDir, uiDir] = ["core", "ui"].map((d) => path.join(distDir, "t3-plugin", d));
+      fs.mkdirSync(coreDir, { recursive: true });
+      const base = { emptyOutDir: false, outDir: coreDir, minify: !isWatch, target: "es2022" };
+      for (const [src, out, name] of CORE) {
+        const entry = path.join(projectRoot, src);
+        const lib = { entry, formats: ["iife" as const], name, fileName: () => out };
+        await build({ configFile: false, logLevel: "silent", build: { ...base, lib } });
+      }
+      const [uiJs, uiCss] = ["js", "css"].map((ext) => path.join(uiDir, `t3-plugin-ui.${ext}`));
       const html = fs.readFileSync(path.join(distDir, ".index.base.html"), "utf8");
       const native = nativeModules(distDir, html);
-      if (!native) console.warn("[T3HUD] T3 thread data unavailable for this build.");
       const binding = native ? ` data-t3p-native='${JSON.stringify(native)}'` : "";
       const hash = crypto.createHash("sha256").update(binding);
-      for (const ext of ["js", "css"]) {
-        hash.update(fs.readFileSync(path.join(distDir, "t3-plugin", "ui", "t3-plugin-ui." + ext)));
-      }
-      const version = hash.digest("hex").slice(0, 10);
-      const prefix = "/t3-plugin/ui/t3-plugin-ui";
-      const tags = [
-        '    <link rel="stylesheet" href="' + prefix + ".css?v=" + version + '" />',
-        "    <script defer" + binding + ' src="' + prefix + ".js?v=" + version + '"></script>',
+      for (const f of [...CORE.map(([, out]) => path.join(coreDir, out)), uiJs, uiCss])
+        if (fs.existsSync(f)) hash.update(fs.readFileSync(f));
+      const v = `?v=${hash.digest("hex").slice(0, 10)}`;
+      const css = fs.existsSync(uiCss)
+        ? `    <link rel="stylesheet" href="/t3-plugin/ui/t3-plugin-ui.css${v}" />\n`
+        : "";
+      const block = [
+        "    <!-- T3HUD Host & Preact UI (built with Vite+ & TypeScript) -->",
+        ...CORE.map(([, out]) => `    <script src="/t3-plugin/core/${out}${v}"></script>`),
+        `${css}    <script defer${binding} src="/t3-plugin/ui/t3-plugin-ui.js${v}"></script>`,
       ].join("\n");
-      if (!html.includes("</head>")) throw new Error("T3 frontend has no head element");
-      fs.writeFileSync(
-        path.join(distDir, "index.html"),
-        html.replace("</head>", tags + "\n  </head>"),
-      );
-      console.log("[T3HUD] Built custom frontend in " + distDir);
+      const modRe = /([ \t]*<script\s+type="module"(?=[\s>]))/;
+      const patched = modRe.test(html)
+        ? html.replace(modRe, `${block}\n$1`)
+        : html.replace("</head>", `${block}\n  </head>`);
+      if (patched === html)
+        throw new Error('Could not find <script type="module"> or </head> in base index.html');
+      fs.writeFileSync(path.join(distDir, "index.html"), patched, "utf8");
+      const label = "[T3HUD] Built custom frontend (Vite+ · Preact · TypeScript)";
+      console.log(`${label} in ${Date.now() - t0}ms -> ${distDir}`);
     },
   };
 }

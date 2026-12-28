@@ -1,13 +1,23 @@
 import { h } from "preact";
 import { useLayoutEffect, useMemo, useReducer } from "preact/hooks";
-import { throttle } from "es-toolkit/function/throttle";
+import { throttle } from "./throttle.ts";
 
-type Props = { text: string; value: number; live?: boolean; template?: string };
+export function parseCompactNumber(text: string) {
+  const m = text.match(/(-?\d[\d,]*(?:\.\d+)?)\s*([km])?/i);
+  if (!m) return null;
+  const v = Number(m[1].replaceAll(",", ""));
+  const u = m[2]?.toLowerCase();
+  return Number.isFinite(v) ? v * (u === "m" ? 1_000_000 : u === "k" ? 1000 : 1) : null;
+}
+
+type Props = { text: string; value?: number; live?: boolean; template?: string };
 export function RollingNumber({ text, value, live, template }: Props) {
   const [st, set] = useReducer(
-    (old, next: { text: string; value: number }) => {
+    (old, next: { text: string; value: number | undefined }) => {
       if (old.text === next.text) return old;
-      return { ...next, prev: old.text, down: old.value > next.value };
+      const a = old.value ?? parseCompactNumber(old.text);
+      const b = next.value ?? parseCompactNumber(next.text);
+      return { ...next, prev: old.text, down: a !== null && b !== null && a > b };
     },
     { text, value, prev: "", down: false },
   );
@@ -26,10 +36,10 @@ export function RollingNumber({ text, value, live, template }: Props) {
       const old = prev.at(i - chars.length);
       if (ch === old) return ch;
       const style = { animationDelay: Math.min(3, chars.length - i - 1) * 18 + "ms" };
-      const slot = { key: i + ch, class: "t3p-digit", style };
-      return h("span", slot, h("span", { "data-prev": old }, ch));
+      const slot = { key: i + ch, class: "t3p-digit inline-grid overflow-clip", style };
+      return h("span", slot, h("span", { class: "relative", "data-prev": old }, ch));
     });
   const style = { "--d": st.down ? -1 : 1 };
-  const inner = h("span", { "aria-hidden": true }, body || st.text);
+  const inner = h("span", { "aria-hidden": true, class: "inline-flex" }, body || st.text);
   return [prefix, h("span", { class: "t3p-roll", style, "aria-label": st.text }, inner), suffix];
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { TpsStore, type Row, type TurnMetrics } from "../src/core/tps-engine.ts";
+import { TpsStore } from "../src/core/tps-engine.ts";
+import type { TurnMetrics } from "../src/core/types.ts";
 
 // Every scenario simulates a model that truly decodes at 100 tok/s, then checks what the HUD reports
 // both when the turn is watched live and when the finished turn is loaded from a snapshot.
@@ -16,6 +17,25 @@ const text = (from: number, to: number): Step => ({ kind: "text", from, to });
 const think = (from: number, to: number): Step => ({ kind: "reasoning", from, to });
 /** `from` is when the call is issued, i.e. after its arguments were written. */
 const tool = (from: number, to: number, args = 0): Step => ({ kind: "tool", from, to, args });
+
+function openStore() {
+  let now = T0;
+  const store = new TpsStore({ now: () => now });
+  store.handleOutboundMessage(
+    JSON.stringify({
+      _tag: "Request",
+      id: "1",
+      tag: "orchestration.subscribeThread",
+      payload: { threadId: "T" },
+    }),
+  );
+  const send = (sec: number, value: unknown) => {
+    now = T0 + sec * 1000;
+    store.handleInboundMessage(JSON.stringify({ _tag: "Chunk", requestId: "1", values: [value] }));
+    store.getThreadSummary("T"); // the UI reads continuously while a turn runs
+  };
+  return { store, send, turn: () => store.getThreadSummary("T").currentTurn! };
+}
 
 function simulate({ steps, end, output, reasoning = 0 }: Scenario) {
   const turnRow = (done: boolean) => ({
@@ -35,10 +55,14 @@ function simulate({ steps, end, output, reasoning = 0 }: Scenario) {
       },
     }),
   });
-  const changes: Array<[number, Row]> = [];
-  const items = steps.map((step, index) => {
+  const event = (type: string, payload: unknown) => ({
+    kind: "event",
+    event: { type, threadId: "T", payload },
+  });
+  const queue: Array<[number, unknown]> = [];
+  const items = steps.map((step, i) => {
     const item = {
-      id: "item-" + index,
+      id: `item-${i}`,
       providerTurnId: "turn",
       startedAt: iso(step.from),
       ...(step.kind === "tool"
@@ -46,53 +70,45 @@ function simulate({ steps, end, output, reasoning = 0 }: Scenario) {
         : { type: step.kind === "text" ? "assistant_message" : "reasoning", text: "" }),
     };
     const running = { ...item, status: "running", updatedAt: iso(step.from) };
-    changes.push([step.from, running]);
-    if (step.kind !== "tool") {
-      const ticks = Math.round((step.to - step.from) * 10);
-      for (let k = 1; k <= ticks; k++) {
-        const at = step.from + k / 10;
-        changes.push([at, { ...running, text: textOf((TRUE_TPS * k) / 10), updatedAt: iso(at) }]);
-      }
-    }
+    queue.push([step.from, event("turn-item.updated", running)]);
     const finished = {
       ...item,
-      ...(step.kind === "tool" ? {} : { text: textOf((step.to - step.from) * TRUE_TPS) }),
+      ...(step.kind !== "tool" && { text: textOf((step.to - step.from) * TRUE_TPS) }),
       status: "completed",
       completedAt: iso(step.to),
       updatedAt: iso(step.to),
     };
-    changes.push([step.to, finished]);
+    if (step.kind === "tool") queue.push([step.to, event("turn-item.updated", finished)]);
+    else {
+      const ticks = Math.round((step.to - step.from) * 10);
+      for (let k = 0; k < ticks; k++) {
+        const at = step.from + (k + 1) / 10;
+        const chunk = textOf(TRUE_TPS / 10);
+        const delta = { kind: "text-delta", target: "turn-item", id: item.id, chunk };
+        queue.push([at, { ...delta, offset: k * chunk.length, occurredAt: iso(at) }]);
+      }
+    }
     return finished;
   });
-  const store = new TpsStore("T");
-  const current = new Map<unknown, Row>();
-  const thread = { id: "T" };
-  const pending = turnRow(false);
-  for (const [at, item] of changes.sort((a, b) => a[0] - b[0])) {
-    current.set(item.id, item);
-    const now = T0 + at * 1000;
-    store.update(
-      { thread, providerTurns: [pending], turnItems: Array.from(current.values()) },
-      false,
-      now,
-    );
-    store.getThreadSummary(now);
-  }
-  const beforeEnd = store.getThreadSummary(T0 + end * 1000).currentTurn!;
-  const projection = { thread, providerTurns: [turnRow(true)], turnItems: items };
-  store.update(projection);
-  const reloaded = new TpsStore("T");
-  reloaded.update(projection);
-  return {
-    live: store.getThreadSummary().currentTurn!,
-    beforeEnd,
-    reloaded: reloaded.getThreadSummary().currentTurn!,
-  };
+
+  const live = openStore();
+  live.send(0, event("provider-turn.updated", turnRow(false)));
+  for (const [at, value] of queue.sort((a, b) => a[0] - b[0])) live.send(at, value);
+  const beforeEnd = live.turn();
+  live.send(end, event("provider-turn.updated", turnRow(true)));
+
+  const reloaded = openStore();
+  reloaded.send(end + 1, {
+    kind: "snapshot",
+    projection: { thread: { id: "T" }, providerTurns: [turnRow(true)], turnItems: items },
+  });
+  return { live: live.turn(), beforeEnd, reloaded: reloaded.turn(), store: live.store };
 }
 
 function expectAccurate(turns: TurnMetrics[], tolerance: number) {
   for (const turn of turns) {
     expect(Math.abs(turn.decodeTps - TRUE_TPS)).toBeLessThanOrEqual(TRUE_TPS * tolerance);
+    expect(turn.peakTps).toBeLessThanOrEqual(TRUE_TPS * 1.1);
   }
 }
 
@@ -126,6 +142,8 @@ describe("TPS accuracy against a known 100 tok/s model", () => {
     expect(r.live.outputTokens).toBe(1000);
     expect(r.live.decodeTokens).toBe(200);
     expect(r.live.isSpeedEstimated).toBe(false);
+    // The model leaderboard must use the same tokens as the per-turn speed
+    expect(r.store.getModelLeaderboard()[0].avgTps).toBeCloseTo(TRUE_TPS, 0);
   });
 
   // Each step: 1s wait, 5s writing 500 argument tokens, 1s execution

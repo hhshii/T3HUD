@@ -11,6 +11,7 @@ import th from "./locales/th.json";
 const dictionaries: Record<string, Record<string, string>> = { fr, de, es, pt, ru, tr, vi, th };
 
 const ENTRIES = {
+  title: "TPS|TPS|TPS|TPS|TPS",
   settings: "Settings|设置|設定|設定|설정",
   context: "Context indicator|上下文指示器|上下文指示器|コンテキスト表示|컨텍스트 표시",
   speed: "Show composer speed|输入框显示速度|輸入框顯示速度|入力欄の速度表示|입력창 속도 표시",

@@ -8,15 +8,8 @@ import {
   importPreferences,
   optionKeys,
   LOCALE_OPTIONS,
-  modes,
-  contextModes,
-  tokenDefaults,
-  tokenKeys,
-  tokenUnits,
-  type TokenOptions,
   type Appearance,
 } from "../core/preferences.ts";
-import { formatTps, formatTtft } from "../core/tps-engine.ts";
 import type { PluginContext, TranslatorFn } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
 
@@ -33,21 +26,15 @@ const groups = [
 type Props = { host: PluginContext; t: TranslatorFn<MessageKey> };
 type Setting = keyof Appearance;
 const beamOptions = new Set<Setting>(["beamSpeed", "intensity", "thickness", "halo"]);
-const tokenSwitches = {
-  speed: "speed",
-  stats: "turnStatsToggle",
-  trend: "trend",
-  chart: "chartToggle",
-} as const;
-
 export function Preferences({ host, t }: Props) {
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState<MessageKey>();
   const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const options = host.getOptions();
-  const tokens = host.getTokenOptions();
-  const models = host.speedHistory.models().slice(0, 4);
+  const tokens = { mode: host.getHudMode(), stats: host.getShowTurnStats() };
+  const tps = globalThis.__T3_TPS__;
+  const models = tps?.getLeaderboard().slice(0, 4) ?? [];
   const query = search.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(query);
   const label = (v: string) => (/^\d+$/.test(v) ? v : t(v as MessageKey));
@@ -60,31 +47,24 @@ export function Preferences({ host, t }: Props) {
     setNotice(undefined);
     host.setOptions(patch);
   }
-  function setTokens(patch: Partial<TokenOptions>) {
+  function setTokens(patch: Partial<typeof tokens>) {
     generation.current++;
     setNotice(undefined);
-    host.setTokenOptions(patch);
+    if (patch.mode !== undefined) host.setHudMode(patch.mode);
+    if (patch.stats !== undefined) host.setShowTurnStats(patch.stats);
   }
   const modeNames = {
-    both: t("modeBoth"),
-    "model-inline": t("modeModelInline"),
     "thread-details": t("modeThreadDetails"),
-    off: t("off"),
+    "model-inline": t("modeModelInline"),
   };
-  const unitNames = { compact: "K / M", full: t("exactCount"), chinese: t("chinese") };
   const showTokens = [
     t("tokenStats"),
     "TPS tok/s TTFT Token",
-    ...Object.values(tokenSwitches).map((key) => t(key)),
-    t("context"),
-    t("accent"),
-    ...contextModes.map((value) => t(value)),
+    t("turnStatsToggle"),
     t("modelHistory"),
     ...models.map((row) => row.model),
-    t("units"),
     t("displayMode"),
     ...Object.values(modeNames),
-    ...Object.values(unitNames),
   ].some(matches);
   function control(key: Setting) {
     const id = "t3p-" + key;
@@ -97,7 +77,7 @@ export function Preferences({ host, t }: Props) {
           type="checkbox"
           id={id}
           role="switch"
-          class="t3p-switch"
+          class="t3p-pref-switch"
           disabled={disabled}
           checked={value}
           onChange={(e) => change({ [key]: e.currentTarget.checked })}
@@ -257,8 +237,8 @@ export function Preferences({ host, t }: Props) {
             <button
               type="button"
               aria-label={t("reset") + " " + t("tokenStats")}
-              disabled={tokenKeys.every((key) => tokens[key] === tokenDefaults[key])}
-              onClick={() => setTokens(tokenDefaults)}
+              disabled={tokens.mode === "thread-details" && tokens.stats}
+              onClick={() => setTokens({ mode: "thread-details", stats: true })}
             >
               {t("reset")}
             </button>
@@ -268,9 +248,9 @@ export function Preferences({ host, t }: Props) {
             <select
               id="t3p-mode"
               value={tokens.mode}
-              onChange={(e) => setTokens({ mode: e.currentTarget.value as TokenOptions["mode"] })}
+              onChange={(e) => setTokens({ mode: e.currentTarget.value as typeof tokens.mode })}
             >
-              {modes.map((mode) => (
+              {(["thread-details", "model-inline"] as const).map((mode) => (
                 <option key={mode} value={mode}>
                   {modeNames[mode]}
                 </option>
@@ -278,73 +258,24 @@ export function Preferences({ host, t }: Props) {
             </select>
           </div>
           <div class="t3p-row">
-            <label for="t3p-context">{t("context")}</label>
-            <select
-              id="t3p-context"
-              value={tokens.context}
-              onChange={(e) =>
-                setTokens({ context: e.currentTarget.value as TokenOptions["context"] })
-              }
-            >
-              {contextModes.map((mode) => (
-                <option key={mode} value={mode}>
-                  {t(mode)}
-                </option>
-              ))}
-            </select>
-          </div>
-          {(Object.keys(tokenSwitches) as (keyof typeof tokenSwitches)[]).map((key) => (
-            <div class="t3p-row" key={key}>
-              <label for={"t3p-" + key}>{t(tokenSwitches[key])}</label>
-              <input
-                type="checkbox"
-                id={"t3p-" + key}
-                class="t3p-switch"
-                role="switch"
-                checked={tokens[key]}
-                onChange={(e) => setTokens({ [key]: e.currentTarget.checked })}
-              />
-            </div>
-          ))}
-          <div class="t3p-row">
-            <label for="t3p-accent">{t("accent")}</label>
-            <button
-              type="button"
-              disabled={tokens.accent === tokenDefaults.accent}
-              aria-label={t("reset") + " " + t("accent")}
-              onClick={() => setTokens({ accent: tokenDefaults.accent })}
-            >
-              {t("reset")}
-            </button>
+            <label for="t3p-stats">{t("turnStatsToggle")}</label>
             <input
-              type="color"
-              id="t3p-accent"
-              value={tokens.accent}
-              onInput={(event) => setTokens({ accent: event.currentTarget.value })}
+              type="checkbox"
+              id="t3p-stats"
+              class="t3p-pref-switch"
+              role="switch"
+              checked={tokens.stats}
+              onChange={(event) => setTokens({ stats: event.currentTarget.checked })}
             />
           </div>
-          <div class="t3p-row">
-            <label for="t3p-units">{t("units")}</label>
-            <select
-              id="t3p-units"
-              value={tokens.units}
-              onChange={(e) => setTokens({ units: e.currentTarget.value as TokenOptions["units"] })}
-            >
-              {tokenUnits.map((unit) => (
-                <option key={unit} value={unit}>
-                  {unitNames[unit]}
-                </option>
-              ))}
-            </select>
-          </div>
-          {models.length > 0 && (
+          {tps && models.length > 0 && (
             <div class="t3p-history">
               <header>
                 <h2>{t("modelHistory")}</h2>
                 <button
                   type="button"
                   onClick={() => {
-                    host.speedHistory.clear();
+                    tps.store.clearHistory();
                     host.requestHudRender();
                   }}
                 >
@@ -358,10 +289,10 @@ export function Preferences({ host, t }: Props) {
                     <small>
                       {avgTtftMs === null
                         ? t("sessionTurns", { turns })
-                        : t("turnsMeta", { turns, ttft: formatTtft(avgTtftMs) })}
+                        : t("turnsMeta", { turns, ttft: tps.engine.formatTtft(avgTtftMs) })}
                     </small>
                   </span>
-                  <strong>{formatTps(avgTps)} tok/s</strong>
+                  <strong>{tps.engine.formatTps(avgTps)} tok/s</strong>
                 </div>
               ))}
             </div>

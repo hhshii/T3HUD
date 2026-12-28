@@ -1,4 +1,4 @@
-import { isPlainObject, safeCall } from "./common.ts";
+import { isPlainObject, safeCall } from "./rpc.ts";
 import type { PluginHost, StorageLike } from "./types.ts";
 
 export const LOCALE_OPTIONS = {
@@ -116,95 +116,6 @@ export const presets = {
 
 export const appearanceStorage = "t3hud:styles:v2";
 const legacyKey = "t3code-plugin:options:v1";
-const tokenStorage = "t3hud:token-settings:v1";
-export const modes = ["both", "model-inline", "thread-details", "off"] as const;
-export const tokenUnits = ["compact", "full", "chinese"] as const;
-export const contextModes = ["standard", "muted", "icon", "off"] as const;
-export type TokenOptions = {
-  mode: (typeof modes)[number];
-  stats: boolean;
-  units: (typeof tokenUnits)[number];
-  speed: boolean;
-  context: (typeof contextModes)[number];
-  chart: boolean;
-  accent: string;
-  trend: boolean;
-};
-export const tokenDefaults: TokenOptions = {
-  mode: "both",
-  stats: true,
-  units: "compact",
-  speed: true,
-  context: "standard",
-  chart: true,
-  accent: "#10b981",
-  trend: true,
-};
-export const tokenKeys = Object.keys(tokenDefaults) as (keyof TokenOptions)[];
-
-const isAccent = (v: unknown): v is string => typeof v === "string" && /^#[a-f0-9]{6}$/i.test(v);
-
-function parseTokens(raw: unknown, fallback = tokenDefaults) {
-  if (!isPlainObject(raw)) throw new Error("Invalid token settings");
-  const {
-    mode,
-    stats,
-    units,
-    speed = tokenDefaults.speed,
-    context = tokenDefaults.context,
-    chart = fallback.chart,
-    accent = fallback.accent,
-    trend = tokenDefaults.trend,
-  } = raw;
-  if (
-    typeof stats !== "boolean" ||
-    typeof speed !== "boolean" ||
-    typeof chart !== "boolean" ||
-    !isAccent(accent) ||
-    typeof trend !== "boolean" ||
-    !contextModes.some((value) => value === context) ||
-    !modes.some((m) => m === mode) ||
-    !tokenUnits.some((unit) => unit === units)
-  )
-    throw new Error("Invalid token settings");
-  return { mode, stats, units, speed, context, chart, accent, trend } as TokenOptions;
-}
-
-export function createTokenOptions(storage: StorageLike | null | undefined, notify: () => void) {
-  const saved = safeCall(() => {
-    const legacyChart = storage?.getItem("t3code-plugin:chart:v1");
-    const chart =
-      legacyChart == null ? tokenDefaults.chart : !/^(false|0)$/i.test(legacyChart.trim());
-    const oldAccent = storage?.getItem("t3code-plugin:accent:v1");
-    const accent = isAccent(oldAccent) ? oldAccent : tokenDefaults.accent;
-    const raw = storage?.getItem(tokenStorage);
-    if (raw) return parseTokens(JSON.parse(raw), { ...tokenDefaults, chart, accent });
-    const old = JSON.parse(storage?.getItem(legacyKey) ?? "{}");
-    const mode = storage?.getItem("t3code-plugin:hud:mode:v1");
-    const stats = storage?.getItem("t3code-plugin:turn-stats:v1");
-    return {
-      mode: modes.find((m) => m === mode) ?? tokenDefaults.mode,
-      stats: !/^(false|0)$/i.test(stats ?? ""),
-      units: tokenUnits.find((u) => u === old?.units) ?? tokenDefaults.units,
-      context: contextModes.find((value) => value === old?.context) ?? tokenDefaults.context,
-      speed: old?.speed !== false,
-      trend: old?.trend !== false,
-      chart,
-      accent,
-    };
-  });
-  let options = saved ?? tokenDefaults;
-  return {
-    getTokenOptions: () => options,
-    setTokenOptions(patch: Partial<TokenOptions>) {
-      const next = parseTokens({ ...options, ...patch });
-      if (tokenKeys.every((key) => next[key] === options[key])) return;
-      options = next;
-      safeCall(() => storage?.setItem(tokenStorage, JSON.stringify(options)));
-      notify();
-    },
-  };
-}
 export const optionKeys = Object.keys(defaults) as (keyof Appearance)[];
 
 function valid(name: keyof Appearance, value: unknown) {
@@ -265,20 +176,31 @@ export function importPreferences(host: PluginHost, source: string) {
     throw new Error("Unknown settings format");
   const prefs = data.preferences;
   const options = parseAppearance(prefs, true);
-  // The first export format kept the HUD controls alongside appearance.
-  let tokens: TokenOptions | undefined;
-  if (data.tokens !== undefined) tokens = parseTokens(data.tokens);
-  else if (data.t3hud === 1 && tokenKeys.some((key) => Object.hasOwn(prefs, key)))
-    tokens = parseTokens({ ...host.getTokenOptions(), ...prefs });
+  const hud = data.tokens === undefined ? (data.t3hud === 1 ? prefs : {}) : data.tokens;
+  if (
+    !isPlainObject(hud) ||
+    (hud.stats !== undefined && typeof hud.stats !== "boolean") ||
+    (hud.mode !== undefined &&
+      (typeof hud.mode !== "string" ||
+        !["thread-details", "model-inline", "both", "off"].includes(hud.mode)))
+  )
+    throw new Error("Invalid HUD settings");
   const locale = prefs.locale;
   if (
     locale !== undefined &&
     (typeof locale !== "string" || (locale !== "auto" && !Object.hasOwn(LOCALE_OPTIONS, locale)))
   )
     throw new Error("Unsupported language");
-  if (!Object.keys(options).length && locale === undefined && !tokens)
+  if (
+    !Object.keys(options).length &&
+    locale === undefined &&
+    hud.stats === undefined &&
+    hud.mode === undefined
+  )
     throw new Error("No appearance settings");
   host.setOptions(options);
-  if (tokens) host.setTokenOptions(tokens);
+  if (typeof hud.mode === "string")
+    host.setHudMode(hud.mode === "model-inline" ? "model-inline" : "thread-details");
+  if (typeof hud.stats === "boolean") host.setShowTurnStats(hud.stats);
   if (typeof locale === "string") host.setLocalePreference(locale);
 }
