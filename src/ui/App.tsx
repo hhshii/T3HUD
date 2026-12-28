@@ -1,5 +1,5 @@
 import { h, render } from "preact";
-import { isGenerating } from "../core/activity.ts";
+import { isSessionRunning } from "../core/activity.ts";
 import type * as T from "../core/types.ts";
 import type { NativeData } from "../core/native-types.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
@@ -98,7 +98,7 @@ export function installHud(
   function paintComposer(glow: HTMLElement, target: Element) {
     const main = host.isDraft() ? null : host.getActiveThreadId() || store.activeThreadId;
     const id = resolveSurfaceThreadId(target, main);
-    if (host.getGlow() && id && isGenerating(native, store, id)) {
+    if (host.getGlow() && id && isSessionRunning(native, store, id)) {
       if (glow.parentElement !== target) target.append(glow);
     } else if (glow.parentElement) glow.remove();
   }
@@ -174,6 +174,7 @@ export function installHud(
           glow = document.createElement("span");
           glow.className = "t3p-composer-glow";
           glow.setAttribute("aria-hidden", "true");
+          glow.append(document.createElement("span"));
           composers.set(target, glow);
         }
         paintComposer(glow, target);

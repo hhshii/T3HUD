@@ -13,7 +13,7 @@ const K_EN = "t3code-plugin:enabled:v1",
   UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
   outbound = /subscribeThread|getThreadProjection|"Interrupt"/,
   inbound =
-    /"(?:Exit|text-delta|snapshot|compactSnapshot|providerStatuses|providerStatusDeltas|usageLimitSourcesUpdated|(?:provider-turn|provider-thread|turn-item|project|subagent|message|run)\.updated|thread\.(?:updated|created|patched|deleted|metadata-updated|model-selection-updated|provider-switched)|providerThreads|providerTurns|turnItems|visibleTurnItems)"/;
+    /"(?:Exit|text-delta|snapshot|compactSnapshot|providerStatuses|providerStatusDeltas|usageLimitSourcesUpdated|run\.created|(?:provider-turn|provider-thread|turn-item|project|subagent|message|run)\.updated|thread\.(?:updated|created|patched|deleted|metadata-updated|model-selection-updated|provider-switched)|providerThreads|providerTurns|turnItems|visibleTurnItems)"/;
 type Ev = Partial<Pick<EventTarget, "addEventListener" | "removeEventListener">>;
 type HudEntry = T.HudRegistrationDef;
 type Rec = T.PluginRecord;
@@ -94,7 +94,7 @@ export function createPluginHost({
   const mode = setting<T.HudMode>(K_MODE, "mode", initialMode),
     stats = setting<boolean>(K_STATS, "turn-stats", !/^(false|0)$/i.test(read(K_STATS) ?? "")),
     compact = setting<boolean>(K_COMPACT, "appearance", read(K_COMPACT) === "true"),
-    glow = setting<boolean>(K_GLOW, "appearance", read(K_GLOW) === "true"),
+    glow = setting<boolean>(K_GLOW, "appearance", !/^(false|0)$/i.test(read(K_GLOW) ?? "")),
     chart = setting<boolean>(K_CHART, "content", read(K_CHART) !== "false"),
     limits = setting<boolean>(K_LIMITS, "content", read(K_LIMITS) !== "false"),
     accent = setting<string>(K_ACCENT, "appearance", accentColor(read(K_ACCENT))),

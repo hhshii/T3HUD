@@ -3,6 +3,7 @@ import {
   activityIndex,
   filterActivity,
   inspectActivity,
+  isSessionRunning,
   watchActivity,
   elapsed,
   toolActivity,
@@ -76,6 +77,42 @@ function setup() {
 }
 
 describe("loaded T3 activity", () => {
+  it("keeps a run active between provider turns and during tool calls without TPS", () => {
+    const { store, event, snapshot } = setup();
+    const fallback = { threads: [], environments: [] };
+    const lit = () => isSessionRunning(fallback, store, "one");
+    const run = { id: "run", threadId: "one" };
+    event("run.created", { ...run, status: "preparing" });
+    expect(lit()).toBe(true);
+    event("provider-turn.updated", turn);
+    event("run.updated", { ...run, status: "waiting" });
+    event("provider-turn.updated", { ...turn, status: "completed" });
+    expect(store.hasActiveTurn("one")).toBe(false);
+    expect(lit()).toBe(true);
+    event("run.updated", { ...run, status: "completed" });
+    expect(lit()).toBe(false);
+    snapshot({
+      runs: [
+        { ...run, status: "running" },
+        { id: "next", status: "queued" },
+      ],
+    });
+    expect(lit()).toBe(true);
+    event("provider-turn.updated", { ...turn, id: "stopping" });
+    event("turn-item.updated", { ...tool, id: "unfinished", providerTurnId: "stopping" });
+    event("run.updated", { ...run, status: "interrupted" });
+    expect(lit()).toBe(false);
+    const item = { ...tool, id: "call", providerTurnId: "next-turn" };
+    event("turn-item.updated", item);
+    expect(lit()).toBe(true);
+    event("turn-item.updated", { ...item, status: "completed", completedAt: at(4) });
+    expect(lit()).toBe(false);
+    event("turn-item.updated", { ...item, id: "lost-call" });
+    expect(lit()).toBe(true);
+    snapshot({ runs: [], turnItems: [] });
+    expect(lit()).toBe(false);
+  });
+
   it("marks all subscriptions on a disconnected socket as snapshots", () => {
     const { host, read } = setup();
     class Socket extends EventTarget {

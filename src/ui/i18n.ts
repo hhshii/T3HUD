@@ -8,7 +8,7 @@ const ENTRIES = {
   activity: "Agents|Agent 监控|Agent 監控|エージェント|에이전트",
   sessions: "Sessions|会话工具|對話工具|セッション|세션",
   compact: "Compact HUD|紧凑布局|緊湊佈局|コンパクト表示|간결한 레이아웃",
-  glow: "Composer glow while generating|生成时显示输入框流光|生成時顯示輸入框流光|生成中に入力欄の枠を光らせる|생성 중 입력창 테두리 발광",
+  glow: "Composer glow while the session runs|会话运行时显示输入框流光|對話執行時顯示輸入框流光|セッション実行中に入力欄の枠を光らせる|세션 실행 중 입력창 테두리 발광",
   accent:
     "Chart and composer accent|曲线与输入框流光颜色|曲線與輸入框流光顏色|グラフと入力欄の光の色|그래프 및 입력창 발광 색상",
   reset: "Reset|重置|重設|リセット|초기화",

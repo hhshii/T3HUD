@@ -1,6 +1,6 @@
 import { throttle } from "es-toolkit/function/throttle";
 import { channel, isPlainObject, rpcValues, threadRequest, timestamp as stamp } from "./rpc.ts";
-import type { NativeData } from "./native-types.ts";
+import type { NativeData, NativeThread } from "./native-types.ts";
 import type { PluginContext, RpcMessage, TpsStoreLike } from "./types.ts";
 
 const states = [
@@ -138,7 +138,7 @@ export function readActivity(store: TpsStoreLike) {
       (a, b) => Number(active(b.status)) - Number(active(a.status)) || b.updated - a.updated,
     );
     const activeAgents = agents.filter((a) => active(a.status)).length;
-    const busy = subscribed && (thread.active.size > 0 || activeAgents > 0);
+    const busy = subscribed && (thread.busy || activeAgents > 0);
     // The HUD's currentTurn can fall back to an older, faster turn or stored history.
     const summary = store.getThreadSummary(id);
     const latest = summary.currentTurn?.isRunning
@@ -182,29 +182,31 @@ export function readActivity(store: TpsStoreLike) {
 export const activityFilters = ["all", "running", "attention", "queued", "disconnected"] as const;
 export type ActivityFilter = (typeof activityFilters)[number];
 
-// The shell can start a run before a provider turn exists. Background jobs alone
-// don't indicate that the composer is waiting for a response.
-export function isGenerating(
+function runningWork(thread: NativeThread) {
+  return (
+    (thread.status !== "queued" && thread.busy) ||
+    thread.activeAgents > 0 ||
+    thread.backgroundTasks > 0
+  );
+}
+
+export function isSessionRunning(
   native: Pick<NativeData, "threads" | "environments">,
   store: TpsStoreLike,
   id: string,
 ) {
   const matches = native.threads.filter((row) => row.id === id);
-  if (matches.length !== 1) return store.hasActiveTurn(id);
+  const observed = store.threads.get(id)?.busy ?? false;
+  if (matches.length !== 1) return observed;
   const [thread] = matches;
   if (
     thread.archived ||
-    thread.attention ||
-    thread.status === "queued" ||
-    thread.status === "rolled_back" ||
     thread.status === "disconnected" ||
     !native.environments.some((env) => env.id === thread.environmentId && env.connected)
   )
     return false;
-  // A terminal run event can arrive before the provider's final turn update.
-  const state = stateOf(thread.status);
-  if (state && state !== "idle") return state === "pending" || state === "running";
-  return thread.busy || store.hasActiveTurn(id);
+  // An idle shell can lag the first RPC. A terminal status supersedes cached turns.
+  return runningWork(thread) || (thread.status === "idle" && observed);
 }
 
 const rowState = (status: string) => {
@@ -229,9 +231,7 @@ export function activityIndex(native: Pick<NativeData, "threads" | "environments
       const disconnected = env?.connected === false || thread.status === "disconnected";
       const queued = !disconnected && thread.status === "queued";
       const attention = !disconnected && thread.attention;
-      const running =
-        !disconnected &&
-        ((!queued && thread.busy) || thread.activeAgents > 0 || thread.backgroundTasks > 0);
+      const running = !disconnected && runningWork(thread);
       return {
         ...thread,
         title: thread.title || thread.id,

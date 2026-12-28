@@ -1,6 +1,16 @@
 import type { RpcMessage } from "./types.ts";
 
 export type PlainObject = RpcMessage;
+export function isActiveRun(status: unknown) {
+  return (
+    status === "preparing" ||
+    status === "starting" ||
+    status === "pending" ||
+    status === "running" ||
+    status === "waiting"
+  );
+}
+
 export const isPlainObject = (v: unknown): v is PlainObject =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 

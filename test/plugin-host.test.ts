@@ -18,6 +18,9 @@ describe("T3HUD Host", () => {
     const storage = makeMemoryStorage();
     const options = { storage, windowObj: null, documentObj: null };
     const host = createPluginHost(options);
+    expect(host.getGlow()).toBe(true);
+    host.setGlow(false);
+    expect(createPluginHost(options).getGlow()).toBe(false);
     host.setCompact(true);
     host.setGlow(true);
     host.setAccent("#4361ee");

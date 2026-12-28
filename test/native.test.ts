@@ -3,7 +3,7 @@ import { createPluginHost } from "../src/core/plugin-host.ts";
 import { createNativeData, readSessionId, shellThreads } from "../src/core/native.ts";
 import { TpsStore } from "../src/core/tps-engine.ts";
 import { loadUsageHistory, localUsageCsv, turnUsage } from "../src/core/usage.ts";
-import { inspectActivity, isGenerating } from "../src/core/activity.ts";
+import { inspectActivity, isSessionRunning } from "../src/core/activity.ts";
 import { parseThreadIdAttr } from "../src/ui/SessionContextMenu.tsx";
 import { openSettings, toolTab } from "../src/ui/settings-navigation.ts";
 import type { NativeData } from "../src/core/native-types.ts";
@@ -53,7 +53,7 @@ const shell = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("T3 native data", () => {
-  it("tracks each composer's generation before the first token and through interruptions", () => {
+  it("keeps the composer lit across run phases, tool waits and background work", () => {
     const store = new TpsStore();
     const env = { id: environment, label: "Test", connected: true, providers: [], sources: [] };
     const data = {
@@ -61,26 +61,36 @@ describe("T3 native data", () => {
       threads: shellThreads(environment, {
         threads: [
           { ...thread, activityRunStatus: "starting" },
-          { id: "side", pendingBackgroundTasks: [{ kind: "subagent" }] },
+          { id: "side" },
+          { id: "tools", activityRunStatus: "waiting", blockedOnThreadWait: true },
+          { id: "agent", status: "completed", runningSubagentCount: 1 },
+          { id: "background", pendingBackgroundTasks: [{ kind: "command" }] },
+          { id: "queue", status: "queued" },
         ],
       }),
     };
-    expect(isGenerating(data, store, threadId)).toBe(true);
-    expect(isGenerating(data, store, "side")).toBe(false);
+    const lit = (id: string) => isSessionRunning(data, store, id);
+    expect(lit(threadId)).toBe(true);
+    expect(lit("tools")).toBe(true);
+    expect(lit("agent")).toBe(true);
+    expect(lit("background")).toBe(true);
+    expect(lit("queue")).toBe(false);
+    expect(lit("side")).toBe(false);
     const side = (status: string) =>
       store.hydrateProjection({ thread: { id: "side" }, providerTurns: [{ id: "turn", status }] });
     side("running");
-    expect(isGenerating(data, store, "side")).toBe(true);
+    expect(lit("side")).toBe(true);
     data.threads[0].attention = true;
-    expect(isGenerating(data, store, threadId)).toBe(false);
+    expect(lit(threadId)).toBe(true);
     env.connected = false;
-    expect(isGenerating(data, store, "side")).toBe(false);
+    expect(lit("side")).toBe(false);
+    expect(lit("agent")).toBe(false);
     env.connected = true;
     data.threads[1].status = "completed";
-    expect(isGenerating(data, store, "side")).toBe(false);
+    expect(lit("side")).toBe(false);
     data.threads[1].status = "idle";
     side("interrupted");
-    expect(isGenerating(data, store, "side")).toBe(false);
+    expect(lit("side")).toBe(false);
   });
 
   it("resolves the active provider's session ID on demand and ends the read", async () => {

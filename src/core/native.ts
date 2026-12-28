@@ -1,4 +1,4 @@
-import { channel, isPlainObject, timestamp as time } from "./rpc.ts";
+import { channel, isActiveRun, isPlainObject, timestamp as time } from "./rpc.ts";
 import type { NativeData, NativeEnvironment, NativeThread } from "./native-types.ts";
 import type { PluginContext, RpcMessage, TpsStoreLike } from "./types.ts";
 import { router } from "../ui/settings-navigation.ts";
@@ -118,7 +118,7 @@ export function shellThreads(
           (!!pending && pending.kind !== "auth_refresh") ||
           !!row.blockedOnThreadWait ||
           !!row.handoffBlocked,
-        busy: ["preparing", "starting", "running", "waiting"].includes(status) || !!row.activeRunId,
+        busy: isActiveRun(status) || !!row.activeRunId,
         activeAgents:
           typeof row.runningSubagentCount === "number" ? row.runningSubagentCount : agents,
         backgroundTasks: background.length,

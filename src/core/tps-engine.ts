@@ -636,6 +636,8 @@ class Thread {
   turns = new Map<string, Turn>();
   messages = new Map<string, Item>();
   active = new Set<Turn>();
+  private activeRuns = new Set<string>();
+  private fallbackWork = new Set<Turn | Item>();
   changed = new Set<Turn>();
   lastTurn: Turn | null = null;
   toolCount = 0;
@@ -647,6 +649,23 @@ class Thread {
   view: ReturnType<Thread["layout"]> | null = null;
   constructor(id: string) {
     this.id = id;
+  }
+  replaceRuns(runs: unknown[]) {
+    this.activeRuns.clear();
+    this.fallbackWork.clear();
+    eachRow(runs, (row) => this.updateRun(row));
+  }
+  // One run can span several provider turns with tools executing between them.
+  updateRun(row: rpc.PlainObject) {
+    const id = str(row.id);
+    if (!id || !row.status) return;
+    if (rpc.isActiveRun(row.status)) {
+      this.activeRuns.add(id);
+      this.fallbackWork.clear();
+    } else this.activeRuns.delete(id);
+  }
+  get busy() {
+    return this.activeRuns.size > 0 || this.fallbackWork.size > 0;
   }
   get current() {
     let latest: Turn | undefined;
@@ -733,6 +752,8 @@ class Thread {
     if (!id) return;
     const t = this.turn(id, now);
     const was = this.active.has(t);
+    if (!t.status && this.fallbackWork.size)
+      for (const item of t.items) this.fallbackWork.delete(item);
     const ord = num(r.ordinal) ?? t.ordinal;
     if (!was && t.status) this.changed.add(t);
     if (!was || ord !== t.ordinal) this.view = null;
@@ -750,6 +771,11 @@ class Thread {
     if (r.nativeThreadRef) this.updateProvider(r, now, snap, t);
     if (!t.promptDropped && running(t.status)) this.active.add(t);
     else this.active.delete(t);
+    // Only infer activity from turns and tools without a run. Cancellation can
+    // end a run before the provider sends a final turn or tool event.
+    if (!this.activeRuns.size && !t.promptDropped && rpc.isActiveRun(t.status))
+      this.fallbackWork.add(t);
+    else this.fallbackWork.delete(t);
     t.usage = obj(r.turnTokenUsage) ?? t.usage;
     const u = obj(r.tokenUsage);
     const at = ts(u?.updatedAt);
@@ -831,6 +857,15 @@ class Thread {
       ? this.turn(tid, now)
       : (it.owner ?? (act && (start ?? now) >= act.startedAt ? act : undefined));
     if (turn) this.bind(it, turn);
+    if (
+      !this.activeRuns.size &&
+      !turn?.status &&
+      it.isTool &&
+      ACTIVE.has(it.status) &&
+      it.completedAt === null
+    )
+      this.fallbackWork.add(it);
+    else this.fallbackWork.delete(it);
     this.toolCount += Number(it.isTool && !turn?.promptDropped) - Number(counted);
     const at = it.updatedAt ?? it.completedAt ?? start ?? now;
     const after = num(r.afterTokenCount);
@@ -1059,6 +1094,7 @@ export class TpsStore {
     thread.updated = ts(projection.updatedAt) ?? now;
     const meta = obj(projection.thread);
     if (meta) thread.metadata(meta);
+    if (Array.isArray(projection.runs)) thread.replaceRuns(projection.runs);
     eachRow(projection.providerThreads, (r) => thread.updateProvider(r, now, true));
     eachRow(projection.providerTurns, (r) => thread.updateTurn(r, now, true));
     eachRow(projection.turnItems, (r) => thread.updateItem(r, now, true));
@@ -1087,7 +1123,11 @@ export class TpsStore {
       for (const v of rpcValues(msg)) {
         if (!isObj(v)) continue;
         if (v.ids) decodeCompactIds(v);
-        const direct = exit && (Array.isArray(v.providerTurns) || Array.isArray(v.providerThreads));
+        const direct =
+          exit &&
+          (Array.isArray(v.providerTurns) ||
+            Array.isArray(v.providerThreads) ||
+            Array.isArray(v.runs));
         const proj = obj(v.projection) ?? (direct ? v : null);
         const meta = obj(proj?.thread),
           ev = obj(v.event),
@@ -1105,7 +1145,8 @@ export class TpsStore {
         } else if (row && ev) {
           t.updated = ts(ev.occurredAt) ?? now;
           const type = ev.type;
-          if (type === "provider-turn.updated") t.updateTurn(row, now);
+          if (type === "run.created" || type === "run.updated") t.updateRun(row);
+          else if (type === "provider-turn.updated") t.updateTurn(row, now);
           else if (type === "turn-item.updated") t.updateItem(row, now);
           else if (type === "provider-thread.updated") t.updateProvider(row, now);
           else if (typeof type === "string" && THREAD_EVENTS.has(type)) t.metadata(row);

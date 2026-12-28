@@ -28,7 +28,7 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 
 Open **Settings → T3HUD**, press `Option+T` (`Alt+T`), or search for `T3HUD` in T3 Code settings.
 
-- **Preferences.** Change placement, reply stats, speed chart, limits, language, compact layout and accent color. Enable **Composer glow while generating** to animate the border of each active chat input independently in all three HUD modes. Changes apply immediately. View or clear model speed history here.
+- **Preferences.** Change placement, reply stats, speed chart, limits, language, compact layout and accent color. **Composer glow while the session runs** is on by default. Each chat input glows independently throughout a run, including tool calls and waits, in all three HUD modes. Changes apply immediately. View or clear model speed history here.
 - **Usage & limits.** Select an environment and view today, this week (starting Monday), the last 7 days or the last 30 days. Explore daily charts, model and provider totals, cache reads and writes, costs and CSV exports. Estimates and partial pricing are marked. If T3 requests usage file access, open T3 Usage and refresh after granting it.
 - **Local HUD history.** Group visited turns and recent history by project or model. Load recent turns from the selected environment, cancel while loading or export the results to CSV. Coverage depends on T3’s history window. Provider costs and local usage have separate totals.
 - **Limits.** Switch between used and remaining quota, inspect reset times and refresh session, five-hour, weekly, monthly and model-specific windows where supported.
