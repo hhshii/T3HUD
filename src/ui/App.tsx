@@ -43,6 +43,21 @@ const visible = (el: Element) =>
   el.isConnected &&
   !el.closest('[hidden],[aria-hidden="true"]') &&
   el.checkVisibility({ visibilityProperty: true });
+
+function createComposerGlow() {
+  const glow = document.createElement("span");
+  glow.className = "t3p-composer-glow";
+  glow.setAttribute("aria-hidden", "true");
+  const beam = document.createElement("span");
+  beam.className = "t3p-beam";
+  for (let edge = 0; edge < 4; edge++) beam.append(document.createElement("span"));
+  const halo = document.createElement("span");
+  halo.className = "t3p-beam-halo";
+  halo.append(beam.cloneNode(true));
+  glow.append(halo, beam);
+  return glow;
+}
+
 function content(el: Element) {
   const box = el.querySelector(
     '[data-slot="scroll-area-viewport"],[data-base-ui-scroll-area-viewport],[data-scroll-area-viewport]',
@@ -98,13 +113,25 @@ export function installHud(
   function paintComposer(glow: HTMLElement, target: Element) {
     const main = host.isDraft() ? null : host.getActiveThreadId() || store.activeThreadId;
     const id = resolveSurfaceThreadId(target, main);
-    if (host.getGlow() && id && isSessionRunning(native, store, id)) {
-      if (glow.parentElement !== target) target.append(glow);
-    } else if (glow.parentElement) glow.remove();
+    const running = host.getGlow() && !!id && isSessionRunning(native, store, id);
+    if (running && glow.parentElement !== target) target.append(glow);
+    if (glow.hasAttribute("data-running") === running) return;
+    glow.toggleAttribute("data-running", running);
+    if (running) return;
+
+    // Keep moving through the fade. A new run reverses the same transition.
+    const fade = glow.getAnimations?.()[0];
+    if (!fade) glow.remove();
+    else
+      fade.onfinish = () => {
+        if (!glow.hasAttribute("data-running")) glow.remove();
+      };
   }
   function appearance() {
     root.toggleAttribute("data-t3p-compact", host.getCompact());
-    root.style.setProperty("--t3p-accent", host.getAccent());
+    const accent = host.getAccent();
+    root.style.setProperty("--t3p-accent", accent);
+    root.style.setProperty("--t3p-beam-color", accent === "#10b981" ? "#fa5039" : accent);
     composers.forEach(paintComposer);
   }
   appearance();
@@ -171,10 +198,7 @@ export function installHud(
           continue;
         }
         if (!glow) {
-          glow = document.createElement("span");
-          glow.className = "t3p-composer-glow";
-          glow.setAttribute("aria-hidden", "true");
-          glow.append(document.createElement("span"));
+          glow = createComposerGlow();
           composers.set(target, glow);
         }
         paintComposer(glow, target);
@@ -294,5 +318,6 @@ export function installHud(
     composers.forEach((glow) => glow.remove());
     root.removeAttribute("data-t3p-compact");
     root.style.removeProperty("--t3p-accent");
+    root.style.removeProperty("--t3p-beam-color");
   };
 }

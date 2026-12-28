@@ -166,51 +166,97 @@
   z-index: 21;
   border-radius: inherit;
   pointer-events: none;
-  box-shadow:
-    inset 0 0 0 2px color-mix(in srgb, var(--t3p-accent) 55%, transparent),
-    0 0 10px color-mix(in srgb, var(--t3p-accent) 28%, transparent);
+  container-type: size;
+  opacity: 0;
+  transition: opacity 560ms cubic-bezier(0.26, 0, 0.32, 1);
 }
-@media (prefers-reduced-motion: no-preference) {
-  /* Mask just the moving highlights so the outer halo also works with reduced motion. */
-  .t3p-composer-glow > span {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    overflow: clip;
-    padding: 2px;
-    mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    mask-composite: exclude;
+.t3p-composer-glow[data-running] {
+  opacity: 1;
+  transition-duration: 420ms;
+  @starting-style {
+    opacity: 0;
   }
-  .t3p-composer-glow > span::before,
-  .t3p-composer-glow > span::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: min(60%, 360px);
-    height: 48px;
-    offset-path: inset(1px round 1rem);
-    offset-anchor: center;
-    background: radial-gradient(
-      ellipse,
-      color-mix(in srgb, var(--t3p-accent) 28%, white),
-      var(--t3p-accent) 38%,
-      transparent 72%
-    );
-    animation: t3p-composer-orbit 3s linear infinite;
-  }
-  .t3p-composer-glow > span::after {
-    animation-delay: -1.5s;
-  }
+}
+.t3p-beam-halo,
+.t3p-beam {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.t3p-beam-halo {
+  --beam-width: 5px;
+  filter: blur(6px);
+  opacity: 0.5;
+}
+.t3p-beam {
+  /* The four strips meet on the diagonals, about 5px in from each rounded corner. */
+  --edge-x: calc(100cqw - 10px);
+  --edge-y: calc(100cqh - 10px);
+  --lap: calc(2 * (var(--edge-x) + var(--edge-y)));
+  overflow: clip;
+  padding: var(--beam-width, 2px);
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.t3p-beam > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 18px;
+  transform-origin: 0 0;
+  clip-path: polygon(-1px 0, calc(100% + 1px) 0, calc(100% - 17px) 100%, 17px 100%);
+}
+.t3p-beam > :nth-child(2) {
+  left: 100%;
+  width: 100cqh;
+  transform: rotate(90deg);
+  --phase: calc(-1 * var(--edge-x));
+}
+.t3p-beam > :nth-child(3) {
+  left: 100%;
+  top: 100%;
+  transform: rotate(180deg);
+  --phase: calc(-0.5 * var(--lap));
+}
+.t3p-beam > :nth-child(4) {
+  top: 100%;
+  width: 100cqh;
+  transform: rotate(270deg);
+  --phase: var(--edge-y);
+}
+/* Each strip shows a different stretch of the same clockwise gradient. */
+.t3p-beam > span::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 calc(-1 * var(--lap));
+  background: linear-gradient(
+      90deg,
+      transparent,
+      hsl(from var(--t3p-beam-color) calc(h - 117) 90% 68% / 0.38) 6%,
+      hsl(from var(--t3p-beam-color) calc(h - 34) 86% 62% / 0.85) 12%,
+      var(--t3p-beam-color) 16%,
+      hsl(from var(--t3p-beam-color) calc(h + 19) 100% 54%) 22%,
+      hsl(from var(--t3p-beam-color) calc(h + 40) 98% 55% / 0.9) 27%,
+      hsl(from var(--t3p-beam-color) calc(h + 73) 80% 62% / 0) 34%
+    )
+    var(--phase, 0px) 0 / var(--lap) 100% repeat-x;
+  animation: t3p-composer-orbit 3s linear -0.2s infinite;
 }
 @keyframes t3p-composer-orbit {
   to {
-    offset-distance: 100%;
+    transform: translateX(var(--lap));
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .t3p-beam > span::before {
+    animation: none;
+  }
+  [data-chat-composer-main-surface] > .t3p-composer-glow {
+    transition-duration: 180ms;
+  }
   .t3p-ecg-pulse {
     display: none;
   }
