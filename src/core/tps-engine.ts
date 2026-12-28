@@ -539,6 +539,7 @@ class Ledger {
   exact = false;
   missing = false;
   partial = false;
+  missingCache = false;
   inputTokens = 0;
   outputTokens = 0;
   cachedInputTokens = 0;
@@ -554,6 +555,7 @@ class Ledger {
     if (ok) {
       const i = counts(u);
       this.exact = true;
+      if (i.inputTokens && i.cachedInputTokens === null) this.missingCache = true;
       this.inputTokens += i.inputTokens ?? 0;
       this.outputTokens += i.outputTokens;
       this.cachedInputTokens += i.cachedInputTokens ?? 0;
@@ -578,7 +580,10 @@ export function sessionMetrics(thread: Thread, settled: Ledger, size: number) {
   const fallback = newer ? ctx : latest;
   let at = newer ? ts(latest.updatedAt) : (cur?.updated ?? null);
   let used = num(primary?.usedTokens) ?? num(fallback?.usedTokens);
-  const max = num(primary?.maxTokens) || num(fallback?.maxTokens);
+  const max = num(primary?.maxTokens) || num(fallback?.maxTokens) || null;
+  const auto = num(primary?.autoCompactThreshold) || num(fallback?.autoCompactThreshold) || null;
+  const compactFirst = auto !== null && (max === null || auto <= max);
+  const limit = compactFirst ? auto : max;
   for (const [k, c] of thread.compactions)
     if ((!k || !pid || k === pid) && c.at > (at ?? -1)) {
       at = c.at;
@@ -597,6 +602,7 @@ export function sessionMetrics(thread: Thread, settled: Ledger, size: number) {
     usageSource,
     isPartial: partial || (exact ? missing : !!fb),
     ...totals,
+    cacheHitRate: ledger.missingCache ? null : totals.cacheHitRate,
     inputTokens: totals.inputTokens ?? 0,
     cachedInputTokens: totals.cachedInputTokens ?? 0,
     cacheCreationTokens: totals.cacheCreationTokens ?? 0,
@@ -607,8 +613,11 @@ export function sessionMetrics(thread: Thread, settled: Ledger, size: number) {
     contextUsedTokens: used,
     contextMaxTokens: max,
     contextUsedPercent: max && used !== null ? Math.min(100, (used / max) * 100) : null,
-    contextAutoCompactTokens:
-      num(primary?.autoCompactThreshold) || num(fallback?.autoCompactThreshold) || null,
+    contextAutoCompactTokens: auto,
+    contextBudget:
+      limit !== null && used !== null
+        ? { limit, remaining: Math.max(0, limit - used), compactFirst }
+        : null,
     updatedAtMs: at,
   };
 }
@@ -652,15 +661,18 @@ class Thread {
     const ledger = new Ledger();
     const pid = this.activeProvider ?? this.provider?.id ?? null;
     const live: Turn[] = [];
+    const recent: T.TurnMetrics[] = [];
     const rows = ordered.map((turn) => {
       if (this.active.has(turn)) {
         live.push(turn);
         return null;
       }
       ledger.add(turn, pid);
-      return metrics(turn, turn.updatedAt);
+      const row = metrics(turn, turn.updatedAt);
+      if (recent.length < 5 && turn.status === "completed") recent.push(row);
+      return row;
     });
-    return { rows, live, ledger };
+    return { rows, live, ledger, recent: recent.reverse() };
   }
   private touch(turn: Turn) {
     if (!this.active.has(turn) && turn.status) {
@@ -1146,6 +1158,7 @@ export class TpsStore {
       threadId,
       title: thread?.title ?? "",
       currentTurn,
+      recentCompletedTurns: view?.recent ?? [],
       get turns() {
         let next = 0;
         return (snapshot ??= rows.map((row) => row ?? live[next++]));

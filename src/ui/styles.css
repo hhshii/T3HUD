@@ -48,6 +48,36 @@
 .t3p-grid {
   grid-template-columns: max-content minmax(0, 1fr);
 }
+.t3p-overview {
+  width: calc(4ch + 24px);
+}
+.t3p-context-ring {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: conic-gradient(var(--tone) var(--used), var(--border) 0);
+  mask: radial-gradient(closest-side, transparent 62%, black 68%);
+}
+.t3p-cache-trend {
+  margin-top: 6px;
+  font-size: 10px;
+  text-align: center;
+}
+.t3p-cache-trend > li {
+  flex: 1;
+}
+.t3p-cache-track {
+  height: 4px;
+  margin-bottom: 3px;
+}
+@container composer-surface (width < 520px) {
+  .t3p-overview {
+    width: 24px;
+  }
+  .t3p-percent {
+    display: none;
+  }
+}
 .tabular-nums:has(> .t3p-turn-stats-host:not(:empty)) {
   opacity: 1 !important;
   flex-wrap: wrap;

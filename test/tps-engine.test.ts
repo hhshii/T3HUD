@@ -857,6 +857,7 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(session.contextMaxTokens).toBe(200000);
     expect(session.contextAutoCompactTokens).toBe(160000);
     expect(session.contextUsedPercent).toBeCloseTo(6, 2);
+    expect(session.contextBudget).toEqual({ limit: 160000, remaining: 148000, compactFirst: true });
     expect(session.toolUses).toBe(7);
     expect(session.durationMs).toBe(65000);
     expect(session.cost).toEqual({ amount: 0.12, currency: "USD" });
@@ -916,6 +917,11 @@ describe("TpsStore end-to-end RPC flow", () => {
     expect(session.contextMaxTokens).toBe(200000);
     expect(session.contextAutoCompactTokens).toBeNull();
     expect(session.contextUsedPercent).toBeCloseTo(6, 2);
+    expect(session.contextBudget).toEqual({
+      limit: 200000,
+      remaining: 188000,
+      compactFirst: false,
+    });
   });
 
   it("updates live session context usage from provider-thread.updated events", () => {

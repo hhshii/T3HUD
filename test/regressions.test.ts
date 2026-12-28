@@ -92,6 +92,67 @@ const delta = {
 };
 
 describe("RPC to HUD", () => {
+  it("keeps the last five completed cache rates in order, including missing and zero readings", () => {
+    const { send, store, update } = connected();
+    const providerTurns = [4, 5, null, 0, 9, 10].map((cachedInputTokens, index) => ({
+      ...turn("main", base),
+      id: String(index),
+      ordinal: index + 1,
+      turnTokenUsage: { inputTokens: 10, cachedInputTokens },
+    }));
+    send({
+      kind: "snapshot",
+      projection: {
+        providerTurns: [
+          ...providerTurns,
+          { ...providerTurns[0], id: "dropped", ordinal: 7, promptDropped: true },
+          { ...running, ordinal: 8 },
+        ],
+      },
+    });
+    const first = store.getThreadSummary();
+    expect(first.recentCompletedTurns.map((row) => row.cacheHitRate)).toEqual([
+      0.5,
+      null,
+      0,
+      0.9,
+      1,
+    ]);
+    expect(first.session.cacheHitRate).toBeNull();
+    update("provider-turn.updated", {
+      id: running.id,
+      status: "completed",
+      turnTokenUsage: { inputTokens: 10, cachedInputTokens: 3 },
+    });
+    const next = store.getThreadSummary().recentCompletedTurns;
+    expect(next.map((row) => row.cacheHitRate)).toEqual([null, 0, 0.9, 1, 0.3]);
+  });
+
+  it("uses the first applicable context limit and clamps remaining tokens after crossing it", () => {
+    const { update, store } = connected();
+    const budget = (contextUsage: object) => {
+      update("provider-thread.updated", { id: "pt", contextUsage });
+      return store.getThreadSummary().session.contextBudget;
+    };
+    expect(budget({ maxTokens: 100 })).toBeNull();
+    expect(budget({ usedTokens: 25, maxTokens: 0 })).toBeNull();
+    expect(budget({ usedTokens: 0, autoCompactThreshold: 80 })).toEqual({
+      limit: 80,
+      remaining: 80,
+      compactFirst: true,
+    });
+    expect(budget({ usedTokens: 85, maxTokens: 100, autoCompactThreshold: 80 })).toEqual({
+      limit: 80,
+      remaining: 0,
+      compactFirst: true,
+    });
+    expect(budget({ usedTokens: 85, maxTokens: 100, autoCompactThreshold: 120 })).toEqual({
+      limit: 100,
+      remaining: 15,
+      compactFirst: false,
+    });
+  });
+
   it("handles mixed terminal and thread events and updates only the affected thread version", () => {
     const { store, send } = connected();
     const terminal = { kind: "terminal-output", data: "output" };

@@ -21,7 +21,7 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 ## Two Focused Modes
 
 - **Thread Details (default).** Embeds a minimalist card inside T3 Code's scrollable Thread Details panel, showing Decode `tok/s` with an animated ECG indicator, TTFT and cumulative output tokens, a fixed 60-second live TPS chart with labeled Y-axis ticks, a dashed peak reference and hover tooltip, and a dedicated settings popover.
-- **Composer.** Places a compact live `tok/s` badge to the left of T3 Code's model selector (including independent Side Chat panes) so composer controls never shift horizontally, showing a subtle icon + `-` when idle for one-click settings access. Press `Option+T` (`Alt+T`) anytime to open settings.
+- **Composer.** Each main and side chat shows live `tok/s` and a context ring beside the model selector. Click the ring to see the speed chart, tokens left until auto-compaction (or until the window fills if no threshold is available), and cache hit rates for the last five completed turns, oldest first. A dash means the rate is unavailable. Click the speed badge or press `Option+T` (`Alt+T`) to open settings.
 
 ## Highlights
 

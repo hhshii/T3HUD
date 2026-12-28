@@ -23,6 +23,13 @@ const ENTRIES = {
   inlineTooltip:
     "Live speed · Click for settings (Option+T)|实时生成速度 · 点击打开设置 (Option+T)|即時生成速度 · 點擊開啟設定 (Option+T)|リアルタイム速度 · クリックで設定 (Option+T)|실시간 속도 · 클릭하여 설정 열기 (Option+T)",
   sessionTitle: "Session|会话|對話|セッション|세션",
+  sessionOverview: "Session overview|会话速览|對話速覽|セッション概要|세션 개요",
+  untilCompact:
+    "{tokens} tokens until auto-compact|距自动压缩还剩 {tokens} Token|距自動壓縮還剩 {tokens} Token|自動圧縮まで残り {tokens} トークン|자동 압축까지 {tokens} 토큰 남음",
+  windowRemaining:
+    "{tokens} tokens left in window|窗口剩余 {tokens} Token|視窗剩餘 {tokens} Token|残り {tokens} トークン|컨텍스트 창에 {tokens} 토큰 남음",
+  recentCache:
+    "Cache hits · Last {count} turns|缓存命中率 · 最近 {count} 轮|快取命中率 · 最近 {count} 輪|キャッシュ命中率 · 直近 {count} ターン|캐시 적중률 · 최근 {count}턴",
   sessionContext: "Context|上下文|上下文|コンテキスト|컨텍스트",
   sessionTokens: "Tokens|Token|Token|トークン|토큰",
   sessionCache: "Cache|缓存|快取|キャッシュ|캐시",

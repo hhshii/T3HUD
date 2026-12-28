@@ -11,6 +11,18 @@ export const formatCacheRate = (r: number) =>
 export const separated = (...items: ComponentChildren[]) =>
   items.filter(Boolean).map((item) => h("span", null, item));
 
+export function contextDisplay(s: SessionMetrics, engine: Hud["engine"], t: Hud["t"]) {
+  const budget = s.contextBudget;
+  const pct = s.contextUsedPercent === null ? null : Math.round(s.contextUsedPercent);
+  if (!budget) return { pct, color: "currentColor", remaining: null };
+  const fractionLeft = budget.remaining / budget.limit;
+  const color = fractionLeft <= 0.1 ? "#ef4444" : fractionLeft <= 0.2 ? "#f59e0b" : "#10b981";
+  const remaining = t(budget.compactFirst ? "untilCompact" : "windowRemaining", {
+    tokens: engine.formatTokens(budget.remaining),
+  });
+  return { pct, color, remaining };
+}
+
 type Props = Pick<Hud, "engine" | "t"> & { session: SessionMetrics; live: boolean };
 export function SessionDetails({ session: s, engine, t, live }: Props) {
   const { contextUsedTokens: used, contextMaxTokens: max, cost } = s;
@@ -28,13 +40,12 @@ export function SessionDetails({ session: s, engine, t, live }: Props) {
     const tail = !!sub.length && box("t3p-sub truncate", sub);
     return [h("dt", null, t(key)), h("dd", { class: "font-mono min-w-0" }, head, tail)];
   };
+  const { pct, color, remaining } = contextDisplay(s, engine, t);
   const ctx = () => {
-    if (used === null || !max) return used === null ? null : roll(used);
-    const pct = Math.round(s.contextUsedPercent ?? 0);
+    if (used === null || !max || pct === null) return used === null ? null : roll(used);
     const thr = auto && auto < max ? (auto / max) * 100 : null;
     const title = auto && thr ? t("sessionAutoCompact", { tokens: f(auto) }) : undefined;
-    const background = pct >= 90 ? "#ef4444" : pct >= 80 ? "#f59e0b" : "#10b981";
-    const style = { width: `${pct}%`, background };
+    const style = { width: `${pct}%`, background: color };
     const fill = h("div", { class: "h-full rounded-full", style });
     const tickStyle = { left: `${thr}%`, insetBlock: "-2px" };
     const tick = thr && h("i", { class: "absolute w-px bg-muted-foreground", style: tickStyle });
@@ -54,7 +65,7 @@ export function SessionDetails({ session: s, engine, t, live }: Props) {
   const cache =
     s.cacheHitRate !== null &&
     roll(s.cacheHitRate, formatCacheRate(s.cacheHitRate), "sessionCached");
-  const read = roll(s.cachedInputTokens, f(s.cachedInputTokens), "sessionCacheRead");
+  const read = tok("sessionCacheRead", s.cachedInputTokens);
   const written = tok("sessionCacheWrite", s.cacheCreationTokens);
   const act = separated(
     s.turns > 0 && roll(s.turns, String(s.turns), "sessionTurns"),
@@ -70,10 +81,9 @@ export function SessionDetails({ session: s, engine, t, live }: Props) {
   const activity = !!act.length && h("span", { class: "t3p-sub" }, act);
   const other = tok("sessionOther", s.otherTokens);
   const rows = [
-    row("sessionContext", ctx()),
+    row("sessionContext", ctx(), remaining),
     row("sessionTokens", total, input, output, reasoning),
-    (input || s.cachedInputTokens > 0 || written) &&
-      row("sessionCache", cache || read, cache && read, written),
+    row("sessionCache", cache || read, cache && read, written),
     row("sessionActivity", activity, other, time, price && roll(cost.amount, price)),
   ];
   const sec = { class: "t3p-session border-t border-border pt-2", "aria-label": title };

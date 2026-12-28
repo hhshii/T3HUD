@@ -68,6 +68,7 @@ export type ThreadSummary = {
   sessionId: string | null;
   driver: string | null;
   currentTurn: TurnMetrics | null;
+  recentCompletedTurns: readonly TurnMetrics[];
   turns: TurnMetrics[];
   session: SessionMetrics;
 };
