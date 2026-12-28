@@ -11,6 +11,7 @@ export interface Enhancements {
   unread: boolean;
   workspace: boolean;
   quick: boolean;
+  navigator: boolean;
   overview: boolean;
   orb: boolean;
   quotaMode: QuotaMode | "off";
@@ -78,6 +79,7 @@ const defaults: Enhancements = {
   unread: false,
   workspace: false,
   quick: false,
+  navigator: true,
   overview: true,
   orb: true,
   quotaMode: "auto",

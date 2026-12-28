@@ -29,6 +29,7 @@ export interface NativeEnvironment {
   connected: boolean;
   providers: RpcMessage[];
   sources: RpcMessage[];
+  editors?: { id: string; label: string }[];
 }
 export type LocalBranch = { name: string; current: boolean; worktreePath: string };
 export type BranchPage = { branches: LocalBranch[]; next: number | null };
@@ -57,7 +58,9 @@ export interface NativeData {
     environmentId: string,
     query: string,
     signal: AbortSignal,
-  ): Promise<{ threadId: string; snippet: string; projectId: string; title: string }[]>;
+  ): Promise<
+    { threadId: string; messageId?: string; snippet: string; projectId: string; title: string }[]
+  >;
   archives(environmentId: string, signal: AbortSignal): Promise<NativeThread[]>;
   transcript(
     environmentId: string,
@@ -71,4 +74,10 @@ export interface NativeData {
     hydrate?: boolean,
   ): () => void;
   openThread(environmentId: string, threadId: string): Promise<void>;
+  openFile?(
+    environmentId: string,
+    editor: string,
+    file: { path: string; line?: number; column?: number },
+    signal: AbortSignal,
+  ): Promise<void>;
 }

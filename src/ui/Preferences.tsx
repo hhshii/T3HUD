@@ -17,7 +17,7 @@ const groups = [
     "motion",
     ["glow", "beamSpeed", "intensity", "workspace", "speed", "context", "quotaMode", "quotaBorder"],
   ],
-  ["navigation", ["quick", "sidebar", "workingGroup", "dates", "unread"]],
+  ["navigation", ["navigator", "quick", "sidebar", "workingGroup", "dates", "unread"]],
   ["metrics", ["stats", "chart", "trend", "limits", "units", "currency", "overview", "orb"]],
 ] as const;
 const labels = {
@@ -197,6 +197,7 @@ export function Preferences({ host, t, engine, store, native }: Hud) {
           <div key={key}>
             <label for={"t3p-" + key}>
               {title(key)}
+              {key === "navigator" && <small class="t3p-theme-note">⌥ J</small>}
               {key === "glow" && <small class="t3p-theme-note">{t("beamTheme")}</small>}
             </label>
             {control(key)}

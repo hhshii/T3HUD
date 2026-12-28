@@ -5,6 +5,12 @@ const round = { "stroke-linecap": "round", "stroke-linejoin": "round" } as const
 export const stroke = (width: number) => ({ ...round, "stroke-width": width, fill: "none" });
 const ECG = "M2 12h4l3-9 6 18 3-9h4";
 const PATHS = {
+  list: "M8 5h13M8 12h13M8 19h7M3 5h.1M3 12h.1M3 19h.1",
+  bookmark: "M6 3h12v18l-6-4-6 4Z",
+  search: "M18 10a8 8 0 1 0-16 0 8 8 0 0 0 16 0ZM16 16l6 6",
+  close: "M6 6l12 12M6 18 18 6",
+  refresh: "M20 5v5h-5M4 19v-5h5M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   check: "M20 6 9 17l-5-5",
   copy: "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
   hash: "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18",

@@ -200,7 +200,22 @@ describe("T3 native data", () => {
     const listeners = new Map<unknown, () => void>();
     const connection = { phase: "connected" };
     const sources = new Map<unknown, unknown>([
-      ["catalog", new Map([[environment, { connection, serverConfig: { providers: [] } }]])],
+      [
+        "catalog",
+        new Map([
+          [
+            environment,
+            {
+              connection,
+              serverConfig: {
+                providers: [],
+                availableEditors: ["vscode", "file-manager"],
+                shellRevealInFileManager: true,
+              },
+            },
+          ],
+        ]),
+      ],
       ["shell", { snapshot: { value: shell } }],
       [threadId, { status: "live", data: { value: projection } }],
       [
@@ -218,6 +233,7 @@ describe("T3 native data", () => {
       },
     };
     const success = async () => ({ _tag: "Success", value: { threadId: "other", items: [] } });
+    const run = vi.fn(success);
     let bridge!: ReturnType<typeof createNativeData>;
     host.registerPlugin({
       id: "bridge",
@@ -225,6 +241,12 @@ describe("T3 native data", () => {
         bridge = createNativeData(ctx, store, async () => ({
           registry,
           presentations: "catalog",
+          files: { openInEditor: "open-file" },
+          editors: [
+            { id: "vscode", label: "VS Code" },
+            { id: "file-manager", label: "Finder" },
+            { id: "zed", label: "Zed" },
+          ],
           shell: { stateValueAtom: () => "shell" },
           details: { stateAtom: (ref) => ref.threadId },
           commands: {
@@ -238,7 +260,7 @@ describe("T3 native data", () => {
             usageModelFilterAtom: () => null,
             refreshProviders: null,
           },
-          run: success,
+          run,
           query: success,
         }));
         return bridge.dispose;
@@ -246,6 +268,45 @@ describe("T3 native data", () => {
     });
     await bridge.start();
     expect(bridge.native.ready).toBe(true);
+    expect(bridge.native.environments[0].editors?.map((editor) => editor.id)).toEqual([
+      "vscode",
+      "file-manager",
+    ]);
+    const file = { path: "/tmp/sample.ts", line: 16, column: 3 };
+    const { signal } = new AbortController();
+    await expect(bridge.native.openFile!(environment, "zed", file, signal)).rejects.toThrow(
+      "Editor unavailable",
+    );
+    expect(run).not.toHaveBeenCalled();
+    await bridge.native.openFile!(environment, "vscode", file, signal);
+    expect(run).toHaveBeenLastCalledWith(
+      registry,
+      "open-file",
+      {
+        environmentId: environment,
+        input: {
+          cwd: file.path,
+          editor: "vscode",
+          position: { line: 16, column: 3 },
+        },
+      },
+      expect.objectContaining({ reportFailure: false }),
+    );
+    await bridge.native.openFile!(environment, "file-manager", file, signal);
+    expect(run).toHaveBeenLastCalledWith(
+      registry,
+      "open-file",
+      {
+        environmentId: environment,
+        input: {
+          cwd: file.path,
+          editor: "file-manager",
+          position: {},
+          reveal: true,
+        },
+      },
+      expect.anything(),
+    );
     expect(store.getThreadSummary(threadId).session.totalTokens).toBe(1100);
     const version = store.getThreadVersion(threadId);
     listeners.get(threadId)?.();

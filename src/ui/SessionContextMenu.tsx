@@ -1,10 +1,19 @@
 import { debounce } from "es-toolkit/function/debounce";
 import { safeCall } from "../core/rpc.ts";
 import { readSessionId } from "../core/native.ts";
+import {
+  fileTarget,
+  reviewTranscript,
+  roundMarkdown,
+  type FileTarget,
+  type ThreadRef,
+} from "../core/thread-review.ts";
 import { h, render } from "preact";
 import type { Hud } from "./App.tsx";
 import { Icon } from "./EcgIcon.tsx";
 import { surface } from "./SettingsPopover.tsx";
+import { reviewLabels } from "./review-labels.ts";
+import type { OpenReview } from "./ThreadReview.tsx";
 
 const EDITABLE =
   'input,textarea,select,[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],[data-chat-composer-form],[data-chat-composer-surface]';
@@ -44,7 +53,7 @@ export async function copyTextToClipboard(text: string) {
   const focused = document.activeElement;
   const el = document.createElement("textarea");
   Object.assign(el, { value: text, readOnly: true, className: "sr-only" });
-  document.body.append(el);
+  (focused?.closest("dialog[open]") ?? document.body).append(el);
   const copied = safeCall(() => {
     el.select();
     return document.execCommand("copy");
@@ -54,7 +63,7 @@ export async function copyTextToClipboard(text: string) {
   return copied ?? false;
 }
 
-export function installMenus({ store, host, t, native: data }: Hud) {
+export function installMenus({ store, host, t, native: data }: Hud, review: OpenReview) {
   const ctrl = new AbortController();
   const { signal } = ctrl;
   const menu = document.createElement("div");
@@ -66,14 +75,34 @@ export function installMenus({ store, host, t, native: data }: Hud) {
   toast.style.zIndex = "2147483002";
   const clearToast = debounce(() => toast.remove(), 1800, { signal });
   const hide = () => menu.hidePopover();
-  let injected: HTMLButtonElement | undefined;
+  const labels = host.createTranslator(reviewLabels);
+  let injected: HTMLButtonElement[] = [];
   let pending: string | null = null;
+  let pendingRef: ThreadRef | undefined;
+  let pendingFile: FileTarget | undefined;
+  let pendingMessage: string | undefined;
+  let copyRequest: AbortController | undefined;
+
+  function beginCopy() {
+    copyRequest?.abort();
+    copyRequest = new AbortController();
+    return AbortSignal.any([signal, copyRequest.signal]);
+  }
+
+  function notify(label: string, ok: boolean) {
+    const cls = `${surface} t3p-toast fixed bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 pointer-events-none`;
+    toast.className = ok ? cls : `${cls} text-destructive`;
+    render([ok && h(Icon, { name: "check", size: 13 }), label], toast);
+    document.body.append(toast);
+    clearToast();
+  }
 
   async function copy(
     value: string,
     session: boolean,
     lookup?: { environmentId: string; id: string },
   ) {
+    const signal = beginCopy();
     let failed = false;
     if (lookup) {
       try {
@@ -94,12 +123,67 @@ export function installMenus({ store, host, t, native: data }: Hud) {
           ? "sessionIdUnavailable"
           : "copyFailed",
     );
-    const cls = `${surface} t3p-toast fixed bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 pointer-events-none`;
-    toast.className = ok ? cls : `${cls} text-destructive`;
-    const check = ok && h(Icon, { name: "check", size: 13 });
-    render([check, ok ? `${label} ${formatShortId(value)}` : label], toast);
-    document.body.append(toast);
-    clearToast();
+    notify(ok ? `${label} ${formatShortId(value)}` : label, ok);
+  }
+
+  async function copyReply(thread: ThreadRef, messageId?: string) {
+    const signal = beginCopy();
+    try {
+      const result = await data.transcript(thread.environmentId, thread.id, signal);
+      if (signal.aborted) return;
+      const round = reviewTranscript(thread.id, result.items).findLast((entry) =>
+        messageId ? entry.ids.includes(messageId) : !!entry.answer,
+      );
+      if (!round) return notify(messageId ? t("copyFailed") : labels("emptyAnswer"), false);
+      const value = messageId ? roundMarkdown(store, thread.id, result.title, round) : round.answer;
+      const success = await copyTextToClipboard(value);
+      if (!signal.aborted) notify(t(success ? "copied" : "copyFailed"), success);
+    } catch {
+      if (!signal.aborted) notify(t("copyFailed"), false);
+    }
+  }
+  const itemClass =
+    "t3p-ctx-item flex items-center rounded-md w-full gap-2 px-2 py-1 font-sans text-sm text-foreground disabled:opacity-60";
+  function dismiss(button: HTMLButtonElement, native: boolean) {
+    if (native)
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    else hide();
+  }
+  function reviewItems(thread?: ThreadRef, native = false, messageId?: string, file?: FileTarget) {
+    if (!thread || !host.getOptions().navigator) return [];
+    const item = (label: string, icon: "list" | "copy", action: () => void) => {
+      const button = document.createElement("button");
+      Object.assign(button, {
+        type: "button",
+        role: "menuitem",
+        tabIndex: -1,
+        className: itemClass,
+        ariaLabel: label,
+      });
+      button.dataset.t3pMenuItem =
+        icon === "list" ? "review" : messageId ? "copy-turn" : "last-answer";
+      render([h(Icon, { name: icon, size: 16 }), label], button);
+      button.onclick = (e) => {
+        e.stopPropagation();
+        dismiss(button, native);
+        action();
+      };
+      return button;
+    };
+    const title = file ? labels("openWith") + "…" : messageId ? labels("inspect") : labels("title");
+    const open = item(title, "list", () => review({ thread, messageId, file }));
+    return file
+      ? [open]
+      : [
+          open,
+          item(
+            labels(messageId ? "copyTurn" : "latest"),
+            "copy",
+            () => void copyReply(thread, messageId),
+          ),
+        ];
   }
 
   function choice(thread: string, session: boolean, native = false) {
@@ -118,14 +202,12 @@ export function installMenus({ store, host, t, native: data }: Hud) {
     const label = t(session ? "copySessionId" : "copyThreadId");
     const hintKey = native ? "sessionIdOpenFirst" : "sessionIdUnavailable";
     const detail = value ? formatShortId(value) : lookup ? "" : t(hintKey);
-    const className =
-      "t3p-ctx-item flex items-center rounded-md w-full gap-2 px-2 py-1 font-sans text-sm text-foreground disabled:opacity-60";
     const btn = document.createElement("button");
     const attrs = {
       type: "button",
       role: "menuitem",
       tabIndex: -1,
-      className,
+      className: itemClass,
       disabled: !value && !lookup,
     };
     Object.assign(btn, attrs, { title: value ?? "", ariaLabel: `${label}, ${detail}` });
@@ -133,9 +215,7 @@ export function installMenus({ store, host, t, native: data }: Hud) {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (!value && !lookup) return;
-      const escape = { key: "Escape", bubbles: true, cancelable: true };
-      if (native) btn.dispatchEvent(new KeyboardEvent("keydown", escape));
-      else hide();
+      dismiss(btn, native);
       void copy(value ?? "", session, lookup);
     };
     const hint = h("small", { class: "ml-auto ps-4 text-muted-foreground font-mono" }, detail);
@@ -146,22 +226,30 @@ export function installMenus({ store, host, t, native: data }: Hud) {
   const stop = () => {
     observer.disconnect();
     pending = null;
+    pendingFile = undefined;
+    pendingMessage = undefined;
+    pendingRef = undefined;
   };
   const expire = debounce(stop, 1800, { signal });
   const observer = new MutationObserver(() => {
     const root = document.querySelector<HTMLElement>(MENU);
     const list = root?.firstElementChild;
     if (!root || !list || !pending) return;
-    injected?.remove();
-    injected = choice(pending, true, true);
+    injected.forEach((el) => el.remove());
+    injected = reviewItems(pendingRef, true, pendingMessage, pendingFile);
+    if (!pendingFile) {
+      const copyId = choice(pending, true, true);
+      copyId.dataset.t3pMenuItem = "copy-session-id";
+      injected.push(copyId);
+    }
     stop();
-    injected.dataset.t3pMenuItem = "copy-session-id";
     const submenus = list.querySelectorAll('[aria-haspopup="menu"]');
     const sub = [...submenus].find((el) =>
       COPY.test((el.querySelector("span") ?? el).textContent.trim()),
     );
     const sep = [...list.querySelectorAll("[data-context-menu-separator]")].at(-1);
-    list.insertBefore(injected, sub ? sub.nextSibling : (sep ?? null));
+    const before = sub ? sub.nextSibling : (sep ?? null);
+    for (const item of injected) list.insertBefore(item, before);
     const rect = root.getBoundingClientRect();
     if (rect.bottom > innerHeight - 4)
       root.style.top = `${Math.max(4, innerHeight - rect.height - 4)}px`;
@@ -172,13 +260,35 @@ export function installMenus({ store, host, t, native: data }: Hud) {
     if (!(el instanceof Element) || e.defaultPrevented) return;
     const header = el.closest("[data-chat-header]");
     if (e.type === "click" && !header) return;
-    if (el.closest(".t3p-ctx-menu,[data-context-menu],[data-t3p-workspace],a[href]")) return;
+    if (el.closest(".t3p-ctx-menu,[data-context-menu],[data-t3p-workspace],.t3p-review")) return;
+    const link = el.closest("a[href]");
+    const file =
+      link?.matches(".chat-markdown-file-link") && host.getOptions().navigator
+        ? fileTarget(link.getAttribute("href") ?? "")
+        : undefined;
+    if (link && !file) return;
     if (isEditableContextTarget(el) || window.getSelection()?.toString().trim()) return;
-    const thread = resolveSurfaceThreadId(el, host.getActiveThreadId() || store.activeThreadId);
+    const sidebarKey = attr(el, "data-thread-item");
+    const thread =
+      parseThreadIdAttr(sidebarKey) ||
+      resolveSurfaceThreadId(
+        el,
+        host.isDraft() ? null : host.getActiveThreadId() || store.activeThreadId,
+      );
+    const candidates = thread
+      ? data.threads.filter(
+          (row) =>
+            row.id === thread && (!sidebarKey || sidebarKey === row.environmentId + ":" + row.id),
+        )
+      : [];
+    const ref = candidates.length === 1 ? candidates[0] : undefined;
     if (e.eventPhase === Event.CAPTURING_PHASE) {
       stop();
-      pending = parseThreadIdAttr(attr(el, "data-thread-item")) || (header ? thread : null);
+      pending = sidebarKey || header || file ? thread : null;
       if (pending) {
+        pendingRef = ref;
+        pendingFile = file;
+        pendingMessage = file ? attr(el, "data-message-id") : undefined;
         observer.observe(document.body, { childList: true });
         expire();
         return;
@@ -186,10 +296,14 @@ export function installMenus({ store, host, t, native: data }: Hud) {
       if (!el.closest(".t3p-details-host")) return;
       e.stopPropagation();
     }
-    if (pending || !thread || !el.closest(SURFACE)) return;
+    if (file || pending || !thread || !el.closest(SURFACE)) return;
     e.preventDefault();
     menu.setAttribute("aria-label", t("sessionTitle"));
-    menu.replaceChildren(choice(thread, true), choice(thread, false));
+    menu.replaceChildren(
+      ...reviewItems(ref, false, attr(el, "data-message-id")),
+      choice(thread, true),
+      choice(thread, false),
+    );
     menu.showPopover();
     menu.style.left = `${Math.max(6, Math.min(e.clientX, innerWidth - menu.offsetWidth - 6))}px`;
     menu.style.top = `${Math.max(6, Math.min(e.clientY, innerHeight - menu.offsetHeight - 6))}px`;
@@ -216,7 +330,7 @@ export function installMenus({ store, host, t, native: data }: Hud) {
     window.addEventListener(ev, hide, { signal, capture: ev === "scroll" });
   signal.onabort = () => {
     stop();
-    injected?.remove();
+    injected.forEach((el) => el.remove());
     menu.remove();
     toast.remove();
   };

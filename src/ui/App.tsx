@@ -11,6 +11,7 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
 import { throttle } from "./throttle.ts";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
 import { installWorkspaceTools } from "./WorkspaceTools.tsx";
+import { installReview } from "./ThreadReview.tsx";
 
 export interface Hud {
   native: NativeData;
@@ -35,7 +36,7 @@ const row =
   ':is([data-timeline-row-kind="assistant-meta"],[data-timeline-row-kind="message"][data-message-role="assistant"])[data-message-id]';
 const meta = ":scope > div > div.flex.items-center.text-xs.tabular-nums";
 const own =
-  "[data-t3p-mount],[data-t3p-workspace],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page,.t3p-composer-glow";
+  "[data-t3p-mount],[data-t3p-workspace],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page,.t3p-composer-glow,.t3p-review";
 const targets = `${card},${inline},${row},${composer}`;
 const inlineCls = "t3p-inline-host shrink-0 mr-1";
 const cardCls = "t3p-details-host shrink-0 w-full border-t border-border";
@@ -88,7 +89,8 @@ export function installHud(
     native,
     t: host.createTranslator(MESSAGES),
   };
-  const menus = installMenus(hud);
+  const review = installReview(hud);
+  const menus = installMenus(hud, review.show);
   const mounts = new Map<Element, Mount>();
   const composers = new Map<Element, HTMLElement>();
   const active = new Set<Mount>();
@@ -102,7 +104,7 @@ export function installHud(
       ).filter((id) => id && id !== "true"),
     );
   const { signal } = menus;
-  const workspace = installWorkspaceTools(hud, signal);
+  const workspace = installWorkspaceTools(hud, signal, review.show);
   let settingsRoot: HTMLElement | undefined;
   let tab: ToolTab = "preferences";
   function renderSettings() {
@@ -296,7 +298,24 @@ export function installHud(
     document.querySelectorAll(targets).forEach(queue);
   };
   const shortcut = (e: KeyboardEvent) => {
-    if (e.code !== "KeyT" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+    if (e.defaultPrevented || e.isComposing || !e.altKey || e.ctrlKey || e.metaKey || e.repeat)
+      return;
+    if (e.code === "KeyJ" && host.getOptions().navigator) {
+      const target = e.target instanceof Element ? e.target : document.body;
+      if (
+        target.closest('[data-terminal],.xterm,[role="dialog"],dialog') ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const id = resolveSurfaceThreadId(target, host.isDraft() ? null : host.getActiveThreadId());
+      const rows = native.threads.filter((row) => row.id === id && !row.archived);
+      e.preventDefault();
+      review.show(
+        e.shiftKey ? { tab: "threads" } : { thread: rows.length === 1 ? rows[0] : undefined },
+      );
+      return;
+    }
+    if (e.shiftKey || e.code !== "KeyT") return;
     e.preventDefault();
     openSettings();
   };
@@ -338,6 +357,7 @@ export function installHud(
   document.addEventListener("visibilitychange", update, { signal });
   reset();
   return () => {
+    review.dispose();
     menus.abort();
     unsub();
     offNative();

@@ -3,7 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import { activityIndex, type ActivityRow } from "../core/activity.ts";
 import type { NativeThread, LocalBranch } from "../core/native-types.ts";
 import type { Hud } from "./App.tsx";
-import { EcgIcon } from "./EcgIcon.tsx";
+import { EcgIcon, Icon } from "./EcgIcon.tsx";
+import type { OpenReview } from "./ThreadReview.tsx";
 import { copyTextToClipboard, resolveSurfaceThreadId } from "./SessionContextMenu.tsx";
 import { Panel } from "./SettingsPopover.tsx";
 import { QuotaBorder } from "./HudTools.tsx";
@@ -24,6 +25,7 @@ const branchSelector = '[data-thread-details-block-id="branch"] button[role="com
 const tracked = [
   sidebar,
   header,
+  header + " nav h2",
   composer,
   row,
   frameSelector,
@@ -48,14 +50,18 @@ function nativeBranchPicker(thread: NativeThread) {
   }
 }
 
-function SidebarSearch({
+export function IndexedSearch({
   hud,
   query,
   environmentId,
+  review,
+  inDialog = false,
 }: {
   hud: Hud;
   query: string;
   environmentId: string;
+  review?: OpenReview;
+  inDialog?: boolean;
 }) {
   const t = hud.host.createTranslator(sessionLabels);
   const [searching, search] = useState(false);
@@ -99,20 +105,39 @@ function SidebarSearch({
       {results?.slice(0, limit).map((hit, i) => {
         const match = indexedMatch(hit.snippet, query);
         return (
-          <button
-            type="button"
-            key={hit.threadId + i}
-            onClick={() =>
-              void hud.native.openThread(environmentId, hit.threadId).catch(() => setFailed(true))
-            }
-          >
-            <span>{publicText(hit.title || hit.threadId)}</span>
-            <small>
-              {match.before}
-              <mark>{match.hit}</mark>
-              {match.after}
-            </small>
-          </button>
+          <div key={hit.threadId + i}>
+            <button
+              type="button"
+              onClick={() => {
+                if (inDialog && review)
+                  review({ thread: { id: hit.threadId, environmentId }, messageId: hit.messageId });
+                else
+                  void hud.native
+                    .openThread(environmentId, hit.threadId)
+                    .catch(() => setFailed(true));
+              }}
+            >
+              <span>{publicText(hit.title || hit.threadId)}</span>
+              <small>
+                {match.before}
+                <mark>{match.hit}</mark>
+                {match.after}
+              </small>
+            </button>
+            {review && !inDialog && hit.messageId && (
+              <button
+                type="button"
+                class="t3p-review-hit"
+                aria-label={hud.t("navigator")}
+                title={hud.t("navigator")}
+                onClick={() =>
+                  review({ thread: { id: hit.threadId, environmentId }, messageId: hit.messageId })
+                }
+              >
+                <Icon name="list" size={15} />
+              </button>
+            )}
+          </div>
         );
       })}
       {results && limit < results.length && (
@@ -386,7 +411,7 @@ export function completionTracker() {
   };
 }
 
-export function installWorkspaceTools(hud: Hud, signal: AbortSignal) {
+export function installWorkspaceTools(hud: Hud, signal: AbortSignal, review: OpenReview) {
   const { host, native } = hud;
   const mounts = new Map<Element, HTMLElement>();
   const decorated = new Set<HTMLElement>();
@@ -430,6 +455,7 @@ export function installWorkspaceTools(hud: Hud, signal: AbortSignal) {
     enabled =
       showRows ||
       settings.workingGroup ||
+      settings.navigator ||
       settings.quick ||
       settings.workspace ||
       border !== "off" ||
@@ -501,10 +527,11 @@ export function installWorkspaceTools(hud: Hud, signal: AbortSignal) {
         mount(
           slot,
           "search",
-          <SidebarSearch
+          <IndexedSearch
             key={JSON.stringify([env, query])}
             hud={hud}
             query={query}
+            review={settings.navigator ? review : undefined}
             environmentId={env}
           />,
           true,
@@ -518,9 +545,48 @@ export function installWorkspaceTools(hud: Hud, signal: AbortSignal) {
       const candidates = rows.filter((r) => r.id === id);
       return candidates.length === 1 ? candidates[0] : undefined;
     };
-    if (settings.quick) {
-      for (const slot of document.querySelectorAll(header))
-        mount(slot, "quick", <QuickOverview hud={hud} rows={working} thread={resolve(slot)} />);
+    if (settings.quick || settings.navigator) {
+      const attention = working.filter((row) => row.attention).length;
+      const label = hud.t("navigator") + " (⌥ J)";
+      for (const slot of document.querySelectorAll(header)) {
+        const thread = resolve(slot);
+        // T3's fixed panel controls overlay the trailing edge of the header.
+        const actions =
+          slot.querySelector("nav h2")?.closest("li") ??
+          slot.querySelector(":scope > div.flex:has(> nav)") ??
+          slot;
+        mount(
+          actions,
+          "quick",
+          <>
+            {settings.navigator && (
+              <button
+                type="button"
+                class="t3p-review-trigger"
+                title={label}
+                aria-label={label}
+                aria-keyshortcuts="Alt+J"
+                onClick={() => review({ thread })}
+              >
+                <Icon name="list" size={16} />
+              </button>
+            )}
+            {settings.navigator && attention > 0 && (
+              <button
+                type="button"
+                class="t3p-review-inbox"
+                aria-keyshortcuts="Alt+Shift+J"
+                title={hud.t("attention", { n: attention }) + " (⌥ ⇧ J)"}
+                aria-label={hud.t("attention", { n: attention })}
+                onClick={() => review({ tab: "threads" })}
+              >
+                {attention}
+              </button>
+            )}
+            {settings.quick && <QuickOverview hud={hud} rows={working} thread={thread} />}
+          </>,
+        );
+      }
     }
     if (settings.workspace) {
       for (const slot of document.querySelectorAll(composer)) {

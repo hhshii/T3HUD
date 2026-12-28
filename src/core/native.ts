@@ -34,6 +34,8 @@ type T3 = {
   service: Service;
   commands: Commands;
   vcs?: { readRefs: unknown };
+  files?: { openInEditor: unknown };
+  editors?: { id: string; label: string }[];
   presentations: unknown;
   shell: { stateValueAtom(id: string): unknown };
   details: { stateAtom(ref: { environmentId: string; threadId: string }): unknown };
@@ -68,10 +70,18 @@ async function loadT3(): Promise<T3> {
     run = owner[text(bindings.run)];
   if (typeof query !== "function" || typeof run !== "function")
     throw new Error("T3 request helpers unavailable");
+  const editors = Object.values(owner).find(
+    (list) =>
+      Array.isArray(list) && list.some((e) => e?.id === "vscode" && e.launchStyle === "goto"),
+  );
   return {
     registry: service(owner, "get", "subscribe", "mount", "refresh"),
     service: service(owner, "usageSummary", "refreshProviders"),
     commands: service(threads, "threadTranscript", "threadSearch"),
+    files: Object.values(owner).find(
+      (v): v is { openInEditor: unknown } => isPlainObject(v) && "openInEditor" in v,
+    ),
+    editors: rows(editors).map((e) => ({ id: text(e.id), label: text(e.label) })),
     vcs: Object.values(threads).find(
       (x): x is { readRefs: unknown } => isPlainObject(x) && "readRefs" in x && "listRefs" in x,
     ),
@@ -228,6 +238,27 @@ export function createNativeData(host: PluginContext, store: TpsStoreLike, load 
     environments: [],
     threads: [],
     subscribe: changes.on,
+    async openFile(environmentId, editor, file, signal) {
+      signal.throwIfAborted();
+      const { registry, run, files } = connected(environmentId);
+      const env = native.environments.find((e) => e.id === environmentId);
+      if (!files || !env?.editors?.some((e) => e.id === editor))
+        throw new Error("Editor unavailable");
+      const { path: cwd, line, column } = file;
+      const input =
+        editor === "file-manager"
+          ? { cwd, editor, position: {}, reveal: true }
+          : { cwd, editor, position: { ...(line && { line }), ...(column && { column }) } };
+      const wait = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+      const result = await run(
+        registry,
+        files.openInEditor,
+        { environmentId, input },
+        { signal: wait, reportFailure: false },
+      );
+      wait.throwIfAborted();
+      if (result._tag !== "Success") throw new Error("Could not open file");
+    },
     async branches(environmentId, cwd, query, cursor, signal) {
       signal.throwIfAborted();
       const { registry, run, vcs } = connected(environmentId);
@@ -319,6 +350,7 @@ export function createNativeData(host: PluginContext, store: TpsStoreLike, load 
       }
       return matches.map((m) => ({
         threadId: text(m.threadId),
+        ...(text(m.messageId) && { messageId: text(m.messageId) }),
         snippet: text(m.snippet),
         projectId: text(m.projectId),
         title: names.get(text(m.threadId)) ?? "",
@@ -453,6 +485,14 @@ export function createNativeData(host: PluginContext, store: TpsStoreLike, load 
     for (const [id, entry] of current) {
       if (typeof id !== "string" || !isPlainObject(entry)) continue;
       const config = obj(entry.serverConfig);
+      const available = Array.isArray(config?.availableEditors) ? config.availableEditors : [];
+      const editors =
+        api.files &&
+        api.editors?.filter(
+          ({ id }) =>
+            available.includes(id) &&
+            (id !== "file-manager" || config?.shellRevealInFileManager === true),
+        );
       const label =
         text(obj(obj(entry.entry)?.target)?.label) || text(obj(config?.environment)?.label) || id;
       environments.push({
@@ -461,6 +501,7 @@ export function createNativeData(host: PluginContext, store: TpsStoreLike, load 
         connected: obj(entry.connection)?.phase === "connected",
         providers: rows(config?.providers),
         sources: rows(config?.usageLimitSources),
+        ...(editors?.length && { editors }),
       });
       const atom = shell.stateValueAtom(id);
       if (!subscriptions.has(id)) subscriptions.set(id, registry.subscribe(atom, schedule));

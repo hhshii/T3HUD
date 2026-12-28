@@ -55,6 +55,7 @@ const ENTRIES = {
   workspace:
     "Show workspace and branch above input|输入框上方显示工作目录和分支|輸入框上方顯示工作目錄和分支|入力欄の上に作業場所とブランチを表示|입력창 위에 작업 경로와 브랜치 표시",
   quick: "Header quick overview|顶栏快捷概览|頂欄快速概覽|ヘッダーの概要|상단 빠른 개요",
+  navigator: "Thread navigator|会话速查|對話速查|スレッドナビ|대화 탐색기",
   overview:
     "Task progress in thread details|会话详情显示任务进度|對話詳情顯示任務進度|詳細に進捗を表示|세부 정보에 진행 상황 표시",
   orb: "Animated task status|任务状态球|任務狀態球|タスク状態アニメーション|작업 상태 애니메이션",

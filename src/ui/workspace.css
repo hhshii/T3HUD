@@ -160,11 +160,24 @@
   width: 100%;
   border-radius: 6px;
 }
-.t3p-sidebar-search button:first-child {
+.t3p-sidebar-search > button:first-child {
   display: flex;
   gap: 5px;
   align-items: center;
   color: var(--t3p-theme);
+}
+.t3p-sidebar-search > div {
+  display: flex;
+  align-items: center;
+}
+.t3p-sidebar-search > div button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.t3p-sidebar-search .t3p-review-hit {
+  width: auto;
+  flex: none;
+  color: var(--muted-foreground);
 }
 .t3p-sidebar-search span {
   display: block;

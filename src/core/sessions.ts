@@ -52,7 +52,7 @@ function isPublicEntry(row: RpcMessage) {
   );
 }
 
-function messageRole(row: RpcMessage, item: boolean): Message["role"] | null {
+export function messageRole(row: RpcMessage, item: boolean): Message["role"] | null {
   const role = !item
     ? row.role
     : row.type === "assistant_message"
@@ -395,6 +395,19 @@ export interface SessionDocument {
 }
 export type SessionFormat = "markdown" | "json";
 
+export function* visibleTranscript(items: RpcMessage[], threadId: string) {
+  const sorted = items.toSorted((a, b) => Number(a?.position) - Number(b?.position));
+  for (const wrapper of sorted) {
+    if (!wrapper?.visibility || !isPublicEntry(wrapper)) continue;
+    const row = obj(wrapper.item);
+    if (!row || !isPublicEntry(row)) continue;
+    const itemId = id(wrapper.sourceItemId) ?? id(row.id);
+    if (!itemId) continue;
+    const key = JSON.stringify([wrapper.sourceThreadId ?? row.threadId ?? threadId, itemId]);
+    yield { row, wrapper, key };
+  }
+}
+
 function localDocument(store: TpsStoreLike, threadId: string): SessionDocument | null {
   const index = indexes.get(store);
   const chat = index?.chats.get(threadId);
@@ -429,14 +442,10 @@ export async function readSession(
   const messages: SessionText[] = [];
   const seen = new Set<string>();
   let partial = false;
-  for (const wrapper of items.slice().sort((a, b) => Number(a?.position) - Number(b?.position))) {
-    if (!wrapper?.visibility || !isPublicEntry(wrapper)) continue;
-    const row = obj(wrapper.item);
-    if (!row || !isPublicEntry(row)) continue;
+  for (const { row, wrapper, key } of visibleTranscript(items, threadId)) {
     const role =
       includeCommands && row.type === "command_execution" ? "command" : messageRole(row, true);
-    const itemId = id(wrapper.sourceItemId) ?? id(row.id);
-    if (!role || !itemId) continue;
+    if (!role) continue;
     if (
       wrapper.textOmitted ||
       row.textOmitted ||
@@ -447,7 +456,6 @@ export async function readSession(
     }
     const text = role === "command" ? row.input : row.text;
     if (typeof text !== "string" || !text.trim()) continue;
-    const key = JSON.stringify([wrapper.sourceThreadId ?? row.threadId ?? threadId, itemId]);
     if (seen.has(key)) continue;
     seen.add(key);
     messages.push({ role, text: publicText(text) });

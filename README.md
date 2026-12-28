@@ -24,6 +24,15 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 - **Composer.** Each main and side chat shows live `tok/s` and a context ring beside the model selector. Click the ring to see the speed chart, tokens left until auto-compaction (or until the window fills if no threshold is available), and cache hit rates for the last five completed turns, oldest first. A dash means the rate is unavailable. Click the speed badge or press `Option+T` (`Alt+T`) to open settings.
 - **Both.** Show the HUD in both places. The overview includes shortcuts to usage, agents and sessions, plus remaining quota rings when the current provider reports limits.
 
+## Thread navigator
+
+Click the list icon next to the chat title or press `Option+J` (`Alt+J`). Use the arrow keys to select an item, Return to jump to its turn, and `Cmd/Ctrl+Return` to copy the selected answer, code or command. Escape closes the navigator. You can disable it and its shortcuts under **Settings → T3HUD → Sidebar and navigation**.
+
+- **Revisit a turn.** Search questions and replies or right-click a message to review or copy the Q&A. Name a bookmark to find the turn from another chat. Only the environment, thread and message IDs, the turn number and your label are stored locally.
+- **Check another chat.** Press `Option+Shift+J` to list conversations needing attention first. Click a title to read it in place, or choose **Open thread** to switch chats. Type a query and choose **Search T3 index** to search messages in the selected environment. Right-click a sidebar thread to copy its last complete answer.
+- **Find code, commands and edits.** Browse code blocks from final answers, filter for failed commands and inspect file references and patches reported by T3. Right-click a local file link and choose **Open with** for editors and file managers available in the thread’s environment.
+- **Hand off work.** Choose a turn, open **Handoff note**, and set the first and last turns. Review the requests, most recent final answer, affected files and commands whose last reported outcome was a failure. Copy or download the Markdown for sharing manually.
+
 ## Settings and tools
 
 Open **Settings → T3HUD**, press `Option+T` (`Alt+T`), or search for `T3HUD` in T3 Code settings.
