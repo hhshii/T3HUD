@@ -5,10 +5,13 @@ const K_EN = "t3code-plugin:enabled:v1",
   K_LOC = "t3code-plugin:locale:v1",
   K_MODE = "t3code-plugin:hud:mode:v1",
   K_STATS = "t3code-plugin:turn-stats:v1",
+  K_COMPACT = "t3code-plugin:compact:v1",
+  K_GLOW = "t3code-plugin:glow:v1",
+  K_ACCENT = "t3code-plugin:accent:v1",
   UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
   outbound = /subscribeThread|getThreadProjection|"Interrupt"/,
   inbound =
-    /"(?:Exit|text-delta|snapshot|provider-(?:turn|thread)\.updated|turn-item\.updated|thread\.(?:updated|created|metadata-updated|model-selection-updated|provider-switched)|providerThreads|providerTurns|turnItems|visibleTurnItems)"/;
+    /"(?:Exit|text-delta|snapshot|compactSnapshot|providerStatuses|providerStatusDeltas|usageLimitSourcesUpdated|(?:provider-turn|provider-thread|turn-item|project|subagent|message|run)\.updated|thread\.(?:updated|created|patched|deleted|metadata-updated|model-selection-updated|provider-switched)|providerThreads|providerTurns|turnItems|visibleTurnItems)"/;
 type Ev = Partial<Pick<EventTarget, "addEventListener" | "removeEventListener">>;
 type HudEntry = T.HudRegistrationDef;
 type Rec = T.PluginRecord;
@@ -53,6 +56,7 @@ export function createPluginHost({
 }: CreatePluginHostOptions = {}) {
   const incoming = channel<Parameters<T.RpcListener>>(),
     outgoing = channel<Parameters<T.RpcListener>>(),
+    disconnected = channel<[object]>(),
     thread = channel<[string]>(),
     locale = channel<Parameters<T.LocaleChangeListener>>(),
     registry = channel<[]>(),
@@ -65,7 +69,7 @@ export function createPluginHost({
     rawEn: unknown = safeCall(() => JSON.parse(read(K_EN) || "{}")),
     enabled = new Map(Object.entries(isPlainObject(rawEn) ? rawEn : {}));
   let pref = read(K_LOC) || "auto";
-  const setting = <V extends T.HudMode | boolean>(key: string, why: string, val: V) => {
+  const setting = <V extends string | boolean>(key: string, why: string, val: V) => {
     const ch = channel<[V]>();
     return {
       get: () => val,
@@ -80,8 +84,13 @@ export function createPluginHost({
     };
   };
   const initialMode = read(K_MODE) === "model-inline" ? "model-inline" : "thread-details";
+  const accentColor = (value?: string) =>
+    value && /^#[0-9a-f]{6}$/i.test(value) ? value : "#10b981";
   const mode = setting<T.HudMode>(K_MODE, "mode", initialMode),
     stats = setting<boolean>(K_STATS, "turn-stats", !/^(false|0)$/i.test(read(K_STATS) ?? "")),
+    compact = setting<boolean>(K_COMPACT, "appearance", read(K_COMPACT) === "true"),
+    glow = setting<boolean>(K_GLOW, "appearance", read(K_GLOW) === "true"),
+    accent = setting<string>(K_ACCENT, "appearance", accentColor(read(K_ACCENT))),
     detect = () =>
       normalizeLocaleTag(doc?.documentElement?.lang?.trim() || win?.navigator?.language);
   let detected = detect();
@@ -109,8 +118,10 @@ export function createPluginHost({
     segments = registryFor("segments"),
     widgets = registryFor("docked");
   const locId = () => {
-    if (!win?.location || win.location.protocol === "file:") return;
-    const parts = win.location.pathname?.split("/").reverse() ?? [];
+    if (!win?.location) return;
+    const { hash, pathname, protocol } = win.location;
+    const path = hash?.startsWith("#/") ? hash.slice(1) : protocol === "file:" ? "" : pathname;
+    const parts = path?.split(/[?#]/, 1)[0].split("/").reverse() ?? [];
     const decoded = safeCall(() => parts.map(decodeURIComponent));
     return decoded?.find((id) => known.has(id) || UUID.test(id));
   };
@@ -125,6 +136,7 @@ export function createPluginHost({
   type Bind = <A>(fn: (arg: A) => () => void) => (arg: A) => () => void;
   const binds = (b: Bind = (fn) => fn, id?: string) => ({
     onDomReady: b(ready),
+    onRpcClose: b(disconnected.on),
     onThreadChange: b(thread.on),
     onLocaleChange: b(locale.on),
     onHudModeChange: b(mode.on),
@@ -168,6 +180,12 @@ export function createPluginHost({
     getActiveThreadId: () => activeThreadId,
     getHudMode: mode.get,
     getShowTurnStats: stats.get,
+    getCompact: compact.get,
+    setCompact: compact.set,
+    getGlow: glow.get,
+    setGlow: glow.set,
+    getAccent: accent.get,
+    setAccent: (value: string) => accent.set(accentColor(value)),
     getDetectedLocale: () => detected,
     getLocalePreference: () => pref,
     requestHudRender: () => hud.emit("render"),
@@ -278,6 +296,7 @@ export function createPluginHost({
           this.addEventListener("message", ({ data }) => {
             if (typeof data === "string") safeCall(() => host.emitInbound(data, this.#c));
           });
+          this.addEventListener("close", () => disconnected.emit(this.#c), { once: true });
         }
         override send(data: Parameters<WebSocket["send"]>[0]) {
           super.send(data);
@@ -299,6 +318,7 @@ export function createPluginHost({
         };
       }
       win.addEventListener?.("popstate", host.syncActiveThreadFromLocation);
+      win.addEventListener?.("hashchange", host.syncActiveThreadFromLocation);
     },
     installLocaleObserver() {
       host.syncLocaleFromHost();

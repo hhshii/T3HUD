@@ -1,0 +1,89 @@
+.t3p-quota {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.t3p-quota > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.t3p-quota strong {
+  font-weight: 550;
+}
+.t3p-quota a {
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border);
+}
+.t3p-quota a:hover,
+.t3p-quota a:focus-visible {
+  text-decoration-color: currentColor;
+}
+.t3p-quota p,
+.t3p-quota-reset {
+  color: var(--muted-foreground);
+}
+.t3p-quota p {
+  margin: 8px 0 0;
+}
+.t3p-quota-row {
+  padding-block: 12px;
+  display: grid;
+  gap: 8px;
+}
+.t3p-quota-row + .t3p-quota-row {
+  border-top: 1px solid var(--border);
+}
+.t3p-quota dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 10px 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.t3p-quota-reading {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+}
+.t3p-quota-reading dt {
+  align-self: end;
+}
+.t3p-quota-reading dd {
+  margin: 0;
+}
+.t3p-quota-reset {
+  align-self: start;
+}
+.t3p-quota-value {
+  grid-area: 1 / 1 / span 2;
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.t3p-quota-value svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 3;
+}
+@media (forced-colors: active) {
+  .t3p-quota-value circle:first-child {
+    stroke: GrayText;
+  }
+  .t3p-quota-value circle:last-child {
+    stroke: Highlight;
+  }
+}

@@ -14,6 +14,42 @@ function makeMemoryStorage(): StorageLike {
 }
 
 describe("T3HUD Host", () => {
+  it("restores HUD appearance and rejects invalid accent values", () => {
+    const storage = makeMemoryStorage();
+    const options = { storage, windowObj: null, documentObj: null };
+    const host = createPluginHost(options);
+    host.setCompact(true);
+    host.setGlow(true);
+    host.setAccent("#4361ee");
+    const restored = createPluginHost(options);
+    expect(restored.getCompact()).toBe(true);
+    expect(restored.getGlow()).toBe(true);
+    expect(restored.getAccent()).toBe("#4361ee");
+    expect(restored.setAccent("invalid")).toBe("#10b981");
+  });
+
+  it("follows desktop hash routes when side chats subscribe and settings open", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const location = {
+      protocol: "file:",
+      pathname: "/index.html",
+      hash: `#/threads/env/${id}?panel=right`,
+    };
+    const host = createPluginHost({ storage: null, documentObj: null, windowObj: { location } });
+    host.emitOutbound(
+      JSON.stringify({
+        _tag: "Request",
+        id: "2",
+        tag: "orchestration.subscribeThread",
+        payload: { threadId: "side" },
+      }),
+    );
+    expect(host.getActiveThreadId()).toBe(id);
+    location.hash = "#/settings/general#t3hud";
+    host.syncActiveThreadFromLocation();
+    expect(host.getActiveThreadId()).toBe(id);
+  });
+
   it("registers plugins, fans out RPC frames, and handles enable/disable lifecycle", () => {
     const storage = makeMemoryStorage();
     const host = createPluginHost({ storage, windowObj: null, documentObj: null });

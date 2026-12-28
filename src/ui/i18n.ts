@@ -1,12 +1,17 @@
 const ENTRIES = {
   title: "TPS|TPS|TPS|TPS|TPS",
   settings: "Settings|设置|設定|設定|설정",
-  settingsDesc:
-    "Display mode, language, and speed history|展示模式、界面语言与模型速度记录|顯示模式、介面語言與模型速度紀錄|表示モード、言語、モデル速度履歴|표시 모드, 언어 및 모델 속도 기록",
+  preferences: "Preferences|偏好设置|偏好設定|環境設定|환경설정",
+  usage: "Usage & limits|用量与额度|用量與額度|使用量と上限|사용량 및 한도",
+  activity: "Agents|Agent 监控|Agent 監控|エージェント|에이전트",
+  sessions: "Sessions|会话工具|對話工具|セッション|세션",
+  compact: "Compact HUD|紧凑布局|緊湊佈局|コンパクト表示|간결한 레이아웃",
+  glow: "Glow while generating|生成时显示流光|生成時顯示流光|生成中の光彩|생성 중 발광 효과",
+  accent: "Live accent color|实时曲线强调色|即時曲線強調色|ライブグラフの色|실시간 그래프 색상",
+  reset: "Reset|重置|重設|リセット|초기화",
   displayMode: "Display Mode|展示模式|顯示模式|表示モード|표시 모드",
   modeThreadDetails: "Thread Details|会话详情|對話詳情|スレッド詳細|스레드 세부정보",
   modeModelInline: "Composer|输入框|輸入框|入力欄|입력창",
-  save: "Save|保存|儲存|保存|저장",
   language: "Language|界面语言|介面語言|表示言語|언어",
   followT3:
     "Follow T3 ({locale})|跟随 T3 ({locale})|跟隨 T3 ({locale})|T3 に合わせる ({locale})|T3 설정 따름 ({locale})",
@@ -18,8 +23,6 @@ const ENTRIES = {
   outputLabel: "{tokens} tok|输出 {tokens}|輸出 {tokens}|出力 {tokens}|출력 {tokens}",
   turnsMeta:
     "{turns} turns · TTFT {ttft}|{turns} 轮 · TTFT {ttft}|{turns} 輪 · TTFT {ttft}|{turns} ターン · TTFT {ttft}|{turns} 턴 · TTFT {ttft}",
-  shortcutHint:
-    "Option+T opens settings anytime|任意界面按 Option+T 可打开设置|任意畫面按 Option+T 可開啟設定|Option+T でいつでも設定を開けます|Option+T로 언제든 설정 열기",
   inlineTooltip:
     "Live speed · Click for settings (Option+T)|实时生成速度 · 点击打开设置 (Option+T)|即時生成速度 · 點擊開啟設定 (Option+T)|リアルタイム速度 · クリックで設定 (Option+T)|실시간 속도 · 클릭하여 설정 열기 (Option+T)",
   sessionTitle: "Session|会话|對話|セッション|세션",
@@ -95,10 +98,15 @@ export const LOCALE_OPTIONS = {
   ja: "日本語",
   ko: "한국어",
 };
-const columns = Object.entries(ENTRIES).map(([key, values]) => [key, values.split("|")] as const);
-export const MESSAGES = Object.fromEntries(
-  Object.keys(LOCALE_OPTIONS).map((loc, i) => [
-    loc,
-    Object.fromEntries(columns.map(([key, text]) => [key, text[i]])),
-  ]),
-) as Record<string, Record<MessageKey, string>>;
+export function translations<K extends string>(entries: Record<K, string>) {
+  const columns = Object.entries<string>(entries).map(
+    ([key, values]) => [key, values.split("|")] as const,
+  );
+  return Object.fromEntries(
+    Object.keys(LOCALE_OPTIONS).map((loc, i) => [
+      loc,
+      Object.fromEntries(columns.map(([key, text]) => [key, text[i]])),
+    ]),
+  ) as Record<string, Record<K, string>>;
+}
+export const MESSAGES = translations(ENTRIES);

@@ -1,0 +1,92 @@
+.t3p-usage {
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.t3p-usage > header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.t3p-usage > header > strong {
+  margin-inline-end: auto;
+}
+.t3p-usage-options {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: var(--muted);
+}
+.t3p-usage-options button {
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.t3p-usage-options button[aria-pressed="true"] {
+  border-color: var(--border);
+  background: var(--background);
+  font-weight: 550;
+}
+.t3p-usage-options button:is(:hover, [aria-pressed="true"]) {
+  color: var(--foreground);
+}
+.t3p-usage-options button:focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+}
+.t3p-usage p {
+  margin: 6px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.t3p-usage-provider {
+  margin-top: 16px;
+}
+.t3p-usage-scroll {
+  margin-top: 8px;
+  max-height: 18rem;
+  overflow: auto;
+}
+.t3p-usage table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  font-size: 12px;
+}
+.t3p-usage :is(th, td) {
+  padding-block: 5px;
+  text-align: start;
+  font-weight: inherit;
+}
+.t3p-usage tr > :not(:first-child) {
+  text-align: end;
+  white-space: nowrap;
+  padding-inline-start: 12px;
+}
+.t3p-usage :is(thead, tfoot) {
+  position: sticky;
+  background: var(--background);
+}
+.t3p-usage thead {
+  top: 0;
+  color: var(--muted-foreground);
+}
+.t3p-usage thead th {
+  border-bottom: 1px solid var(--border);
+}
+.t3p-usage tfoot {
+  bottom: 0;
+}
+.t3p-usage tfoot :is(th, td) {
+  border-top: 1px solid var(--border);
+}
+.t3p-usage :is(tfoot, strong) {
+  font-weight: 550;
+}

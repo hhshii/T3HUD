@@ -16,7 +16,12 @@ export function contextDisplay(s: SessionMetrics, engine: Hud["engine"], t: Hud[
   const pct = s.contextUsedPercent === null ? null : Math.round(s.contextUsedPercent);
   if (!budget) return { pct, color: "currentColor", remaining: null };
   const fractionLeft = budget.remaining / budget.limit;
-  const color = fractionLeft <= 0.1 ? "#ef4444" : fractionLeft <= 0.2 ? "#f59e0b" : "#10b981";
+  const color =
+    fractionLeft <= 0.1
+      ? "#ef4444"
+      : fractionLeft <= 0.2
+        ? "#f59e0b"
+        : "var(--t3p-accent, #10b981)";
   const remaining = t(budget.compactFirst ? "untilCompact" : "windowRemaining", {
     tokens: engine.formatTokens(budget.remaining),
   });

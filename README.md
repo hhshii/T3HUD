@@ -20,8 +20,17 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 
 ## Two Focused Modes
 
-- **Thread Details (default).** Embeds a minimalist card inside T3 Code's scrollable Thread Details panel, showing Decode `tok/s` with an animated ECG indicator, TTFT and cumulative output tokens, a fixed 60-second live TPS chart with labeled Y-axis ticks, a dashed peak reference and hover tooltip, and a dedicated settings popover.
+- **Thread Details (default).** Embeds a minimalist card inside T3 Code's scrollable Thread Details panel, showing Decode `tok/s` with an animated ECG indicator, TTFT and cumulative output tokens, a fixed 60-second live TPS chart with labeled Y-axis ticks, a dashed peak reference and hover tooltip, and a settings shortcut.
 - **Composer.** Each main and side chat shows live `tok/s` and a context ring beside the model selector. Click the ring to see the speed chart, tokens left until auto-compaction (or until the window fills if no threshold is available), and cache hit rates for the last five completed turns, oldest first. A dash means the rate is unavailable. Click the speed badge or press `Option+T` (`Alt+T`) to open settings.
+
+## Settings and tools
+
+Open **Settings → T3HUD** or search for `T3HUD` in T3 Code settings. The HUD settings button, composer speed badge and `Option+T` open the same page.
+
+- **Preferences.** Display mode, reply stats, language, compact layout, generation glow and accent color apply immediately. View or clear model speed history here.
+- **Usage & limits.** Group today's or this week's turns and tokens by project or model. Weeks begin Monday. Totals cover loaded threads and recent HUD history. Reported session or five-hour and weekly limits include reset countdowns. Opening T3 Usage supplies a separate snapshot of model costs with estimates and partial pricing marked.
+- **Agents.** Inspect activity in loaded threads, latest-turn tool calls and waits, subagent status, available context and the latest before/after compaction counts. Ended subscriptions appear as snapshots.
+- **Sessions.** Search by title, session ID or thread ID and export a selected chat as Markdown. Exports include loaded user and assistant text and may omit earlier messages.
 
 ## Highlights
 
@@ -63,7 +72,7 @@ To return to the stock UI at any time, choose **View → Restore Bundled Fronten
 
 ## Privacy
 
-T3HUD runs entirely locally inside your T3 Code Desktop window. It makes no external network requests, never writes to T3 Code's database or `.app` bundle, and stores model speed history, session IDs, and display preferences in browser `localStorage`.
+T3HUD runs locally inside T3 Code Desktop and observes existing RPC traffic. It stores model speed history, session IDs and display preferences in browser `localStorage`. Search and export keep up to 1,000 titles and 12 chats in memory, capped at 512 messages and 384 Ki UTF-16 code units per chat. Choosing Export saves the selected text to a Markdown file.
 
 ## Development
 

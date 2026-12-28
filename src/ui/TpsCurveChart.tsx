@@ -29,7 +29,7 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   const limit = unit * ([1, 2, 4, 5, 6, 8, 10].find((n) => n * unit >= target) ?? 10);
   const x = (t: number) => LEFT + ((t - start) * (width - LEFT - 6)) / WIN;
   const y = (r: number) => BASE - (r * 56) / limit;
-  const color = isRunning ? "#10b981" : "var(--foreground)";
+  const color = isRunning ? "var(--t3p-accent, #10b981)" : "var(--foreground)";
   const spans = toolSpans.filter((s) => s.endSec > start && s.startSec < end);
   const bands = spans.map((s) => ({
     x: x(Math.max(start, s.startSec)),

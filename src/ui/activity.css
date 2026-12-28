@@ -1,0 +1,85 @@
+.t3p-activity {
+  color: var(--foreground);
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.t3p-activity :is(h3, h4, strong, summary) {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.t3p-activity h3 {
+  font-size: 14px;
+}
+.t3p-activity :is(p, dt, .t3p-activity-meta),
+.t3p-activity > .t3p-activity-head > span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.t3p-activity-head,
+.t3p-activity dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.t3p-activity-head :is(h3, h4),
+.t3p-activity button .t3p-activity-head > span,
+.t3p-activity dd {
+  flex: none;
+  max-width: 65%;
+}
+.t3p-activity-head strong,
+.t3p-activity > .t3p-activity-head > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.t3p-activity-list,
+.t3p-activity details dl {
+  max-height: 16rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.t3p-activity-list {
+  margin-block: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.t3p-activity-list button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  text-align: start;
+  cursor: pointer;
+}
+.t3p-activity-list button + button {
+  border-top: 1px solid var(--border);
+}
+.t3p-activity-list button:is([aria-pressed="true"], :hover) {
+  background: var(--muted);
+}
+.t3p-activity-list button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--primary);
+}
+.t3p-activity-list button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.t3p-activity details {
+  margin-bottom: 12px;
+}
+.t3p-activity summary {
+  cursor: pointer;
+}
+.t3p-activity dl:not(:empty) {
+  margin-block: 6px;
+}
+.t3p-activity dl > div {
+  padding-block: 3px;
+}
+.t3p-activity dd {
+  text-align: end;
+}

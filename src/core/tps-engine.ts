@@ -581,7 +581,11 @@ export function sessionMetrics(thread: Thread, settled: Ledger, size: number) {
   let at = newer ? ts(latest.updatedAt) : (cur?.updated ?? null);
   let used = num(primary?.usedTokens) ?? num(fallback?.usedTokens);
   const max = num(primary?.maxTokens) || num(fallback?.maxTokens) || null;
-  const auto = num(primary?.autoCompactThreshold) || num(fallback?.autoCompactThreshold) || null;
+  const automatic = primary?.compactsAutomatically ?? fallback?.compactsAutomatically;
+  const auto =
+    automatic === false
+      ? null
+      : num(primary?.autoCompactThreshold) || num(fallback?.autoCompactThreshold) || null;
   const compactFirst = auto !== null && (max === null || auto <= max);
   const limit = compactFirst ? auto : max;
   for (const [k, c] of thread.compactions)
@@ -628,7 +632,7 @@ class Thread {
   model: string | null = null;
   activeProvider: string | null = null;
   providers = new Map<string, Provider>();
-  compactions = new Map<string, { at: number; after: number }>();
+  compactions = new Map<string, { at: number; before: number | null; after: number }>();
   turns = new Map<string, Turn>();
   messages = new Map<string, Item>();
   active = new Set<Turn>();
@@ -833,7 +837,11 @@ class Thread {
     if (it.type === "compaction" && it.status === "completed" && after !== null) {
       const k = str(r.providerThreadId) ?? turn?.providerThreadId ?? "";
       const time = it.completedAt ?? at;
-      if (time >= (this.compactions.get(k)?.at ?? 0)) this.compactions.set(k, { after, at: time });
+      const previous = this.compactions.get(k);
+      if (time >= (previous?.at ?? 0)) {
+        const before = num(r.beforeTokenCount) ?? (previous?.at === time ? previous.before : null);
+        this.compactions.set(k, { before, after, at: time });
+      }
     }
     if (OUTPUT.has(it.type)) {
       const text = str(r.text) ?? str(r.markdown) ?? "";

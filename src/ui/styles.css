@@ -20,7 +20,7 @@
   content: " · ";
 }
 :is(.t3p-ecg.is-live, .t3p-live) {
-  color: #10b981;
+  color: var(--t3p-accent, #10b981);
 }
 .t3p-ecg-pulse {
   stroke-dasharray: 44 100;
@@ -115,6 +115,39 @@
 .t3p-switch:checked {
   background: radial-gradient(circle at 23px, var(--background) 6.5px, transparent 7px)
     var(--foreground);
+}
+[data-t3p-compact] .t3p-card {
+  gap: 4px;
+  padding: 6px 10px;
+}
+[data-t3p-compact] .t3p-grid {
+  row-gap: 1px;
+}
+[data-t3p-compact] .t3p-percent {
+  display: none;
+}
+[data-t3p-compact] .t3p-overview {
+  width: 24px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-t3p-glow] :is(.t3p-inline-badge, .t3p-card):has(.t3p-ecg.is-live) {
+    background-image: linear-gradient(
+      105deg,
+      transparent 40%,
+      color-mix(in srgb, var(--t3p-accent) 12%, transparent),
+      transparent 60%
+    );
+    background-size: 250% 100%;
+    animation: t3p-glow 3s linear infinite;
+  }
+}
+@keyframes t3p-glow {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .t3p-ecg-pulse {

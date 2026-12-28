@@ -1,0 +1,86 @@
+[data-workspace-area="settings-nav"] p[role="status"]:has(+ .t3p-search-result),
+[data-t3p-open] > :not(header, .t3p-settings-page),
+[data-t3p-open] > header nav li[aria-current]:not(.t3p-crumb),
+[data-t3p-open] > header > div > button:not(:last-child) {
+  display: none;
+}
+.t3p-search-result:is(:hover, :focus-visible) {
+  background: var(--sidebar-row-hover);
+}
+.t3p-settings-page {
+  min-height: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.t3p-sections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.t3p-sections kbd {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.t3p-sections button {
+  cursor: pointer;
+  padding-block: 8px;
+  color: var(--muted-foreground);
+  border-bottom: 2px solid transparent;
+}
+.t3p-sections button:hover,
+.t3p-sections button[aria-pressed="true"] {
+  color: var(--foreground);
+}
+.t3p-sections button[aria-pressed="true"] {
+  font-weight: 550;
+  border-bottom-color: var(--t3p-accent);
+}
+.t3p-page-content > section {
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 40%, transparent);
+  padding: 16px;
+}
+.t3p-page-content > .t3p-preferences {
+  padding-block: 0;
+}
+.t3p-preferences > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding-block: 10px;
+}
+.t3p-preferences > * + * {
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.t3p-preferences :is(select, button, input) {
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.t3p-preferences :is(select, button) {
+  max-width: 60%;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.t3p-preferences select {
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+.t3p-preferences button {
+  color: var(--muted-foreground);
+}
+.t3p-preferences button:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.t3p-preferences input[type="color"] {
+  width: 32px;
+  height: 28px;
+}

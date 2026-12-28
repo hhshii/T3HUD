@@ -1,4 +1,8 @@
 import { installHud } from "./App.tsx";
+import { installUsage } from "../core/usage.ts";
+import { installQuota } from "../core/quota.ts";
+import { installSessions } from "../core/sessions.ts";
+import { installActivity } from "../core/activity.ts";
 import type { PluginHost, TpsStoreLike, TpsEngineApi } from "../core/types.ts";
 import "./styles.css";
 
@@ -28,6 +32,12 @@ if (host && engine)
       ctx.onRpcOutbound(store.handleOutboundMessage.bind(store));
       ctx.onRpcInbound(store.handleInboundMessage.bind(store));
       ctx.onThreadChange((id) => store.setActiveThreadId(id));
+      const cleanup = [
+        installUsage(ctx, store),
+        installQuota(ctx),
+        installSessions(ctx, store),
+        installActivity(ctx, store),
+      ];
       globalThis.__T3_TPS__ = debugApi(host, store, engine);
       let dispose: (() => void) | undefined;
       ctx.onDomReady(() => {
@@ -35,6 +45,7 @@ if (host && engine)
       });
       return () => {
         dispose?.();
+        for (const stop of cleanup) stop();
         if (globalThis.__T3_TPS__?.store === store) delete globalThis.__T3_TPS__;
       };
     },

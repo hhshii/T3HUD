@@ -1,0 +1,62 @@
+.t3p-sessions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.t3p-sessions header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.t3p-sessions strong {
+  font-weight: 550;
+}
+.t3p-sessions :is(input, select, button) {
+  min-width: 0;
+  min-height: 31px;
+  color: inherit;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  text-overflow: ellipsis;
+}
+.t3p-sessions :is(input, select) {
+  width: 100%;
+}
+.t3p-sessions :is(select, button:enabled) {
+  cursor: pointer;
+}
+.t3p-sessions button:enabled:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.t3p-sessions :focus-visible {
+  outline: 2px solid var(--ring, var(--foreground));
+  outline-offset: 1px;
+}
+.t3p-sessions button:disabled {
+  opacity: 0.55;
+}
+.t3p-sessions :is(p, dl) {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.t3p-sessions dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+}
+.t3p-sessions dd {
+  margin: 0;
+  user-select: all;
+  color: var(--foreground);
+  font-family: var(--font-mono, monospace);
+}

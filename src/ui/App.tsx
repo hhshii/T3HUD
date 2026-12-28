@@ -2,7 +2,8 @@ import { h, render } from "preact";
 import type * as T from "../core/types.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
 import { installMenus, resolveSurfaceThreadId } from "./SessionContextMenu.tsx";
-import { Settings } from "./SettingsPopover.tsx";
+import { SettingsPage } from "./SettingsPage.tsx";
+import { installSettingsNavigation, openSettings } from "./settings-navigation.ts";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
 import { throttle } from "./throttle.ts";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
@@ -26,7 +27,7 @@ const inline = `:is(${picker},[data-chat-provider-unavailable="true"])`;
 const row =
   ':is([data-timeline-row-kind="assistant-meta"],[data-timeline-row-kind="message"][data-message-role="assistant"])[data-message-id]';
 const meta = ":scope > div > div.flex.items-center.text-xs.tabular-nums";
-const own = "[data-t3p-mount],.t3p-popover,.t3p-ctx-menu,.t3p-toast";
+const own = "[data-t3p-mount],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page";
 const targets = `${card},${inline},${row}`;
 const inlineCls = "t3p-inline-host shrink-0 mr-1";
 const cardCls = "t3p-details-host shrink-0 w-full border-t border-border";
@@ -48,14 +49,33 @@ function content(el: Element) {
 
 export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine: T.TpsEngineApi) {
   const hud: Hud = { host, store, engine, t: host.createTranslator(MESSAGES) };
-  const fallback = document.createElement("div");
-  Object.assign(fallback, { id: "t3-plugin-react-root", className: "contents" });
-  document.body.append(fallback);
   const menus = installMenus(hud);
   const mounts = new Map<Element, Mount>();
   const active = new Set<Mount>();
   const dirty = new Set<Element>();
   const { signal } = menus;
+  let settingsRoot: HTMLElement | undefined;
+  function renderSettings() {
+    if (settingsRoot) render(h(SettingsPage, hud), settingsRoot);
+  }
+  installSettingsNavigation(
+    (root) => {
+      settingsRoot = root;
+      renderSettings();
+    },
+    (root) => {
+      render(null, root);
+      settingsRoot = undefined;
+    },
+    signal,
+  );
+  const root = document.documentElement;
+  function appearance() {
+    root.toggleAttribute("data-t3p-compact", host.getCompact());
+    root.toggleAttribute("data-t3p-glow", host.getGlow());
+    root.style.setProperty("--t3p-accent", host.getAccent());
+  }
+  appearance();
   let revision = -1;
   let frame = 0;
 
@@ -157,14 +177,12 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
   const attributeFilter = attrs.split(" ");
   observer.observe(document.body, { subtree: true, childList: true, attributeFilter });
   const reset = () => {
-    render(h(Settings, hud), fallback);
     document.querySelectorAll(targets).forEach(queue);
   };
   const shortcut = (e: KeyboardEvent) => {
     if (e.code !== "KeyT" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
     e.preventDefault();
-    const btn = document.querySelector<HTMLButtonElement>("[data-t3p-mount] .t3p-settings");
-    (btn ?? fallback.querySelector("button"))?.click();
+    openSettings();
   };
   document.addEventListener("keydown", shortcut, { signal });
   const unsub = store.subscribe(() => {
@@ -172,12 +190,15 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
     update();
   });
   host.subscribeHud((r) => {
+    renderSettings();
+    if (r === "appearance") return appearance();
     const sel = r === "mode" ? `${card},${inline}` : r === "turn-stats" ? row : targets;
     document.querySelectorAll(sel).forEach(queue);
   });
   host.onThreadChange(reset);
   host.onLocaleChange(() => {
     hud.t = host.createTranslator(MESSAGES);
+    renderSettings();
     mounts.forEach((m) => (m.data = undefined));
     reset();
   });
@@ -190,7 +211,8 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
     cancelAnimationFrame(frame);
     observer.disconnect();
     mounts.forEach(detach);
-    render(null, fallback);
-    fallback.remove();
+    root.removeAttribute("data-t3p-compact");
+    root.removeAttribute("data-t3p-glow");
+    root.style.removeProperty("--t3p-accent");
   };
 }
