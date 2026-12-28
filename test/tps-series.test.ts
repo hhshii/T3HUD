@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { TpsStore, type Row } from "../src/core/tps-engine.ts";
+import { historySeries } from "../src/core/tps-series.ts";
+import { SpeedHistory } from "../src/core/tps-history.ts";
 
 const thread = { id: "sample" };
 const running = { id: "turn", status: "running", startedAt: 0 };
@@ -27,6 +29,103 @@ function meter() {
 }
 
 describe("live decode sampling", () => {
+  it("preserves post-tool first-token timing when the same message spans a pane switch", () => {
+    const history = new SpeedHistory();
+    const store = new TpsStore(thread.id, history);
+    const tool = {
+      id: "call",
+      providerTurnId: running.id,
+      type: "command_execution",
+      status: "completed",
+      startedAt: 3000,
+      completedAt: 5000,
+    };
+    const view = (n: number, at: number) => ({
+      thread,
+      providerTurns: [running],
+      turnItems: [text(n, at), tool],
+    });
+    store.update({ thread, providerTurns: [running] }, false, 0);
+    store.update({ thread, providerTurns: [running], turnItems: [text(200, 3000)] }, false, 3000);
+    store.update(view(210, 7000), false, 7000);
+    store.update(view(300, 8000), false, 8000);
+    expect(store.getThreadSummary(8000).currentTurn?.displayTps).toBe(100);
+    store.retainCurrentCurve();
+    const reopened = new TpsStore(thread.id, history);
+    reopened.update(view(300, 8000), false, 8000);
+    expect(reopened.getThreadSummary(8000).currentTurn?.displayTps).toBe(100);
+    reopened.update(view(400, 9000), false, 9000);
+    expect(reopened.getThreadSummary(9000).currentTurn?.displayTps).toBe(100);
+  });
+
+  it("retains the observed curve across pane switches without counting unseen output as a burst", () => {
+    const history = new SpeedHistory();
+    const open = (env = "desk") => new TpsStore(thread.id, history, env);
+    const view = (n: number, at: number) => ({
+      thread,
+      providerTurns: [running],
+      turnItems: [text(n, at)],
+    });
+    const first = open();
+    first.update(view(0, 0), false, 0);
+    first.update(view(100, 2000), false, 2000);
+    first.update(view(130, 2500), false, 2500);
+    const samples = first.getThreadSummary(2500).currentTurn!.tpsSeries;
+    expect(samples.map((p) => p.tps)).toEqual([100, 130]);
+    first.retainCurrentCurve();
+
+    const other = open("remote");
+    other.update(view(500, 6000), false, 6000);
+    expect(other.getThreadSummary(6000).currentTurn!.tpsSeries).toEqual([]);
+    const resumed = open();
+    resumed.update(view(500, 6000), false, 6000);
+    expect(resumed.getThreadSummary(6000).currentTurn!.tpsSeries).toEqual(samples);
+    resumed.update(view(530, 6500), false, 6500);
+    const fresh = resumed.getThreadSummary(6500).currentTurn!;
+    expect(fresh.tpsSeries.at(-1)).toMatchObject({ gapBefore: true, tps: 30 });
+    expect(fresh.peakTps).toBe(130);
+
+    const done = {
+      ...view(530, 7000),
+      providerTurns: [
+        {
+          ...running,
+          status: "completed",
+          completedAt: 7000,
+          turnTokenUsage: { outputTokens: 530 },
+        },
+      ],
+    };
+    resumed.update(done, false, 7000);
+    const final = resumed.getThreadSummary(7000).currentTurn!;
+    resumed.retainCurrentCurve();
+    const reopened = open();
+    reopened.update(done, false, 9000);
+    expect(reopened.getThreadSummary(9000).currentTurn!.tpsSeries).toEqual(final.tpsSeries);
+  });
+
+  it("reconstructs the initial wait and separate generation segments for reopened turns", () => {
+    const turn = {
+      wallMs: 10000,
+      ttftMs: 1000,
+      ttftPending: false,
+      displayTps: 50,
+      toolSpans: [{ startSec: 3, endSec: 5 }],
+    };
+    expect(historySeries(turn).map((p) => [p.elapsedSec, p.tps, p.phase])).toEqual([
+      [0, 0, "gen"],
+      [0.97, 0, "gen"],
+      [1, 50, "gen"],
+      [2.97, 50, "gen"],
+      [3, 0, "tool"],
+      [5, 50, "gen"],
+      [10, 50, "gen"],
+    ]);
+    expect(historySeries({ ...turn, ttftPending: true })).toEqual([]);
+    expect(historySeries({ ...turn, toolSpans: [{ startSec: 3, endSec: 10 }] }).at(-1)?.phase).toBe(
+      "tool",
+    );
+  });
   it("publishes the open edge immediately and expires deltas at one second", () => {
     const { update, read } = meter();
     const a = update(1000, [text(50, 1000)]);

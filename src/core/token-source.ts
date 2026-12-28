@@ -143,6 +143,7 @@ export function observeTokens(
     resetHistory();
     window.clearTimeout(timer);
     unsubscribe();
+    store.retainCurrentCurve();
   };
   try {
     update();

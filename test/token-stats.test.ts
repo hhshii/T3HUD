@@ -320,15 +320,16 @@ describe("chat token counters", () => {
       stats: false,
       units: "full",
     });
-    expect(host.getTokenOptions().chart).toBe(false);
+    expect(host.getTokenOptions().chart).toBe(true);
     host.setTokenOptions({
       mode: "both",
-      chart: true,
+      chart: false,
       context: "icon",
       speed: false,
       trend: false,
     });
     const tokens = host.getTokenOptions();
+    expect(tokens.chart).toBe(false);
     expect(createPluginHost({ storage }).getTokenOptions()).toEqual(tokens);
     expect(() =>
       importPreferences(
@@ -342,6 +343,31 @@ describe("chat token counters", () => {
     ).toThrow();
     expect(host.getOptions().enabled).toBe(true);
     expect(host.getTokenOptions()).toEqual(tokens);
+  });
+
+  it("shows charts by default and honors the most recent explicit setting across upgrades", () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    };
+    const load = () => createPluginHost({ storage });
+    expect(load().getTokenOptions().chart).toBe(true);
+    expect(load().getTokenOptions().accent).toBe("#10b981");
+    values.set("t3code-plugin:chart:v1", "false");
+    values.set("t3code-plugin:accent:v1", "#2b85ce");
+    expect(load().getTokenOptions().chart).toBe(false);
+    values.set(
+      "t3hud:token-settings:v1",
+      JSON.stringify({ mode: "both", stats: true, units: "compact" }),
+    );
+    const host = load();
+    expect(host.getTokenOptions().chart).toBe(false);
+    expect(host.getTokenOptions().accent).toBe("#2b85ce");
+    host.setTokenOptions({ chart: true, accent: "#ff9977" });
+    expect(load().getTokenOptions()).toMatchObject({ chart: true, accent: "#ff9977" });
+    expect(() => host.setTokenOptions({ accent: "var(--primary)" })).toThrow();
+    expect(load().getTokenOptions().accent).toBe("#ff9977");
   });
 
   it("orders the last five completed turns across pages and preserves missing and zero cache rates", () => {
@@ -403,6 +429,7 @@ describe("chat token counters", () => {
           context: "muted",
           stats: false,
           chart: false,
+          accent: "#228899",
           locale: "zh",
         },
       }),
@@ -412,6 +439,7 @@ describe("chat token counters", () => {
       speed: true,
       context: "muted",
       chart: false,
+      accent: "#228899",
       stats: false,
       trend: false,
       units: "chinese",

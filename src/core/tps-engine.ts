@@ -1,6 +1,6 @@
 import { isPlainObject as isObj, safeCall } from "./common.ts";
 import { TpsSeries, type Interval } from "./tps-series.ts";
-import type { SpeedHistory, SpeedRecord } from "./tps-history.ts";
+import type { RetainedCurve, SpeedHistory, SpeedRecord } from "./tps-history.ts";
 
 export type Row = Record<string, unknown>;
 const running = (status: string) =>
@@ -215,8 +215,23 @@ class Turn {
     }
   }
 
+  private get sampleTotal() {
+    return Math.max(this.estimate, this.exact, num(this.usage?.outputTokens) ?? 0);
+  }
+
+  restoreCurve(curve: RetainedCurve, now: number) {
+    this.series = curve.series;
+    this.series.resume(now, this.sampleTotal);
+    this.stepStarts = curve.stepStarts;
+    this.firstToken = Math.min(this.firstToken, curve.firstToken);
+    this.usageTimes = curve.usageTimes.concat(
+      this.usageTimes.filter((t) => t > (curve.usageTimes.at(-1) ?? -1)),
+    );
+    this.cached = null;
+  }
+
   sample(now: number, initial: boolean) {
-    const total = Math.max(this.estimate, this.exact, num(this.usage?.outputTokens) ?? 0);
+    const total = this.sampleTotal;
     // The first projection may already contain minutes of text. Only new
     // deltas belong to the one-second rate.
     this.series ??= new TpsSeries(this.startedAt, initial ? total : 0);
@@ -545,6 +560,20 @@ export class TpsStore {
     return this.truncated;
   }
 
+  retainCurrentCurve() {
+    const current = this.summary?.currentTurn;
+    if (!current?.tpsSeries.length) return;
+    const turn = this.turns.get(current.turnId);
+    if (!turn?.series) return;
+    const { series, stepStarts, firstToken, usageTimes } = turn;
+    this.speeds?.keepCurve(this.environmentId, this.threadId, turn.id, {
+      series,
+      stepStarts,
+      firstToken,
+      usageTimes,
+    });
+  }
+
   setHistory(counts: ReturnType<typeof olderTurnCounts>) {
     if (!this.truncated) return;
     this.history = counts;
@@ -638,6 +667,16 @@ export class TpsStore {
     }
     for (const [id, item] of this.items) if (!items.has(id)) this.remove(item);
     this.items = items;
+    const latest = this.ordered[0];
+    if (latest && !latest.series && this.speeds) {
+      const curve = this.speeds.takeCurve(
+        this.environmentId,
+        this.threadId,
+        latest.id,
+        latest.startedAt,
+      );
+      if (curve) latest.restoreCurve(curve, now);
+    }
     for (const turn of this.ordered) {
       if (running(turn.status)) {
         turn.sample(now, this.previousUpdate === undefined || turn.startedAt < this.previousUpdate);

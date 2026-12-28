@@ -77,6 +77,7 @@ export function Preferences({ host, t }: Props) {
     "TPS tok/s TTFT Token",
     ...Object.values(tokenSwitches).map((key) => t(key)),
     t("context"),
+    t("accent"),
     ...contextModes.map((value) => t(value)),
     t("modelHistory"),
     ...models.map((row) => row.model),
@@ -305,6 +306,23 @@ export function Preferences({ host, t }: Props) {
               />
             </div>
           ))}
+          <div class="t3p-row">
+            <label for="t3p-accent">{t("accent")}</label>
+            <button
+              type="button"
+              disabled={tokens.accent === tokenDefaults.accent}
+              aria-label={t("reset") + " " + t("accent")}
+              onClick={() => setTokens({ accent: tokenDefaults.accent })}
+            >
+              {t("reset")}
+            </button>
+            <input
+              type="color"
+              id="t3p-accent"
+              value={tokens.accent}
+              onInput={(event) => setTokens({ accent: event.currentTarget.value })}
+            />
+          </div>
           <div class="t3p-row">
             <label for="t3p-units">{t("units")}</label>
             <select

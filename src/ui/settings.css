@@ -132,9 +132,20 @@
   flex: 1;
   overflow-wrap: anywhere;
 }
-.t3p-row:has(:disabled) > label {
+.t3p-row:has(:is(input, select):disabled) > label {
   opacity: 0.55;
   cursor: default;
+}
+#t3p-accent {
+  padding: 0;
+  width: 32px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+}
+#t3p-accent::-webkit-color-swatch {
+  border: 1px solid var(--border);
+  border-radius: 5px;
 }
 .t3p-theme-note {
   display: block;

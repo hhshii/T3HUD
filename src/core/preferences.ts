@@ -127,6 +127,7 @@ export type TokenOptions = {
   speed: boolean;
   context: (typeof contextModes)[number];
   chart: boolean;
+  accent: string;
   trend: boolean;
 };
 export const tokenDefaults: TokenOptions = {
@@ -135,12 +136,15 @@ export const tokenDefaults: TokenOptions = {
   units: "compact",
   speed: true,
   context: "standard",
-  chart: false,
+  chart: true,
+  accent: "#10b981",
   trend: true,
 };
 export const tokenKeys = Object.keys(tokenDefaults) as (keyof TokenOptions)[];
 
-function parseTokens(raw: unknown) {
+const isAccent = (v: unknown): v is string => typeof v === "string" && /^#[a-f0-9]{6}$/i.test(v);
+
+function parseTokens(raw: unknown, fallback = tokenDefaults) {
   if (!isPlainObject(raw)) throw new Error("Invalid token settings");
   const {
     mode,
@@ -148,26 +152,33 @@ function parseTokens(raw: unknown) {
     units,
     speed = tokenDefaults.speed,
     context = tokenDefaults.context,
-    chart = tokenDefaults.chart,
+    chart = fallback.chart,
+    accent = fallback.accent,
     trend = tokenDefaults.trend,
   } = raw;
   if (
     typeof stats !== "boolean" ||
     typeof speed !== "boolean" ||
     typeof chart !== "boolean" ||
+    !isAccent(accent) ||
     typeof trend !== "boolean" ||
     !contextModes.some((value) => value === context) ||
     !modes.some((m) => m === mode) ||
     !tokenUnits.some((unit) => unit === units)
   )
     throw new Error("Invalid token settings");
-  return { mode, stats, units, speed, context, chart, trend } as TokenOptions;
+  return { mode, stats, units, speed, context, chart, accent, trend } as TokenOptions;
 }
 
 export function createTokenOptions(storage: StorageLike | null | undefined, notify: () => void) {
   const saved = safeCall(() => {
+    const legacyChart = storage?.getItem("t3code-plugin:chart:v1");
+    const chart =
+      legacyChart == null ? tokenDefaults.chart : !/^(false|0)$/i.test(legacyChart.trim());
+    const oldAccent = storage?.getItem("t3code-plugin:accent:v1");
+    const accent = isAccent(oldAccent) ? oldAccent : tokenDefaults.accent;
     const raw = storage?.getItem(tokenStorage);
-    if (raw) return parseTokens(JSON.parse(raw));
+    if (raw) return parseTokens(JSON.parse(raw), { ...tokenDefaults, chart, accent });
     const old = JSON.parse(storage?.getItem(legacyKey) ?? "{}");
     const mode = storage?.getItem("t3code-plugin:hud:mode:v1");
     const stats = storage?.getItem("t3code-plugin:turn-stats:v1");
@@ -178,7 +189,8 @@ export function createTokenOptions(storage: StorageLike | null | undefined, noti
       context: contextModes.find((value) => value === old?.context) ?? tokenDefaults.context,
       speed: old?.speed !== false,
       trend: old?.trend !== false,
-      chart: storage?.getItem("t3code-plugin:chart:v1") === "true",
+      chart,
+      accent,
     };
   });
   let options = saved ?? tokenDefaults;

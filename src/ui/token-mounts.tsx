@@ -56,6 +56,7 @@ export function installTokenStats(host: PluginContext, signal: AbortSignal) {
   const mounts = new Map<Element, Mount>();
   const chats = new Map<string, Chat>();
   let options = host.getTokenOptions();
+  const toggleChart = () => host.setTokenOptions({ chart: !options.chart });
   let frame = 0;
   let source: ReturnType<typeof loadTokenSource> | undefined;
   function paint(key: string, store: TpsStore | null) {
@@ -69,6 +70,7 @@ export function installTokenStats(host: PluginContext, signal: AbortSignal) {
       const turn = message && store ? store.getTurnByMessageId(message, now) : null;
       const value = message ? turn : (summary ?? null);
       if (value === mount.value) continue;
+      if (mount.value === undefined) node.style.setProperty("--t3p-tps-accent", options.accent);
       mount.value = value;
       if (message) render(turn ? <TurnStatsBar t={t} units={units} turn={turn} /> : null, node);
       else
@@ -77,6 +79,7 @@ export function installTokenStats(host: PluginContext, signal: AbortSignal) {
             <TokenStats
               t={t}
               options={options}
+              toggleChart={toggleChart}
               summary={summary}
               inline={node.dataset.t3pMount === "model-inline"}
             />

@@ -1,5 +1,6 @@
 import { isPlainObject, safeCall } from "./common.ts";
 import type { TurnMetrics } from "./tps-engine.ts";
+import type { TpsSeries } from "./tps-series.ts";
 import type { StorageLike } from "./types.ts";
 
 const storageKey = "t3hud:model-history:v3";
@@ -46,11 +47,18 @@ function entry(raw: unknown) {
   };
 }
 export type SpeedRecord = NonNullable<ReturnType<typeof entry>>;
+export type RetainedCurve = {
+  series: TpsSeries;
+  stepStarts: number[];
+  firstToken: number;
+  usageTimes: number[];
+};
 const key = (env: string, thread: string, turn: string) => JSON.stringify([env, thread, turn]);
 
 // One shared, bounded log per frontend. Only settled measurements are persisted.
 export class SpeedHistory {
   private records = new Map<string, SpeedRecord>();
+  private curves = new Map<string, RetainedCurve>();
   private clearedAt = -1;
   private dirty = false;
   private readonly storage: StorageLike | null;
@@ -71,8 +79,26 @@ export class SpeedHistory {
   }
 
   remove(env: string, thread: string, turn: string) {
+    this.curves.delete(key(env, thread, turn));
     if (this.records.delete(key(env, thread, turn))) this.dirty = true;
     if (env && this.records.delete(key("", thread, turn))) this.dirty = true;
+  }
+
+  // Retain only the numeric trace when a pane unmounts. Its subscription
+  // and timer are disposed, and these samples never enter local storage.
+  keepCurve(env: string, thread: string, turn: string, curve: RetainedCurve) {
+    const id = key(env, thread, turn);
+    this.curves.delete(id);
+    this.curves.set(id, curve);
+    if (this.curves.size > 16) this.curves.delete(this.curves.keys().next().value!);
+  }
+
+  takeCurve(env: string, thread: string, turn: string, start: number) {
+    const id = key(env, thread, turn);
+    const curve = this.curves.get(id);
+    if (!curve) return;
+    this.curves.delete(id);
+    if (curve.series.start === start) return curve;
   }
 
   record(environmentId: string, threadId: string, turn: TurnMetrics) {
@@ -107,6 +133,7 @@ export class SpeedHistory {
 
   clear() {
     this.records.clear();
+    this.curves.clear();
     // Reopening an already loaded timeline must not undo an explicit clear.
     this.clearedAt = Date.now();
     this.dirty = true;

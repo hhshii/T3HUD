@@ -19,6 +19,7 @@ const ENTRIES = {
   standard: "Standard|标准|標準|標準|기본",
   muted: "Grayscale|灰阶|灰階|グレースケール|회색조",
   icon: "Icon only|仅图标|僅圖示|アイコンのみ|아이콘만",
+  accent: "Chart accent|统计图表强调色|統計圖表強調色|グラフの強調色|차트 강조 색상",
   chartToggle: "Speed chart|速度曲线|速度曲線|速度グラフ|속도 그래프",
   modelHistory: "Model History|模型速度历史|模型速度歷史|モデル速度履歴|모델 속도 기록",
   clear: "Clear|清空|清除|クリア|지우기",

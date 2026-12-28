@@ -12,7 +12,7 @@ import {
 } from "../core/tps-engine.ts";
 import type { MessageKey } from "./i18n.ts";
 import { openSettings } from "./settings-navigation.ts";
-import { EcgIcon, SettingsIcon } from "./EcgIcon.tsx";
+import { ChartIcon, EcgIcon, SettingsIcon } from "./EcgIcon.tsx";
 import { RollingNumber } from "./RollingNumber.tsx";
 import { TpsCurveChart } from "./TpsCurveChart.tsx";
 import "./token-stats.css";
@@ -185,6 +185,7 @@ type SummaryProps = {
   t: Props["t"];
   options: TokenOptions;
   summary: ThreadSummary;
+  toggleChart: () => void;
 };
 
 function settings(event: MouseEvent) {
@@ -203,7 +204,7 @@ function Speed({ turn, inline, t }: { turn: TurnMetrics | null; inline: boolean;
       <EcgIcon state={state} size={inline ? 13 : 14} />
       {ready ? (
         <>
-          <strong class={live && !waiting ? "t3p-live" : ""}>
+          <strong>
             {estimate && "~"}
             <RollingNumber live={live} value={turn.displayTps} text={formatTps(turn.displayTps)} />
           </strong>{" "}
@@ -236,10 +237,10 @@ function contextDisplay({ summary: { session }, options, t }: SummaryProps) {
   const color = !budget
     ? "currentColor"
     : fraction <= 0.1
-      ? "var(--destructive, #ef4444)"
+      ? "#ef4444"
       : fraction <= 0.2
-        ? "var(--warning, #f59e0b)"
-        : "var(--t3p-theme)";
+        ? "#f59e0b"
+        : "var(--t3p-tps-accent)";
   const remaining =
     budget &&
     t(budget.compactFirst ? "untilCompact" : "windowRemaining", {
@@ -250,27 +251,34 @@ function contextDisplay({ summary: { session }, options, t }: SummaryProps) {
 
 function RecentTurns({ summary: { recentCompletedTurns: turns }, t }: SummaryProps) {
   if (turns.length < 2) return null;
+  const hasCache = turns.some((turn) => turn.cacheHitRate !== null);
+  const title = hasCache ? t("recentCache", { count: turns.length }) : t("turnSpeed") + " · tok/s";
   return (
     <section class="t3p-recent">
-      <header>
-        <strong>tok/s</strong>
-        <span>{t("recentCache", { count: turns.length })}</span>
-      </header>
-      <ol>
+      <strong>{title}</strong>
+      <ol class="t3p-cache-trend" aria-label={title}>
         {turns.map((turn) => {
-          const title = [
+          const rate = turn.cacheHitRate;
+          const label = [
             turn.model,
+            speed(turn),
             turn.ttftMs !== null && t("firstTokenLabel", { ttft: formatTtft(turn.ttftMs) }),
             turn.isPartialUsage && t("sessionPartial"),
           ]
             .filter(Boolean)
             .join(" · ");
           return (
-            <li key={turn.turnId} title={title}>
-              <span>{speed(turn, false) || "—"}</span>
-              <span>
-                {turn.cacheHitRate === null ? "—" : formatCacheRate(turn.cacheHitRate) + "%"}
-              </span>
+            <li key={turn.turnId} title={label}>
+              {hasCache ? (
+                <>
+                  <div class="t3p-cache-track" aria-hidden="true">
+                    <div style={{ width: (rate ?? 0) * 100 + "%" }} />
+                  </div>
+                  {rate === null ? "—" : formatCacheRate(rate) + "%"}
+                </>
+              ) : (
+                speed(turn, false) || "—"
+              )}
             </li>
           );
         })}
@@ -314,17 +322,32 @@ function SessionDetails(props: SummaryProps & { inline: boolean }) {
     <section class="t3p-token-summary" aria-label={t("tokenStats")}>
       <header>
         <Speed t={t} inline={false} turn={turn} />
-        {!inline && (
+        <span class="t3p-chart-actions">
           <button
             type="button"
-            class="t3p-token-button t3p-settings"
-            title={t("settings")}
-            aria-label={t("settings")}
-            onClick={settings}
+            class="t3p-token-button t3p-chart-toggle"
+            title={t("chartToggle")}
+            aria-label={t("chartToggle")}
+            aria-pressed={options.chart}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.toggleChart();
+            }}
           >
-            <SettingsIcon />
+            <ChartIcon />
           </button>
-        )}
+          {!inline && (
+            <button
+              type="button"
+              class="t3p-token-button t3p-settings"
+              title={t("settings")}
+              aria-label={t("settings")}
+              onClick={settings}
+            >
+              <SettingsIcon />
+            </button>
+          )}
+        </span>
       </header>
       {turn && (
         <small class="t3p-caption" key={turn.turnId}>
@@ -337,8 +360,8 @@ function SessionDetails(props: SummaryProps & { inline: boolean }) {
           )}
         </small>
       )}
-      {options.chart && turn && (turn.tpsSeries.length > 0 || (!live && turn.displayTps > 0)) && (
-        <TpsCurveChart key={turn.turnId} turn={turn} />
+      {options.chart && turn && (live || turn.tpsSeries.length > 0 || turn.displayTps > 0) && (
+        <TpsCurveChart key={turn.turnId} turn={turn} label={t("chartToggle")} />
       )}
       {!!hasSession && (
         <>

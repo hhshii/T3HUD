@@ -2,6 +2,7 @@ import { minBy } from "es-toolkit/array/minBy";
 import { h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatTps, type TurnMetrics } from "../core/tps-engine.ts";
+import { historySeries } from "../core/tps-series.ts";
 import { stroke } from "./EcgIcon.tsx";
 
 export function fmtTime(seconds: number, axis = false) {
@@ -14,30 +15,16 @@ export function fmtTime(seconds: number, axis = false) {
 }
 
 const [WIN, LEFT, BASE, AMBER] = [60, 30, 72, "#f59e0b"];
-const PATH = { stroke: "currentColor" };
+const TIP =
+  "t3p-chart-tooltip absolute top-1 pointer-events-none rounded-md shadow-lg bg-popover px-2 py-1";
 let sequence = 0;
+const PATH = { stroke: "currentColor" };
 type Pt = { x: number; y: number; time: number; tps: number };
 
-// Reopened turns have a measured average but no live samples. Draw only
-// that average, with breaks at recorded tool boundaries.
-function averageSeries(turn: TurnMetrics) {
-  const from = (turn.ttftMs ?? 0) / 1000;
-  const to = turn.wallMs / 1000;
-  const point = (elapsedSec: number) => ({ elapsedSec, tps: turn.displayTps, phase: "gen" });
-  const result = [point(from)];
-  for (const span of turn.toolSpans) {
-    if (span.endSec <= from) continue;
-    if (span.startSec > from) result.push(point(span.startSec));
-    result.push({ ...point(Math.max(from, span.startSec)), phase: "tool" });
-    if (span.endSec < to) result.push(point(span.endSec));
-  }
-  if (turn.toolSpans.at(-1)?.endSec !== to) result.push(point(to));
-  return result;
-}
-
 function plot(turn: TurnMetrics, width: number, grad: string) {
-  const { tpsSeries, toolSpans, peakTps: peak, isRunning } = turn;
-  const series = tpsSeries.length ? tpsSeries : averageSeries(turn);
+  const { tpsSeries, toolSpans, isRunning } = turn;
+  const series = tpsSeries.length ? tpsSeries : historySeries(turn);
+  const peak = series.length ? turn.peakTps : 0;
   const end = Math.max(WIN, turn.wallMs / 1000, series.at(-1)?.elapsedSec ?? 0);
   const start = end - WIN;
   const target = Math.max(10, peak * 1.12);
@@ -45,7 +32,7 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   const limit = unit * ([1, 2, 4, 5, 6, 8, 10].find((n) => n * unit >= target) ?? 10);
   const x = (t: number) => LEFT + ((t - start) * (width - LEFT - 6)) / WIN;
   const y = (r: number) => BASE - (r * 56) / limit;
-  const color = isRunning ? "var(--t3p-theme)" : "var(--foreground)";
+  const color = isRunning ? "var(--t3p-tps-accent)" : "var(--foreground)";
   const spans = toolSpans.filter((s) => s.endSec > start && s.startSec < end);
   const bands = spans.map((s) => ({
     x: x(Math.max(start, s.startSec)),
@@ -59,10 +46,10 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   for (let i = 0; i < series.length; i++) {
     const { elapsedSec: time, tps, phase } = series[i];
     const next = series[i + 1];
-    if (time < start && (!next || next.elapsedSec <= start)) continue;
+    if (time < start && (!next || next.elapsedSec <= start || next.gapBefore)) continue;
     const prev = segment.at(-1)?.time ?? time;
     while (band < gaps.length && gaps[band].endSec <= prev + 0.01) band++;
-    if (phase === "tool" || gaps[band]?.startSec < time - 0.01) segment = [];
+    if (series[i].gapBefore || phase === "tool" || gaps[band]?.startSec < time - 0.01) segment = [];
     if (phase === "tool") continue;
     const rate =
       time < start ? tps + ((next.tps - tps) * (start - time)) / (next.elapsedSec - time) : tps;
@@ -96,17 +83,10 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   const top = h("stop", { "stop-color": color, "stop-opacity": isRunning ? 0.22 : 0.14 });
   const bottom = h("stop", { offset: 1, "stop-color": color, "stop-opacity": 0 });
   const shade = h("linearGradient", { id: grad, x2: 0, y2: 1 }, top, bottom);
-  const line = {
-    d: lines.join(""),
-    stroke: color,
-    "stroke-dasharray": tpsSeries.length ? undefined : "4 3",
-    ...stroke(1.75),
-  };
+  const line = { d: lines.join(""), stroke: color, ...stroke(1.75) };
   const mk = { r: isRunning ? 2.6 : 2.1, stroke: "var(--card)", fill: onTool ? AMBER : color };
   const pk =
-    tpsSeries.length > 0 &&
-    peak > 0 &&
-    h("path", { ...PATH, d: hz(peak), "stroke-dasharray": "3 3", opacity: ".3" });
+    peak > 0 && h("path", { ...PATH, d: hz(peak), "stroke-dasharray": "3 3", opacity: ".3" });
   const area = h("path", { d: fills.join(""), fill: `url(#${grad})` });
   const marker = dot && h("circle", { ...mk, cx: dot.x, cy: dot.y });
   const graphic = h("g", null, shade, bars, grid, pk, area, h("path", line), marker);
@@ -114,7 +94,8 @@ function plot(turn: TurnMetrics, width: number, grad: string) {
   return { graphic, points, bands, color, ticks, peak, labelY: y(peak) - 4 };
 }
 
-export function TpsCurveChart({ turn }: { turn: TurnMetrics }) {
+type ChartProps = { turn: TurnMetrics; label: string };
+export function TpsCurveChart({ turn, label: title }: ChartProps) {
   const [grad] = useState(() => "t3p-curve-" + ++sequence);
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(220);
@@ -137,23 +118,26 @@ export function TpsCurveChart({ turn }: { turn: TurnMetrics }) {
   const onPointerMove = (e: PointerEvent) =>
     setCursor(e.clientX - ref.current!.getBoundingClientRect().left);
   const atPeak = { x: LEFT + 2, y: labelY, fill: "currentColor" };
-  const label =
-    peak > 0 && !left && h("text", atPeak, (turn.tpsSeries.length ? "" : "Ø ") + formatTps(peak));
+  const label = peak > 0 && !left && h("text", atPeak, formatTps(peak));
   const guide = hover && [
     h("path", { ...PATH, d: `M${hover.x} 16V${BASE}`, opacity: 0.3 }),
     h("circle", { cx: hover.x, cy: hover.y, r: 3.5, fill: color, stroke: "var(--card)" }),
   ];
   const style = left ? { left: "6px" } : { right: "6px" };
-  const rate = hover && h("strong", null, `${formatTps(hover.tps)} tok/s`);
-  const tip =
-    hover &&
-    h("div", { role: "status", class: "t3p-chart-tooltip", style }, rate, fmtTime(hover.time));
+  const rate =
+    hover && h("strong", { class: "block text-foreground" }, `${formatTps(hover.tps)} tok/s`);
+  const tip = hover && h("div", { role: "status", class: TIP, style }, rate, fmtTime(hover.time));
   const svgProps = { width: "100%", height: 88, "aria-hidden": true, onPointerMove };
   return h(
     "div",
-    { ref, class: "t3p-chart" },
+    {
+      ref,
+      class: "t3p-chart relative font-mono cursor-crosshair",
+      role: "figure",
+      "aria-label": title,
+    },
     h("svg", { ...svgProps, onPointerLeave: () => setCursor(null) }, graphic, label, guide),
     tip,
-    h("div", null, ticks),
+    h("div", { class: "flex justify-between opacity-80" }, ticks),
   );
 }
