@@ -97,6 +97,22 @@
 .t3p-preferences > header {
   min-height: 43px;
 }
+.t3p-history {
+  border-top: 1px solid var(--border);
+  padding-block: 6px;
+}
+.t3p-history small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.t3p-history span {
+  overflow-wrap: anywhere;
+}
+.t3p-history strong {
+  white-space: nowrap;
+  font: 500 12px var(--font-mono, monospace);
+}
 .t3p-preferences h2 {
   font: inherit;
   font-weight: 600;

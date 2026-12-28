@@ -11,6 +11,10 @@ import {
   type TurnMetrics,
 } from "../core/tps-engine.ts";
 import type { MessageKey } from "./i18n.ts";
+import { openSettings } from "./settings-navigation.ts";
+import { EcgIcon, SettingsIcon } from "./EcgIcon.tsx";
+import { RollingNumber } from "./RollingNumber.tsx";
+import { TpsCurveChart } from "./TpsCurveChart.tsx";
 import "./token-stats.css";
 
 type Props = { t: TranslatorFn<MessageKey>; units: TokenOptions["units"] };
@@ -25,10 +29,12 @@ function count(n: number, units: Props["units"]) {
 }
 export const formatCacheRate = (r: number) =>
   Math.min(r < 1 ? 99.9 : 100, Math.max(0, Math.round(r * 1000) / 10)).toFixed(1);
-const speed = (turn: TurnMetrics) => {
+const speed = (turn: TurnMetrics, units = true) => {
   if (turn.ttftPending || turn.displayTps <= 0) return "";
   return (
-    (turn.isSpeedEstimated || turn.isEstimated ? "~" : "") + formatTps(turn.displayTps) + " tok/s"
+    (turn.isSpeedEstimated || turn.isEstimated ? "~" : "") +
+    formatTps(turn.displayTps) +
+    (units ? " tok/s" : "")
   );
 };
 
@@ -37,8 +43,12 @@ function Panel({
   title,
   children,
   content,
+  className = "",
+  label = title,
 }: {
   title: string;
+  className?: string;
+  label?: string;
   children: ComponentChildren;
   content: () => ComponentChildren;
 }) {
@@ -48,7 +58,8 @@ function Panel({
     <>
       <button
         type="button"
-        class="t3p-token-button"
+        class={"t3p-token-button " + className}
+        aria-label={label}
         aria-haspopup="dialog"
         title={title}
         popovertarget={id}
@@ -60,7 +71,7 @@ function Panel({
         class="t3p-token-popover"
         id={id}
         role="dialog"
-        aria-label={title}
+        aria-label={label}
         popover="auto"
         onClick={(event) => event.stopPropagation()}
         onToggle={(event) => setOpen(event.newState === "open")}
@@ -71,11 +82,6 @@ function Panel({
   );
 }
 
-function turnLabel(turn: TurnMetrics, t: Props["t"]) {
-  if (turn.waitingOnTool) return t("toolWait");
-  if (turn.ttftPending) return t("waitingFirstToken") + " " + formatTtft(turn.liveTtftMs);
-  return speed(turn) || t(turn.isRunning ? "turnStatusRunning" : "emptyState");
-}
 function tools(t: Props["t"], count: number) {
   return count === 1 ? t("oneTool") : t("sessionTools", { tools: count });
 }
@@ -95,7 +101,10 @@ function TurnDetails({ turn, t }: { turn: TurnMetrics; t: Props["t"] }) {
     ],
     ["turnTotalTokens", exact(turn.totalTokens)],
     ["turnInputTokens", turn.inputTokens === null ? null : exact(turn.inputTokens)],
-    ["turnOutputTokens", exact(turn.outputTokens)],
+    [
+      "turnOutputTokens",
+      (turn.tokenSource === "textDeltaEstimate" ? "~" : "") + exact(turn.outputTokens),
+    ],
     ["turnReasoningTokens", turn.reasoningTokens ? exact(turn.reasoningTokens) : null],
     [
       "turnCacheRead",
@@ -121,7 +130,8 @@ function TurnDetails({ turn, t }: { turn: TurnMetrics; t: Props["t"] }) {
         {[
           status,
           turn.isPartialUsage && t("sessionPartial"),
-          turn.isEstimated && t("turnEstimated"),
+          turn.hasSubagents && t("turnSubagents"),
+          (turn.isEstimated || turn.isSpeedEstimated) && t("turnEstimated"),
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -159,7 +169,11 @@ export function TurnStatsBar({ turn, t, units }: Props & { turn: TurnMetrics }) 
     .join(" · ");
   const rate = speed(turn);
   return (
-    <Panel title={t("turnStatsAria")} content={() => <TurnDetails t={t} turn={turn} />}>
+    <Panel
+      title={t("turnStatsTooltip")}
+      label={[t("turnStatsAria"), rate, rest].filter(Boolean).join(" · ")}
+      content={() => <TurnDetails t={t} turn={turn} />}
+    >
       {rate && <span class={turn.isRunning ? "t3p-live" : ""}>{rate}</span>}
       {rate && rest && " · "}
       {rest}
@@ -167,140 +181,287 @@ export function TurnStatsBar({ turn, t, units }: Props & { turn: TurnMetrics }) 
   );
 }
 
-function SessionDetails({ summary, t, units }: Props & { summary: ThreadSummary }) {
-  const { session: s, currentTurn: turn } = summary;
-  const format = (n: number) => count(n, units);
-  const budget = s.contextBudget;
-  const used = s.contextUsedTokens;
-  const activity = [
-    s.toolUses ? tools(t, s.toolUses) : "",
-    s.durationMs ? formatDuration(s.durationMs) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const context =
-    used === null
-      ? null
-      : [
-          format(used) + (s.contextMaxTokens ? " / " + format(s.contextMaxTokens) : ""),
-          s.contextUsedPercent !== null && Math.round(s.contextUsedPercent) + "%",
-        ]
-          .filter(Boolean)
-          .join(" · ");
-  const tokens = [
-    t("sessionInput", { tokens: format(s.inputTokens) }),
-    t("sessionOutput", { tokens: format(s.outputTokens) }),
-    s.reasoningTokens > 0 && t("sessionReasoning", { tokens: format(s.reasoningTokens) }),
-    s.otherTokens > 0 && t("sessionOther", { tokens: format(s.otherTokens) }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const cache = [
-    s.cacheHitRate !== null && t("sessionCached", { rate: formatCacheRate(s.cacheHitRate) }),
-    s.cachedInputTokens > 0 && t("sessionCacheRead", { tokens: format(s.cachedInputTokens) }),
-    s.cacheCreationTokens > 0 && t("sessionCacheWrite", { tokens: format(s.cacheCreationTokens) }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+type SummaryProps = {
+  t: Props["t"];
+  options: TokenOptions;
+  summary: ThreadSummary;
+};
+
+function settings(event: MouseEvent) {
+  event.stopPropagation();
+  openSettings();
+}
+
+function Speed({ turn, inline, t }: { turn: TurnMetrics | null; inline: boolean; t: Props["t"] }) {
+  const live = !!turn?.isRunning;
+  const waiting = turn?.waitingOnTool;
+  const ready = turn && !turn.ttftPending && turn.displayTps > 0;
+  const state = waiting ? "tool" : live && ready ? "live" : "idle";
+  const estimate = turn?.isEstimated || turn?.isSpeedEstimated;
   return (
-    <section class="t3p-token-summary" aria-label={t("tokenStats")}>
-      {turn && (
+    <span class="t3p-speed" key={turn?.turnId}>
+      <EcgIcon state={state} size={inline ? 13 : 14} />
+      {ready ? (
         <>
-          <header>
-            <strong class={turn.isRunning ? "t3p-live" : ""}>{turnLabel(turn, t)}</strong>
-            <small>{t(turn.isRunning ? "turnStatusRunning" : "lastTurn")}</small>
-          </header>
-          <small>
-            {[
-              turn.ttftMs !== null && t("firstTokenLabel", { ttft: formatTtft(turn.ttftMs) }),
-              t("outputLabel", { tokens: format(turn.outputTokens) }),
-              turn.wallMs >= 100 && formatDuration(turn.wallMs),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </small>
+          <strong class={live && !waiting ? "t3p-live" : ""}>
+            {estimate && "~"}
+            <RollingNumber live={live} value={turn.displayTps} text={formatTps(turn.displayTps)} />
+          </strong>{" "}
+          tok/s
         </>
+      ) : waiting ? (
+        inline ? (
+          formatDuration(turn.wallMs)
+        ) : (
+          t("toolWait")
+        )
+      ) : turn?.ttftPending ? (
+        <>
+          <span class="t3p-wait">{t("waitingFirstToken")}</span>
+          {formatTtft(turn.liveTtftMs)}
+        </>
+      ) : inline ? (
+        "—"
+      ) : (
+        t("emptyState")
       )}
-      <div class="t3p-session-title">
-        <strong>{t("sessionTitle")}</strong>
-        <small>
-          {[
-            s.turns === 1 ? t("oneTurn") : t("sessionTurns", { turns: s.turns }),
-            s.isPartial && t("sessionPartial"),
-            s.estimated && t("turnEstimated"),
+    </span>
+  );
+}
+
+function contextDisplay({ summary: { session }, options, t }: SummaryProps) {
+  const { contextBudget: budget, contextUsedPercent } = session;
+  const percent = contextUsedPercent === null ? null : Math.round(contextUsedPercent);
+  const fraction = budget ? budget.remaining / budget.limit : 1;
+  const color = !budget
+    ? "currentColor"
+    : fraction <= 0.1
+      ? "var(--destructive, #ef4444)"
+      : fraction <= 0.2
+        ? "var(--warning, #f59e0b)"
+        : "var(--t3p-theme)";
+  const remaining =
+    budget &&
+    t(budget.compactFirst ? "untilCompact" : "windowRemaining", {
+      tokens: count(budget.remaining, options.units),
+    });
+  return { percent, color, remaining };
+}
+
+function RecentTurns({ summary: { recentCompletedTurns: turns }, t }: SummaryProps) {
+  if (turns.length < 2) return null;
+  return (
+    <section class="t3p-recent">
+      <header>
+        <strong>tok/s</strong>
+        <span>{t("recentCache", { count: turns.length })}</span>
+      </header>
+      <ol>
+        {turns.map((turn) => {
+          const title = [
+            turn.model,
+            turn.ttftMs !== null && t("firstTokenLabel", { ttft: formatTtft(turn.ttftMs) }),
+            turn.isPartialUsage && t("sessionPartial"),
           ]
             .filter(Boolean)
-            .join(" · ")}
-        </small>
-      </div>
-      <dl>
-        <dt>{t("sessionTokens")}</dt>
-        <dd title={exact(s.totalTokens)}>
-          <strong>
-            {s.estimated ? "~" : ""}
-            {t("sessionTotal", { tokens: format(s.totalTokens) })}
-          </strong>
-          <small>{tokens}</small>
-        </dd>
-        {cache && (
-          <>
-            <dt>{t("sessionCache")}</dt>
-            <dd>{cache}</dd>
-          </>
-        )}
-        {activity && (
-          <>
-            <dt>{t("sessionActivity")}</dt>
-            <dd>{activity}</dd>
-          </>
-        )}
-        {context && (
-          <>
-            <dt>{t("sessionContext")}</dt>
-            <dd>
-              {context}
-              {budget && (
-                <small>
-                  {t(budget.compactFirst ? "untilCompact" : "windowRemaining", {
-                    tokens: format(budget.remaining),
-                  })}
-                </small>
-              )}
-            </dd>
-          </>
-        )}
-      </dl>
-      {s.isPartial && <small>{t("partialTokens")}</small>}
+            .join(" · ");
+          return (
+            <li key={turn.turnId} title={title}>
+              <span>{speed(turn, false) || "—"}</span>
+              <span>
+                {turn.cacheHitRate === null ? "—" : formatCacheRate(turn.cacheHitRate) + "%"}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
     </section>
   );
 }
 
-export function TokenStats({
-  inline,
-  ...props
-}: Props & { summary: ThreadSummary; inline: boolean }) {
-  const { summary, t } = props;
-  const turn = summary.currentTurn;
-  if (
-    !turn &&
-    !summary.session.turns &&
-    !summary.session.totalTokens &&
-    summary.session.contextUsedTokens === null
-  )
+function SessionDetails(props: SummaryProps & { inline: boolean }) {
+  const { summary, t, options, inline } = props;
+  const { session: s, currentTurn: turn } = summary;
+  const live = !!turn?.isRunning;
+  const format = (n: number) => count(n, options.units);
+  const { percent, color, remaining } = contextDisplay(props);
+  const used = s.contextUsedTokens,
+    max = s.contextMaxTokens;
+  const threshold = s.contextBudget?.compactFirst ? s.contextBudget.limit : null;
+  const tick = threshold && max && threshold < max ? (100 * threshold) / max : null;
+  const roll = (value: number, key?: MessageKey, text = format(value)) => (
+    <RollingNumber value={value} text={text} template={key && t(key)} live={live} />
+  );
+  const parts = (...values: ComponentChildren[]) =>
+    values.filter(Boolean).map((part, index) => (
+      <>
+        {index > 0 && " · "}
+        {part}
+      </>
+    ));
+  const cache = parts(
+    s.cacheHitRate !== null &&
+      roll(s.cacheHitRate, "sessionCached", formatCacheRate(s.cacheHitRate)),
+    s.cachedInputTokens > 0 && roll(s.cachedInputTokens, "sessionCacheRead"),
+    s.cacheCreationTokens > 0 && roll(s.cacheCreationTokens, "sessionCacheWrite"),
+  );
+  const activity = parts(
+    s.toolUses && tools(t, s.toolUses),
+    s.durationMs && formatDuration(s.durationMs),
+  );
+  const hasSession = s.turns || s.totalTokens || used !== null || activity.length;
+  return (
+    <section class="t3p-token-summary" aria-label={t("tokenStats")}>
+      <header>
+        <Speed t={t} inline={false} turn={turn} />
+        {!inline && (
+          <button
+            type="button"
+            class="t3p-token-button t3p-settings"
+            title={t("settings")}
+            aria-label={t("settings")}
+            onClick={settings}
+          >
+            <SettingsIcon />
+          </button>
+        )}
+      </header>
+      {turn && (
+        <small class="t3p-caption" key={turn.turnId}>
+          {parts(
+            !live && t("lastTurn"),
+            turn.waitingOnTool && turn.displayTps > 0 && t("toolWait"),
+            turn.ttftMs !== null && t("firstTokenLabel", { ttft: formatTtft(turn.ttftMs) }),
+            turn.outputTokens > 0 && roll(turn.outputTokens, "outputLabel"),
+            turn.wallMs >= 100 && formatDuration(turn.wallMs),
+          )}
+        </small>
+      )}
+      {options.chart && turn && (turn.tpsSeries.length > 0 || (!live && turn.displayTps > 0)) && (
+        <TpsCurveChart key={turn.turnId} turn={turn} />
+      )}
+      {!!hasSession && (
+        <>
+          <div class="t3p-session-title">
+            <strong>{t("sessionTitle")}</strong>
+            <small>
+              {parts(
+                s.turns === 1 ? t("oneTurn") : t("sessionTurns", { turns: s.turns }),
+                s.isPartial && t("sessionPartial"),
+                s.estimated && t("turnEstimated"),
+              )}
+            </small>
+          </div>
+          <dl>
+            {used !== null && (
+              <>
+                <dt>{t("sessionContext")}</dt>
+                <dd
+                  title={
+                    threshold ? t("sessionAutoCompact", { tokens: exact(threshold) }) : undefined
+                  }
+                >
+                  {roll(used)}
+                  {!!max && <> / {roll(max)}</>}
+                  {percent !== null && (
+                    <>
+                      {" · "}
+                      {roll(percent, undefined, percent + "%")}
+                      <div
+                        class="t3p-context-track"
+                        role="progressbar"
+                        aria-label={t("sessionContext")}
+                        aria-valuenow={percent}
+                      >
+                        <div style={{ width: percent + "%", background: color }} />
+                        {tick !== null && <i style={{ left: tick + "%" }} />}
+                      </div>
+                    </>
+                  )}
+                  {remaining && <small>{remaining}</small>}
+                </dd>
+              </>
+            )}
+            <dt>{t("sessionTokens")}</dt>
+            <dd title={exact(s.totalTokens)}>
+              <strong>
+                {s.estimated && "~"}
+                {roll(s.totalTokens, "sessionTotal")}
+              </strong>
+              <small>
+                {parts(
+                  roll(s.inputTokens, "sessionInput"),
+                  roll(s.outputTokens, "sessionOutput"),
+                  s.reasoningTokens > 0 && roll(s.reasoningTokens, "sessionReasoning"),
+                  s.otherTokens > 0 && roll(s.otherTokens, "sessionOther"),
+                )}
+              </small>
+            </dd>
+            {!!cache.length && (
+              <>
+                <dt>{t("sessionCache")}</dt>
+                <dd>{cache}</dd>
+              </>
+            )}
+            {!!activity.length && (
+              <>
+                <dt>{t("sessionActivity")}</dt>
+                <dd>{activity}</dd>
+              </>
+            )}
+          </dl>
+          {s.isPartial && <small>{t("partialTokens")}</small>}
+          {options.trend && <RecentTurns {...props} />}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function TokenStats(props: SummaryProps & { inline: boolean }) {
+  const { summary, options, t, inline } = props;
+  const { currentTurn: turn, session } = summary;
+  if (!turn && !session.turns && !session.totalTokens && session.contextUsedTokens === null)
     return null;
   if (!inline) return <SessionDetails {...props} />;
-  const current = turn ? turnLabel(turn, t) : "";
+  const { percent, color, remaining } = contextDisplay(props);
+  const amount = percent === null ? "—" : percent + "%";
+  const title = [t("sessionOverview"), t("sessionContext") + " " + amount, remaining]
+    .filter(Boolean)
+    .join(" · ");
+  const hint = [
+    !turn?.isRunning && turn && t("lastTurn"),
+    turn?.waitingOnTool && t("toolWait"),
+    t("inlineTooltip"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <Panel title={t("sessionOverview")} content={() => <SessionDetails {...props} />}>
-      <span class={turn?.isRunning ? "t3p-live" : ""}>{current || t("sessionTokens")}</span>
-      {!!summary.session.totalTokens && (
-        <span class="t3p-token-total">
-          {" "}
-          · {summary.session.estimated ? "~" : ""}
-          {count(summary.session.totalTokens, props.units)} tok
-          {summary.session.isPartial ? "*" : ""}
-        </span>
+    <>
+      {options.speed && (
+        <button
+          class="t3p-token-button t3p-inline-badge"
+          type="button"
+          title={hint}
+          aria-label={[turn && speed(turn), hint].filter(Boolean).join(" · ")}
+          onClick={settings}
+        >
+          <Speed t={t} inline turn={turn} />
+        </button>
       )}
-    </Panel>
+      {options.context !== "off" && (
+        <Panel title={title} className="t3p-overview" content={() => <SessionDetails {...props} />}>
+          <span
+            class="t3p-context-ring"
+            aria-hidden="true"
+            style={{
+              "--used": (percent ?? 0) + "%",
+              "--tone": options.context === "muted" ? "currentColor" : color,
+            }}
+          />
+          {options.context !== "icon" && <span class="t3p-percent">{amount}</span>}
+        </Panel>
+      )}
+    </>
   );
 }

@@ -18,11 +18,12 @@
 
 Open **Settings → T3HUD → Token speed and statistics**. Choose the composer, Thread Details, both (default) or neither. Toggle reply stats independently and choose exact counts, K/M or 万/亿. These settings are independent of appearance presets and the appearance switch.
 
-- **Composer** shows live decode speed in tok/s and the session token total. When idle, it shows the last turn’s speed. Click for the session breakdown.
-- **Thread Details** shows input, output, reasoning, cache reads and writes, cache hit rate, context size and remaining space before compaction. Each main and side chat has its own counters.
-- **Reply timestamps** show per-turn speed, time to first token (TTFT), input, output, cache hit rate and elapsed time. Click for the model, exact counts, decode time and tool waits.
+- **Composer** shows decode speed in tok/s and a context ring beside the model picker. Click the speed to open settings or the ring for the session overview. Choose a standard, grayscale or icon-only ring, or hide it.
+- **Thread Details** and the overview show current or last speed, first-token latency, output, session token breakdown, cache reads and writes, and space left before compaction. The last five completed turns show speed and cache hit rate from oldest to newest. A dash means missing data. Main and side chats have independent counters.
+- **Reply timestamps** show per-turn speed, time to first token (TTFT), input, output, cache hit rate and elapsed time. Click for the model, exact counts, decode time, tool calls, wait times and subagent indicator.
+- **Speed chart** is optional. It samples the preceding second every 250 ms and shows the last 60 seconds, with gaps for tool calls and readings on hover. Reopened turns use a dashed line for the measured average.
 
-Decode speed excludes the initial wait, tool execution and the wait for the next token after a tool. Streaming figures use T3 counters and text increments, then prefer the provider’s final counts. A tilde marks estimates. For a paginated timeline, the extension requests the current thread’s provider turn records from its T3 environment to complete the totals. Missing data is marked partial. Counters stay in memory for open chats.
+Decode speed excludes the initial wait, tool execution and the wait for the next token after a tool. Streaming figures use T3 counters and text increments, then prefer the provider’s final counts. A tilde marks estimates. For a paginated timeline, the extension requests the current thread’s provider turn records from its T3 environment to complete the totals. Missing data is marked partial. Live samples stay in memory. Model history stores up to 200 measurements locally and computes average speed from total decoded tokens and total decode time. Clear it in settings.
 
 ## Appearance settings
 

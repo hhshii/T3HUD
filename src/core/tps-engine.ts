@@ -1,4 +1,6 @@
 import { isPlainObject as isObj, safeCall } from "./common.ts";
+import { TpsSeries, type Interval } from "./tps-series.ts";
+import type { SpeedHistory, SpeedRecord } from "./tps-history.ts";
 
 export type Row = Record<string, unknown>;
 const running = (status: string) =>
@@ -60,7 +62,6 @@ export function formatTokens(n: number) {
 export const formatTps = (tps: number): string =>
   Number.isFinite(tps) && tps > 0 ? (tps >= 1000 ? tps.toFixed(0) : tps.toFixed(1)) : "0.0";
 
-type Interval = [start: number, end: number];
 function merge(intervals: Interval[]) {
   if (intervals.length < 2) return intervals;
   intervals.sort((a, b) => a[0] - b[0]);
@@ -120,6 +121,11 @@ class Turn {
   estimate = 0;
   firstToken = Infinity;
   usageTimes: number[] = [];
+  stepStarts: number[] = [];
+  series?: TpsSeries;
+  pendingTextAt?: number;
+  pendingArgs?: { tokens: number; end: number };
+  measuredAt = -1;
   cached: TurnMetrics | null = null;
 
   constructor(id: string) {
@@ -144,16 +150,17 @@ class Turn {
       this.live = { ...this.live, ...live, outputTokens: next };
       if (next !== previous) {
         this.exact += next >= previous ? next - previous : next;
-        if (running(this.status) && at !== null && at >= this.startedAt && at <= now) {
-          this.firstToken = Math.min(this.firstToken, at);
-          if (this.usageTimes.at(-1) !== at) this.usageTimes.push(at);
+        const time = at ?? now;
+        if (running(this.status) && time >= this.startedAt && time <= now) {
+          this.firstToken = Math.min(this.firstToken, time);
+          if (this.usageTimes.at(-1) !== time) this.usageTimes.push(time);
         }
       }
     }
     this.cached = null;
   }
 
-  updateItem(row: Row, item: Item) {
+  updateItem(row: Row, item: Item, now: number) {
     item.type = str(row.type) ?? "";
     item.status = str(row.status) ?? "";
     item.phase = str(row.phase);
@@ -175,13 +182,61 @@ class Turn {
           : body.length > item.length
             ? item.tokens + estimateTokensFromText(body.slice(item.length))
             : estimateTokensFromText(body);
-        this.estimate += amount - item.tokens;
+        const delta = amount - item.tokens;
+        this.estimate += delta;
+        if (this.series && delta > 0 && running(this.status)) {
+          if (item.isTool) {
+            const end = Math.min(item.startedAt ?? item.updatedAt ?? now, now);
+            this.pendingArgs = { tokens: (this.pendingArgs?.tokens ?? 0) + delta, end };
+          } else {
+            this.pendingTextAt = clamp(item.updatedAt ?? now, this.startedAt, now);
+          }
+        }
         item.tokens = amount;
         item.length = body.length;
       }
     }
     this.items.add(item);
     this.cached = null;
+  }
+
+  private rememberStep(time: number) {
+    const last = this.stepStarts.at(-1);
+    if (last === undefined) {
+      this.stepStarts.push(time);
+      return;
+    }
+    for (const item of this.items) {
+      if (!item.isTool || item.completedAt === null) continue;
+      if (item.completedAt > last && item.completedAt <= time) {
+        this.stepStarts.push(time);
+        return;
+      }
+    }
+  }
+
+  sample(now: number, initial: boolean) {
+    const total = Math.max(this.estimate, this.exact, num(this.usage?.outputTokens) ?? 0);
+    // The first projection may already contain minutes of text. Only new
+    // deltas belong to the one-second rate.
+    this.series ??= new TpsSeries(this.startedAt, initial ? total : 0);
+    // T3 can append to the same message and finish a tool in one projection,
+    // in either order. Measure the step only once both items have landed.
+    if (this.pendingTextAt !== undefined) {
+      this.rememberStep(this.pendingTextAt);
+      this.pendingTextAt = undefined;
+    }
+    let args;
+    if (this.pendingArgs) {
+      const { tokens, end } = this.pendingArgs;
+      const { marks, tools } = timeline(this, end);
+      const previous = tools.at(-1)?.[1] ?? this.startedAt;
+      const wait = steps(this, marks, tools, end).wait;
+      const from = previous + Math.min(wait, (end - previous) / 2);
+      args = { tokens, from, end };
+      this.pendingArgs = undefined;
+    }
+    this.series.observe(total, Math.max(this.startedAt, now), args);
   }
 }
 
@@ -241,7 +296,7 @@ function steps(turn: Turn, marks: number[], tools: Interval[], end: number) {
   const blind: number[] = [];
   let start = turn.startedAt,
     decode = 0;
-  const firstOutput = () => firstAfter(marks, start);
+  const firstOutput = () => Math.min(firstAfter(marks, start), firstAfter(turn.stepStarts, start));
   for (const [from, to] of tools) {
     const first = firstOutput();
     if (first < from) {
@@ -305,11 +360,13 @@ function getMetrics(turn: Turn, now: number) {
   const [out, tokenSource] = outputOf(turn, isRunning);
 
   const info = counts(usage, live, Math.round(out));
-  const vis = marks[0] ?? Infinity;
+  const vis = Math.min(marks[0] ?? Infinity, turn.stepStarts[0] ?? Infinity);
   const timed = reasoningMs >= 250 || (isRunning && turn.usageTimes[0] < vis);
   const hidden = timed || tokenSource === "textDeltaEstimate" ? 0 : (info.reasoningTokens ?? 0);
   const first =
-    hidden && !tools.length && Number.isFinite(vis) ? vis : Math.min(facts.first, turn.firstToken);
+    hidden && !tools.length && Number.isFinite(vis)
+      ? vis
+      : Math.min(facts.first, turn.firstToken, vis);
   const decoded = Math.max(0, out - hidden);
   const delay = first === Infinity ? null : clamp(first, start, end) - start;
   const late = !isRunning && !Number.isFinite(turn.firstToken) && delay && delay > 30000;
@@ -334,16 +391,20 @@ function getMetrics(turn: Turn, now: number) {
   const raw = names.filter((x): x is string => !!clean(x));
   const models = raw.length ? [...new Set(raw.map(formatModelName))] : model ? [modelName] : [];
   const estimated = tokenSource === "textDeltaEstimate" || usage?.usageStatus === "partial";
+  turn.series?.tick(end, out);
 
   return {
     ...info,
     turnId: turn.id,
+    model: model ? modelName : (models[0] ?? modelName),
+    completedAtMs: isRunning ? null : turn.completedAt,
     ordinal: turn.ordinal,
     models,
     status: turn.status,
     isRunning,
     waitingOnTool: isRunning && active > 0,
     toolUses: uses,
+    hasSubagents: usage?.hasSubagents === true,
     isPartialUsage: isPartial(usage),
     isEstimated: estimated,
     tokenSource,
@@ -359,12 +420,39 @@ function getMetrics(turn: Turn, now: number) {
     genTps,
     decodeTps,
     displayTps,
+    rollingTps: isRunning ? (turn.series?.rate ?? 0) : 0,
+    peakTps: turn.series?.peak || displayTps,
+    tpsSeries: turn.series?.snapshot(tools, end) ?? [],
+    toolSpans: tools.map(([from, to]) => ({
+      startSec: (from - start) / 1000,
+      endSec: (to - start) / 1000,
+    })),
   };
 }
 export type TurnMetrics = ReturnType<typeof getMetrics>;
 function metrics(turn: Turn, now: number) {
-  if (running(turn.status)) return getMetrics(turn, now);
-  return (turn.cached ??= getMetrics(turn, now));
+  if (turn.cached && (!running(turn.status) || turn.measuredAt === now)) return turn.cached;
+  turn.measuredAt = now;
+  return (turn.cached = getMetrics(turn, now));
+}
+
+function restoreSpeed(saved: SpeedRecord): TurnMetrics {
+  const turn = new Turn(saved.turnId);
+  turn.model = saved.model;
+  turn.status = "completed";
+  turn.startedAt = saved.completedAtMs - saved.wallMs;
+  turn.completedAt = saved.completedAtMs;
+  turn.exact = saved.outputTokens;
+  const decodeTps = saved.decodeMs ? (saved.decodeTokens * 1000) / saved.decodeMs : 0;
+  const genTps = (saved.outputTokens * 1000) / saved.genMs;
+  return {
+    ...getMetrics(turn, saved.completedAtMs),
+    ...saved,
+    genTps,
+    decodeTps,
+    displayTps: decodeTps || genTps,
+    peakTps: decodeTps || genTps,
+  };
 }
 function rows(raw: unknown): Row[] {
   return Array.isArray(raw) ? raw.filter(isObj) : [];
@@ -435,9 +523,23 @@ export class TpsStore {
   private contextAt = -1;
   private compacted: { at: number; after: number } | undefined;
   private totals?: ReturnType<typeof this.aggregate>;
-  private summary?: { currentTurn: TurnMetrics | null; session: ReturnType<TpsStore["aggregate"]> };
+  private summary?: {
+    currentTurn: TurnMetrics | null;
+    recentCompletedTurns: TurnMetrics[];
+    session: ReturnType<TpsStore["aggregate"]>;
+  };
+  private previousUpdate?: number;
+  private recent?: TurnMetrics[];
 
-  constructor(readonly threadId: string) {}
+  readonly threadId: string;
+  private readonly speeds?: SpeedHistory;
+  private readonly environmentId: string;
+
+  constructor(threadId: string, speeds?: SpeedHistory, environmentId = "") {
+    this.threadId = threadId;
+    this.speeds = speeds;
+    this.environmentId = environmentId;
+  }
 
   get needsHistory() {
     return this.truncated;
@@ -446,6 +548,7 @@ export class TpsStore {
   setHistory(counts: ReturnType<typeof olderTurnCounts>) {
     if (!this.truncated) return;
     this.history = counts;
+    this.recent = undefined;
     this.totals = undefined;
     this.summary = undefined;
   }
@@ -471,6 +574,7 @@ export class TpsStore {
       if (!id) continue;
       if (row.promptDropped) {
         this.dropped.add(id);
+        this.speeds?.remove(this.environmentId, this.threadId, id);
         continue;
       }
       this.dropped.delete(id);
@@ -526,7 +630,7 @@ export class TpsStore {
       if (item.owner !== turn || this.sourceRows.get(item)?.deref() !== row) {
         if (item.owner !== turn && item.owner) this.remove(item);
         item.owner = turn;
-        turn.updateItem(row, item);
+        turn.updateItem(row, item, now);
         this.sourceRows.set(item, new WeakRef(row));
       }
       items.set(id, item);
@@ -534,6 +638,16 @@ export class TpsStore {
     }
     for (const [id, item] of this.items) if (!items.has(id)) this.remove(item);
     this.items = items;
+    for (const turn of this.ordered) {
+      if (running(turn.status)) {
+        turn.sample(now, this.previousUpdate === undefined || turn.startedAt < this.previousUpdate);
+      } else if (!turn.cached && this.speeds) {
+        this.speeds.record(this.environmentId, this.threadId, metrics(turn, now));
+      }
+    }
+    this.speeds?.save();
+    this.previousUpdate = now;
+    this.recent = undefined;
     this.totals = undefined;
     this.summary = undefined;
     return true;
@@ -631,11 +745,39 @@ export class TpsStore {
     const first = this.ordered[0];
     return !!first && running(first.status);
   }
+  private recentTurns(now: number) {
+    const completed: Turn[] = [];
+    for (const turn of this.ordered) {
+      if (turn.status === "completed") completed.push(turn);
+      if (completed.length === 5) break;
+    }
+    if (completed.length < 5 && this.history) {
+      for (const [id, turn] of this.history) {
+        if (!this.turns.has(id) && !this.dropped.has(id) && turn.status === "completed")
+          completed.push(turn);
+      }
+      completed.sort((a, b) => b.ordinal - a.ordinal || b.startedAt - a.startedAt);
+    }
+    return completed
+      .slice(0, 5)
+      .reverse()
+      .map((turn) => metrics(turn, now));
+  }
   getThreadSummary(now = Date.now()) {
     if (!this.active && this.summary) return this.summary;
-    const turn = this.ordered[0];
+    const first = this.ordered[0];
+    let currentTurn = first ? metrics(first, now) : null;
+    if (!currentTurn?.isRunning && !currentTurn?.displayTps) {
+      const last = this.ordered.find((turn) => metrics(turn, now).displayTps > 0);
+      if (last) currentTurn = metrics(last, now);
+      else {
+        const saved = this.speeds?.latest(this.environmentId, this.threadId);
+        if (saved && !this.dropped.has(saved.turnId)) currentTurn = restoreSpeed(saved);
+      }
+    }
     return (this.summary = {
-      currentTurn: turn ? metrics(turn, now) : null,
+      currentTurn,
+      recentCompletedTurns: (this.recent ??= this.recentTurns(now)),
       session: (this.totals ??= this.aggregate()),
     });
   }

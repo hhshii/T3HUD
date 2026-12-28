@@ -4,7 +4,8 @@ import { observeTokens } from "../src/core/token-source.ts";
 import { threadRef } from "../src/ui/token-mounts.tsx";
 import { formatCacheRate } from "../src/ui/TokenStats.tsx";
 import { createPluginHost } from "../src/core/plugin-host.ts";
-import { importPreferences, presets } from "../src/core/preferences.ts";
+import { importPreferences, presets, tokenDefaults } from "../src/core/preferences.ts";
+import { SpeedHistory } from "../src/core/tps-history.ts";
 
 const thread = { id: "thread:project:sample", activeProviderThreadId: "provider" };
 const ref = { environmentId: "desk", threadId: thread.id };
@@ -278,6 +279,7 @@ describe("chat token counters", () => {
     };
     const host = createPluginHost({ storage });
     expect(host.getTokenOptions()).toEqual({
+      ...tokenDefaults,
       mode: "model-inline",
       stats: false,
       units: "compact",
@@ -286,6 +288,7 @@ describe("chat token counters", () => {
     host.setOptions(presets.reading);
     host.setOptions({ enabled: false });
     expect(createPluginHost({ storage }).getTokenOptions()).toEqual({
+      ...tokenDefaults,
       mode: "both",
       stats: true,
       units: "full",
@@ -297,5 +300,206 @@ describe("chat token counters", () => {
       ),
     ).toThrow();
     expect(host.getOptions().enabled).toBe(false);
+  });
+
+  it("reads previous token settings, preserves the display controls and rejects malformed imports", () => {
+    const values = new Map([
+      [
+        "t3hud:token-settings:v1",
+        JSON.stringify({ mode: "thread-details", stats: false, units: "full" }),
+      ],
+    ]);
+    const storage = {
+      getItem: (k: string) => values.get(k) ?? null,
+      setItem: (k: string, v: string) => void values.set(k, v),
+    };
+    const host = createPluginHost({ storage });
+    expect(host.getTokenOptions()).toEqual({
+      ...tokenDefaults,
+      mode: "thread-details",
+      stats: false,
+      units: "full",
+    });
+    expect(host.getTokenOptions().chart).toBe(false);
+    host.setTokenOptions({
+      mode: "both",
+      chart: true,
+      context: "icon",
+      speed: false,
+      trend: false,
+    });
+    const tokens = host.getTokenOptions();
+    expect(createPluginHost({ storage }).getTokenOptions()).toEqual(tokens);
+    expect(() =>
+      importPreferences(
+        host,
+        JSON.stringify({
+          t3hud: 2,
+          preferences: { enabled: false },
+          tokens: { ...tokens, context: "invalid" },
+        }),
+      ),
+    ).toThrow();
+    expect(host.getOptions().enabled).toBe(true);
+    expect(host.getTokenOptions()).toEqual(tokens);
+  });
+
+  it("orders the last five completed turns across pages and preserves missing and zero cache rates", () => {
+    const store = new TpsStore(thread.id);
+    const rows = [4, 5, null, 0, 9, 10].map((cachedInputTokens, i) => ({
+      ...turn(i + 1),
+      turnTokenUsage: {
+        inputTokens: 10,
+        cachedInputTokens,
+        outputTokens: 100,
+        hasSubagents: i === 5,
+      },
+    }));
+    const active = { ...turn(8), status: "running", turnTokenUsage: undefined };
+    const dropped = { ...turn(7), promptDropped: true };
+    store.update({ thread, providerTurns: [...rows.slice(4), dropped, active] }, true, 81000);
+    store.setHistory(olderTurnCounts([...rows, turn(7)]));
+    const result = store.getThreadSummary(81000);
+    expect(result.recentCompletedTurns.map((row) => row.cacheHitRate)).toEqual([
+      0.5,
+      null,
+      0,
+      0.9,
+      1,
+    ]);
+    expect(result.recentCompletedTurns.at(-1)?.hasSubagents).toBe(true);
+    expect(result.currentTurn?.turnId).toBe(active.id);
+    store.update({ thread, providerTurns: [...rows, dropped, turn(8)] });
+    expect(store.getThreadSummary().recentCompletedTurns.map((row) => row.cacheHitRate)).toEqual([
+      null,
+      0,
+      0.9,
+      1,
+      0.8,
+    ]);
+    expect(result.recentCompletedTurns.at(-1)?.turnId).toBe("turn-6");
+  });
+
+  it("imports the original inline HUD controls and remembers explicit curve choices", () => {
+    const old = { context: "icon", speed: false, trend: false, units: "chinese" };
+    const values = new Map([
+      ["t3code-plugin:chart:v1", "true"],
+      ["t3code-plugin:options:v1", JSON.stringify(old)],
+    ]);
+    const host = createPluginHost({
+      storage: {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => void values.set(key, value),
+      },
+    });
+    expect(host.getTokenOptions()).toEqual({ ...tokenDefaults, ...old, chart: true });
+    importPreferences(
+      host,
+      JSON.stringify({
+        t3hud: 1,
+        preferences: {
+          mode: "model-inline",
+          speed: true,
+          context: "muted",
+          stats: false,
+          chart: false,
+          locale: "zh",
+        },
+      }),
+    );
+    expect(host.getTokenOptions()).toEqual({
+      mode: "model-inline",
+      speed: true,
+      context: "muted",
+      chart: false,
+      stats: false,
+      trend: false,
+      units: "chinese",
+    });
+  });
+
+  it("keeps the last measured rate when the most recent turn has no output and clears it when dropped", () => {
+    const store = new TpsStore(thread.id);
+    store.update({ ...view, providerTurns: [turn(1), turn(2, 0)] });
+    expect(store.getThreadSummary().currentTurn?.turnId).toBe("turn-1");
+    store.update({ ...view, providerTurns: [{ ...turn(1), promptDropped: true }, turn(2, 0)] });
+    expect(store.getThreadSummary().currentTurn?.displayTps).toBe(0);
+  });
+
+  it("weights legacy model history by decoding time and skips incomplete records", () => {
+    const base = {
+      model: "m",
+      threadId: thread.id,
+      turnId: "1",
+      outputTokens: 600,
+      decodeTokens: 400,
+      ttftMs: 500,
+      decodeMs: 2000,
+      genMs: 2500,
+      completedAtMs: 3000,
+    };
+    const history = new SpeedHistory({
+      getItem: (name) =>
+        name.endsWith(":model-history:v2")
+          ? JSON.stringify([
+              base,
+              null,
+              { model: "invalid" },
+              {
+                ...base,
+                turnId: "2",
+                completedAtMs: 10000,
+                ttftMs: 1500,
+                decodeMs: 4000,
+                genMs: 5500,
+              },
+            ])
+          : null,
+      setItem: () => {},
+    });
+    expect(history.models()).toEqual([{ model: "m", turns: 2, avgTps: 800 / 6, avgTtftMs: 1000 }]);
+    expect(history.latest("desk", thread.id)).toBeUndefined();
+  });
+
+  it("persists only bounded speed measurements, reconciles corrections and isolates environments", () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => values.get(k) ?? null,
+      setItem: vi.fn((k: string, v: string) => void values.set(k, v)),
+    };
+    const history = new SpeedHistory(storage);
+    const session = new TpsStore(thread.id, history, "desk");
+    const first = { ...turn(1), model: "company/model" };
+    session.update({ ...view, providerTurns: [first] });
+    session.update({ ...view, providerTurns: [{ ...first }] });
+    expect(storage.setItem).toHaveBeenCalledOnce();
+    expect([...values.values()].join("")).not.toContain("Sample answer");
+    const restored = new SpeedHistory(storage);
+    expect(new TpsStore(thread.id, restored, "desk").getThreadSummary().currentTurn).toMatchObject({
+      model: "model",
+      ttftMs: 1000,
+      decodeTokens: 890,
+      displayTps: 890 / 9,
+    });
+    expect(new TpsStore(thread.id, restored, "remote").getThreadSummary().currentTurn).toBeNull();
+    const other = new TpsStore(thread.id, history, "remote");
+    other.update({ ...view, providerTurns: [first] });
+    session.update({ ...view, providerTurns: [{ ...turn(1, 460), model: "model" }] });
+    expect(history.models()).toEqual([
+      { model: "model", turns: 2, avgTtftMs: 1000, avgTps: (890 + 450) / 18 },
+    ]);
+    session.update({ ...view, providerTurns: [{ ...first, promptDropped: true }] });
+    expect(history.models()[0].turns).toBe(1);
+    other.update({ ...view, providerTurns: [{ ...turn(1, 0), model: "model" }] });
+    expect(history.models()).toEqual([]);
+    session.update({
+      thread,
+      providerTurns: Array.from({ length: 205 }, (_, i) => ({ ...turn(i + 1), model: "model" })),
+    });
+    expect(new SpeedHistory(storage).models()[0].turns).toBe(200);
+    history.clear();
+    const reopened = new SpeedHistory(storage);
+    new TpsStore(thread.id, reopened, "desk").update({ ...view, providerTurns: [first] });
+    expect(reopened.models()).toEqual([]);
   });
 });

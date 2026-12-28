@@ -1,6 +1,7 @@
 import { channel, isPlainObject, safeCall } from "./common.ts";
 import type * as T from "./types.ts";
 import { createEnhancements, createTokenOptions } from "./preferences.ts";
+import { SpeedHistory } from "./tps-history.ts";
 
 const K_EN = "t3code-plugin:enabled:v1",
   K_LOC = "t3code-plugin:locale:v1";
@@ -125,6 +126,7 @@ export function createPluginHost({
   const host = {
     version: "0.0.1",
     storage,
+    speedHistory: new SpeedHistory(storage),
     getLocale,
     ...appearance,
     ...createTokenOptions(storage, () => hud.emit("tokens")),

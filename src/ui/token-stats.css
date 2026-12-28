@@ -31,21 +31,104 @@
   color: var(--t3p-theme);
 }
 [data-t3p-mount="model-inline"] {
+  display: inline-flex;
+  align-items: center;
   margin-inline-end: 4px;
   flex-shrink: 0;
   max-width: 46%;
 }
-[data-t3p-mount="model-inline"] .t3p-token-button {
+[data-t3p-mount="model-inline"] > .t3p-token-button {
   height: 24px;
   white-space: nowrap;
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-@container composer-surface (width < 680px) {
-  .t3p-token-total {
+.t3p-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono, monospace);
+  white-space: nowrap;
+}
+.t3p-inline-badge {
+  min-width: 0;
+  width: calc(12ch + 26px);
+  overflow: clip;
+}
+[data-t3p-mount="model-inline"] > .t3p-inline-badge {
+  justify-content: flex-end;
+}
+.t3p-inline-badge strong {
+  font-weight: 500;
+}
+.t3p-overview {
+  flex-shrink: 0;
+}
+.t3p-context-ring {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: conic-gradient(var(--tone) var(--used), var(--border) 0);
+  mask: radial-gradient(closest-side, transparent 62%, black 68%);
+}
+.t3p-percent {
+  min-width: 3ch;
+  text-align: end;
+}
+@container composer-surface (width < 520px) {
+  .t3p-percent,
+  .t3p-inline-badge .t3p-wait {
     display: none;
+  }
+}
+@container composer-surface (width < 360px) {
+  .t3p-inline-badge {
+    width: auto;
+  }
+}
+.t3p-ecg.is-tool {
+  color: var(--warning, #f59e0b);
+}
+.t3p-ecg.is-live {
+  color: var(--t3p-theme);
+}
+.t3p-roll > span {
+  display: inline-flex;
+}
+.t3p-digit {
+  display: inline-grid;
+  overflow: clip;
+  contain: layout paint style;
+}
+.t3p-digit > span {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .t3p-ecg-pulse {
+    stroke-dasharray: 44 100;
+    animation: t3p-pulse 1.25s ease-in-out infinite;
+  }
+  .t3p-digit > span {
+    animation: t3p-rise 240ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+    animation-delay: inherit;
+  }
+  .t3p-digit > span::before {
+    position: absolute;
+    content: attr(data-prev);
+    transform: translateY(calc(var(--d) * -100%));
+  }
+  @keyframes t3p-pulse {
+    to {
+      stroke-dashoffset: -144;
+    }
+  }
+  @keyframes t3p-rise {
+    from {
+      transform: translateY(calc(var(--d) * 100%));
+    }
   }
 }
 [data-t3p-mount="thread-details"] {
@@ -90,19 +173,83 @@
 .t3p-token-summary header,
 .t3p-session-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 3px;
   justify-content: space-between;
 }
-.t3p-token-summary header strong {
-  font: 600 17px/1.4 var(--font-mono, monospace);
+.t3p-token-summary .t3p-speed strong {
+  font: 600 19px/1.4 var(--font-mono, monospace);
   letter-spacing: -0.025em;
 }
-.t3p-token-summary header ~ .t3p-session-title {
+.t3p-session-title,
+.t3p-recent {
   border-top: 1px solid var(--border);
   padding-top: 7px;
   margin-top: 8px;
+}
+.t3p-caption {
+  padding-inline-start: 18px;
+  font-family: var(--font-mono, monospace);
+}
+.t3p-context-track {
+  height: 3px;
+  position: relative;
+  border-radius: 3px;
+  background: var(--muted);
+  margin: 5px 0;
+}
+.t3p-context-track > div {
+  height: 100%;
+  border-radius: inherit;
+}
+.t3p-context-track > i {
+  position: absolute;
+  width: 1px;
+  inset-block: -2px;
+  background: var(--muted-foreground);
+}
+.t3p-recent ol {
+  display: flex;
+  gap: 4px;
+  font: 10px/1.65 var(--font-mono, monospace);
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 0;
+}
+.t3p-recent li {
+  display: grid;
+  text-align: center;
+  flex: 1;
+}
+.t3p-recent li span:first-child {
+  color: var(--foreground);
+}
+.t3p-chart {
+  position: relative;
+  margin-top: 6px;
+  font: 10px/1.4 var(--font-mono, monospace);
+  cursor: crosshair;
+}
+.t3p-chart > svg {
+  display: block;
+}
+.t3p-chart > div:last-child {
+  display: flex;
+  justify-content: space-between;
+  margin: -8px 5px 0 30px;
+}
+.t3p-chart-tooltip {
+  position: absolute;
+  top: 4px;
+  padding: 4px 8px;
+  background: var(--popover);
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+  pointer-events: none;
+}
+.t3p-chart-tooltip strong {
+  display: block;
 }
 .t3p-token-summary strong:not(.t3p-live) {
   color: var(--foreground);

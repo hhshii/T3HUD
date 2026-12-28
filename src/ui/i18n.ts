@@ -11,6 +11,28 @@ import th from "./locales/th.json";
 const dictionaries: Record<string, Record<string, string>> = { fr, de, es, pt, ru, tr, vi, th };
 
 const ENTRIES = {
+  settings: "Settings|设置|設定|設定|설정",
+  context: "Context indicator|上下文指示器|上下文指示器|コンテキスト表示|컨텍스트 표시",
+  speed: "Show composer speed|输入框显示速度|輸入框顯示速度|入力欄の速度表示|입력창 속도 표시",
+  trend:
+    "Recent speed and cache trends|近期速度与缓存趋势|近期速度與快取趨勢|最近の速度とキャッシュ|최근 속도 및 캐시 추이",
+  standard: "Standard|标准|標準|標準|기본",
+  muted: "Grayscale|灰阶|灰階|グレースケール|회색조",
+  icon: "Icon only|仅图标|僅圖示|アイコンのみ|아이콘만",
+  chartToggle: "Speed chart|速度曲线|速度曲線|速度グラフ|속도 그래프",
+  modelHistory: "Model History|模型速度历史|模型速度歷史|モデル速度履歴|모델 속도 기록",
+  clear: "Clear|清空|清除|クリア|지우기",
+  turnsMeta:
+    "{turns} turns · TTFT {ttft}|{turns} 轮 · TTFT {ttft}|{turns} 輪 · TTFT {ttft}|{turns} ターン · TTFT {ttft}|{turns} 턴 · TTFT {ttft}",
+  inlineTooltip:
+    "Live speed · Click for settings (Option+T)|实时生成速度 · 点击打开设置 (Option+T)|即時生成速度 · 點擊開啟設定 (Option+T)|リアルタイム速度 · クリックで設定 (Option+T)|실시간 속도 · 클릭하여 설정 열기 (Option+T)",
+  recentCache:
+    "Cache hits · Last {count} turns|缓存命中率 · 最近 {count} 轮|快取命中率 · 最近 {count} 輪|キャッシュ命中率 · 直近 {count} ターン|캐시 적중률 · 최근 {count}턴",
+  sessionAutoCompact:
+    "Auto-compact at {tokens}|自动压缩阈值 {tokens}|自動壓縮門檻 {tokens}|自動圧縮しきい値 {tokens}|자동 압축 임계값 {tokens}",
+  turnSubagents: "Subagents|含子代理|含子代理|サブエージェント|서브에이전트",
+  turnStatsTooltip:
+    "Turn usage & speed · Click for details|本轮用量与速度 · 点击查看详情|本輪用量與速度 · 點擊查看詳情|ターン使用量・速度 · クリックで詳細|턴 사용량 및 속도 · 클릭하여 상세 보기",
   oneTurn: "1 turn|1 轮|1 回合|1 ターン|1턴",
   oneTool: "1 tool|1 次工具|1 次工具|ツール 1|도구 1개",
   units: "HUD token units|HUD Token 单位|HUD Token 單位|HUD トークン単位|HUD 토큰 단위",

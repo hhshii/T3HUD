@@ -1,5 +1,7 @@
 import { isPlainObject } from "./common.ts";
 import { olderTurnCounts, TpsStore, type Row } from "./tps-engine.ts";
+import type { SpeedHistory } from "./tps-history.ts";
+import { sampleMs } from "./tps-series.ts";
 
 export interface ThreadRef {
   environmentId: string;
@@ -72,11 +74,12 @@ export function observeTokens(
   source: Source,
   ref: ThreadRef,
   render: (store: TpsStore | null) => void,
+  speedHistory?: SpeedHistory,
 ) {
   const { registry, details } = source;
   const atom = details.stateAtom(ref);
   let disposed = false;
-  const store = new TpsStore(ref.threadId);
+  const store = new TpsStore(ref.threadId, speedHistory, ref.environmentId);
   let historyRead: AbortController | undefined;
   let timer: number | undefined;
   let current: WeakRef<Row> | undefined;
@@ -132,7 +135,7 @@ export function observeTokens(
     timer = window.setTimeout(() => {
       timer = undefined;
       update();
-    }, 250);
+    }, sampleMs);
   }
   const unsubscribe = registry.subscribe(atom, schedule);
   const dispose = () => {

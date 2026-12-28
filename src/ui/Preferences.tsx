@@ -9,11 +9,14 @@ import {
   optionKeys,
   LOCALE_OPTIONS,
   modes,
+  contextModes,
   tokenDefaults,
+  tokenKeys,
   tokenUnits,
   type TokenOptions,
   type Appearance,
 } from "../core/preferences.ts";
+import { formatTps, formatTtft } from "../core/tps-engine.ts";
 import type { PluginContext, TranslatorFn } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
 
@@ -30,6 +33,12 @@ const groups = [
 type Props = { host: PluginContext; t: TranslatorFn<MessageKey> };
 type Setting = keyof Appearance;
 const beamOptions = new Set<Setting>(["beamSpeed", "intensity", "thickness", "halo"]);
+const tokenSwitches = {
+  speed: "speed",
+  stats: "turnStatsToggle",
+  trend: "trend",
+  chart: "chartToggle",
+} as const;
 
 export function Preferences({ host, t }: Props) {
   const [search, setSearch] = useState("");
@@ -38,6 +47,7 @@ export function Preferences({ host, t }: Props) {
   const generation = useRef(0);
   const options = host.getOptions();
   const tokens = host.getTokenOptions();
+  const models = host.speedHistory.models().slice(0, 4);
   const query = search.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(query);
   const label = (v: string) => (/^\d+$/.test(v) ? v : t(v as MessageKey));
@@ -65,7 +75,11 @@ export function Preferences({ host, t }: Props) {
   const showTokens = [
     t("tokenStats"),
     "TPS tok/s TTFT Token",
-    t("turnStatsToggle"),
+    ...Object.values(tokenSwitches).map((key) => t(key)),
+    t("context"),
+    ...contextModes.map((value) => t(value)),
+    t("modelHistory"),
+    ...models.map((row) => row.model),
     t("units"),
     t("displayMode"),
     ...Object.values(modeNames),
@@ -242,11 +256,7 @@ export function Preferences({ host, t }: Props) {
             <button
               type="button"
               aria-label={t("reset") + " " + t("tokenStats")}
-              disabled={
-                tokens.mode === tokenDefaults.mode &&
-                tokens.stats === tokenDefaults.stats &&
-                tokens.units === tokenDefaults.units
-              }
+              disabled={tokenKeys.every((key) => tokens[key] === tokenDefaults[key])}
               onClick={() => setTokens(tokenDefaults)}
             >
               {t("reset")}
@@ -267,16 +277,34 @@ export function Preferences({ host, t }: Props) {
             </select>
           </div>
           <div class="t3p-row">
-            <label for="t3p-stats">{t("turnStatsToggle")}</label>
-            <input
-              type="checkbox"
-              id="t3p-stats"
-              class="t3p-switch"
-              role="switch"
-              checked={tokens.stats}
-              onChange={(e) => setTokens({ stats: e.currentTarget.checked })}
-            />
+            <label for="t3p-context">{t("context")}</label>
+            <select
+              id="t3p-context"
+              value={tokens.context}
+              onChange={(e) =>
+                setTokens({ context: e.currentTarget.value as TokenOptions["context"] })
+              }
+            >
+              {contextModes.map((mode) => (
+                <option key={mode} value={mode}>
+                  {t(mode)}
+                </option>
+              ))}
+            </select>
           </div>
+          {(Object.keys(tokenSwitches) as (keyof typeof tokenSwitches)[]).map((key) => (
+            <div class="t3p-row" key={key}>
+              <label for={"t3p-" + key}>{t(tokenSwitches[key])}</label>
+              <input
+                type="checkbox"
+                id={"t3p-" + key}
+                class="t3p-switch"
+                role="switch"
+                checked={tokens[key]}
+                onChange={(e) => setTokens({ [key]: e.currentTarget.checked })}
+              />
+            </div>
+          ))}
           <div class="t3p-row">
             <label for="t3p-units">{t("units")}</label>
             <select
@@ -291,6 +319,35 @@ export function Preferences({ host, t }: Props) {
               ))}
             </select>
           </div>
+          {models.length > 0 && (
+            <div class="t3p-history">
+              <header>
+                <h2>{t("modelHistory")}</h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    host.speedHistory.clear();
+                    host.requestHudRender();
+                  }}
+                >
+                  {t("clear")}
+                </button>
+              </header>
+              {models.map(({ model, turns, avgTps, avgTtftMs }) => (
+                <div class="t3p-row" key={model}>
+                  <span>
+                    {model}
+                    <small>
+                      {avgTtftMs === null
+                        ? t("sessionTurns", { turns })
+                        : t("turnsMeta", { turns, ttft: formatTtft(avgTtftMs) })}
+                    </small>
+                  </span>
+                  <strong>{formatTps(avgTps)} tok/s</strong>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
       {sections}

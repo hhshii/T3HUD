@@ -119,23 +119,49 @@ const legacyKey = "t3code-plugin:options:v1";
 const tokenStorage = "t3hud:token-settings:v1";
 export const modes = ["both", "model-inline", "thread-details", "off"] as const;
 export const tokenUnits = ["compact", "full", "chinese"] as const;
+export const contextModes = ["standard", "muted", "icon", "off"] as const;
 export type TokenOptions = {
   mode: (typeof modes)[number];
   stats: boolean;
   units: (typeof tokenUnits)[number];
+  speed: boolean;
+  context: (typeof contextModes)[number];
+  chart: boolean;
+  trend: boolean;
 };
-export const tokenDefaults: TokenOptions = { mode: "both", stats: true, units: "compact" };
+export const tokenDefaults: TokenOptions = {
+  mode: "both",
+  stats: true,
+  units: "compact",
+  speed: true,
+  context: "standard",
+  chart: false,
+  trend: true,
+};
+export const tokenKeys = Object.keys(tokenDefaults) as (keyof TokenOptions)[];
 
 function parseTokens(raw: unknown) {
   if (!isPlainObject(raw)) throw new Error("Invalid token settings");
-  const { mode, stats, units } = raw;
+  const {
+    mode,
+    stats,
+    units,
+    speed = tokenDefaults.speed,
+    context = tokenDefaults.context,
+    chart = tokenDefaults.chart,
+    trend = tokenDefaults.trend,
+  } = raw;
   if (
     typeof stats !== "boolean" ||
+    typeof speed !== "boolean" ||
+    typeof chart !== "boolean" ||
+    typeof trend !== "boolean" ||
+    !contextModes.some((value) => value === context) ||
     !modes.some((m) => m === mode) ||
     !tokenUnits.some((unit) => unit === units)
   )
     throw new Error("Invalid token settings");
-  return { mode, stats, units } as TokenOptions;
+  return { mode, stats, units, speed, context, chart, trend } as TokenOptions;
 }
 
 export function createTokenOptions(storage: StorageLike | null | undefined, notify: () => void) {
@@ -149,6 +175,10 @@ export function createTokenOptions(storage: StorageLike | null | undefined, noti
       mode: modes.find((m) => m === mode) ?? tokenDefaults.mode,
       stats: !/^(false|0)$/i.test(stats ?? ""),
       units: tokenUnits.find((u) => u === old?.units) ?? tokenDefaults.units,
+      context: contextModes.find((value) => value === old?.context) ?? tokenDefaults.context,
+      speed: old?.speed !== false,
+      trend: old?.trend !== false,
+      chart: storage?.getItem("t3code-plugin:chart:v1") === "true",
     };
   });
   let options = saved ?? tokenDefaults;
@@ -156,12 +186,7 @@ export function createTokenOptions(storage: StorageLike | null | undefined, noti
     getTokenOptions: () => options,
     setTokenOptions(patch: Partial<TokenOptions>) {
       const next = parseTokens({ ...options, ...patch });
-      if (
-        next.stats === options.stats &&
-        next.mode === options.mode &&
-        next.units === options.units
-      )
-        return;
+      if (tokenKeys.every((key) => next[key] === options[key])) return;
       options = next;
       safeCall(() => storage?.setItem(tokenStorage, JSON.stringify(options)));
       notify();
@@ -226,15 +251,20 @@ export function importPreferences(host: PluginHost, source: string) {
     !isPlainObject(data.preferences)
   )
     throw new Error("Unknown settings format");
-  const options = parseAppearance(data.preferences, true);
-  const tokens = data.tokens === undefined ? undefined : parseTokens(data.tokens);
-  const locale = data.preferences.locale;
+  const prefs = data.preferences;
+  const options = parseAppearance(prefs, true);
+  // The first export format kept the HUD controls alongside appearance.
+  let tokens: TokenOptions | undefined;
+  if (data.tokens !== undefined) tokens = parseTokens(data.tokens);
+  else if (data.t3hud === 1 && tokenKeys.some((key) => Object.hasOwn(prefs, key)))
+    tokens = parseTokens({ ...host.getTokenOptions(), ...prefs });
+  const locale = prefs.locale;
   if (
     locale !== undefined &&
     (typeof locale !== "string" || (locale !== "auto" && !Object.hasOwn(LOCALE_OPTIONS, locale)))
   )
     throw new Error("Unsupported language");
-  if (!Object.keys(options).length && locale === undefined)
+  if (!Object.keys(options).length && locale === undefined && !tokens)
     throw new Error("No appearance settings");
   host.setOptions(options);
   if (tokens) host.setTokenOptions(tokens);

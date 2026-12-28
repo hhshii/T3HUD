@@ -76,7 +76,7 @@ export function installTokenStats(host: PluginContext, signal: AbortSignal) {
           summary ? (
             <TokenStats
               t={t}
-              units={units}
+              options={options}
               summary={summary}
               inline={node.dataset.t3pMount === "model-inline"}
             />
@@ -94,10 +94,15 @@ export function installTokenStats(host: PluginContext, signal: AbortSignal) {
     source
       .then((api) => {
         if (chats.get(key) !== chat) return;
-        chat.dispose = observeTokens(api, ref, (store) => {
-          chat.store = store;
-          paint(key, store);
-        });
+        chat.dispose = observeTokens(
+          api,
+          ref,
+          (store) => {
+            chat.store = store;
+            paint(key, store);
+          },
+          host.speedHistory,
+        );
       })
       .catch(() => {
         if (chats.get(key) !== chat) return;
@@ -150,7 +155,10 @@ export function installTokenStats(host: PluginContext, signal: AbortSignal) {
       if (options.mode === "thread-details" || options.mode === "both") {
         for (const el of document.querySelectorAll(card)) mount(el, "thread-details", content(el));
       }
-      if (options.mode === "model-inline" || options.mode === "both") {
+      if (
+        (options.mode === "model-inline" || options.mode === "both") &&
+        (options.speed || options.context !== "off")
+      ) {
         for (const el of document.querySelectorAll(inline)) {
           const other = el.parentElement?.querySelector(picker);
           if (other && other !== el && other.checkVisibility()) continue;
