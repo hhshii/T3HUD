@@ -1,25 +1,29 @@
 .t3p-sessions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 12px;
+  container-type: inline-size;
   color: var(--foreground);
   font-size: 13px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.t3p-sessions header {
+.t3p-sessions :is(header, .t3p-session-toolbar) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
+}
+.t3p-sessions header {
+  justify-content: space-between;
 }
 .t3p-sessions strong {
   font-weight: 550;
 }
-.t3p-sessions :is(input, select, button) {
+.t3p-sessions :is(input[type="search"], select, button) {
   min-width: 0;
-  min-height: 31px;
+  max-width: 100%;
+  min-height: 32px;
   color: inherit;
   background: var(--background);
   border: 1px solid var(--border);
@@ -27,36 +31,125 @@
   padding: 5px 9px;
   text-overflow: ellipsis;
 }
-.t3p-sessions :is(input, select) {
-  width: 100%;
+.t3p-sessions input[type="search"] {
+  flex: 1 1 210px;
 }
-.t3p-sessions :is(select, button:enabled) {
+.t3p-sessions select {
+  margin-inline-start: auto;
+  max-width: min(100%, 19rem);
+}
+.t3p-sessions :is(select, button:enabled, label) {
   cursor: pointer;
 }
-.t3p-sessions button:enabled:hover {
+.t3p-sessions :is(button:enabled:hover, label:hover) {
   background: var(--accent);
   color: var(--accent-foreground);
 }
-.t3p-sessions :focus-visible {
+.t3p-sessions :is(button[aria-pressed="true"], label:has(:checked)) {
+  background: color-mix(in srgb, var(--t3p-accent) 13%, var(--background));
+  font-weight: 550;
+}
+.t3p-sessions :is(:focus-visible, label:has(:focus-visible)) {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 1px;
 }
 .t3p-sessions button:disabled {
   opacity: 0.55;
 }
-.t3p-sessions :is(p, dl) {
+.t3p-sessions :is(p, dl, small, header > span) {
   margin: 0;
   font-size: 12px;
+  font-weight: 400;
   color: var(--muted-foreground);
 }
-.t3p-sessions dl {
+.t3p-session-body {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 3px 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
 }
-.t3p-sessions dd {
+.t3p-session-list,
+.t3p-session-detail pre {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.t3p-session-list {
+  max-height: min(58vh, 560px);
+  padding: 3px;
+}
+.t3p-session-list label {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: 6px;
+}
+.t3p-session-list input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.t3p-session-list :is(span, small, p) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t3p-session-list p {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: inherit;
+}
+.t3p-session-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  padding-top: 3px;
+}
+.t3p-session-detail header strong {
+  flex: 1 1 160px;
+  font-size: 14px;
+  user-select: text;
+}
+.t3p-session-detail dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+  padding-block: 7px;
+}
+.t3p-session-detail dd {
   margin: 0;
   user-select: all;
   color: var(--foreground);
   font-family: var(--font-mono, monospace);
+}
+.t3p-session-detail dl button {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+.t3p-session-detail pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 36vh;
+  margin: 0;
+  border-top: 1px solid var(--border);
+  padding-block: 10px;
+  user-select: text;
+  font: 12px/1.6 var(--font-mono, monospace);
+}
+@container (max-width: 575px) {
+  .t3p-session-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .t3p-session-list {
+    max-height: min(32vh, 240px);
+    border-bottom: 1px solid var(--border);
+  }
 }

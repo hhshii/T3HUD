@@ -7,8 +7,9 @@ import { RollingNumber } from "./RollingNumber.tsx";
 import { contextDisplay, formatCacheRate, separated, SessionDetails } from "./SessionDetails.tsx";
 import { box, buttonStyle, Panel, Settings } from "./SettingsPopover.tsx";
 import { TpsCurveChart } from "./TpsCurveChart.tsx";
+import { HudTools } from "./HudTools.tsx";
 
-type Props = Hud & { summary: ThreadSummary };
+type Props = Hud & { summary: ThreadSummary; inline: boolean };
 function RecentCache({ turns, t }: { turns: ThreadSummary["recentCompletedTurns"]; t: Hud["t"] }) {
   if (turns.length < 2 || !turns.some((turn) => turn.cacheHitRate !== null)) return null;
   const bars = turns.map(({ turnId, cacheHitRate, model, isPartialUsage }) => {
@@ -28,14 +29,11 @@ function RecentCache({ turns, t }: { turns: ThreadSummary["recentCompletedTurns"
   return box("border-t border-border pt-2", h("strong", null, title), list);
 }
 
-export function ThreadDetailsCard({ summary: data, ...hud }: Props) {
+export function ThreadDetailsCard({ summary: data, inline, ...hud }: Props) {
   const { currentTurn, session, threadId, recentCompletedTurns } = data;
-  const { store, host, engine, t } = hud;
+  const { host, engine, t } = hud;
   const { formatTps, formatTtft, formatTokens } = engine;
-  const inline = host.getHudMode() === "model-inline";
-  const idle = !currentTurn?.isRunning && !currentTurn?.displayTps;
-  const turn =
-    idle && !inline ? (store.getLatestHistoryTurn(threadId) ?? currentTurn) : currentTurn;
+  const turn = currentTurn;
   const live = !!turn?.isRunning;
   const wait = !!turn?.waitingOnTool;
   const mark = turn?.isSpeedEstimated && !live ? "~" : "";
@@ -67,7 +65,7 @@ export function ThreadDetailsCard({ summary: data, ...hud }: Props) {
     ring,
     h("span", { class: "t3p-percent" }, amount),
   );
-  const badge = h(Settings, hud, icon, live && speed ? `${speed} tok/s` : "-");
+  const badge = h(Settings, { ...hud, inline }, icon, live && speed ? `${speed} tok/s` : "-");
   return h("span", { class: "inline-flex items-center" }, badge, overview);
 
   function card() {
@@ -84,7 +82,7 @@ export function ThreadDetailsCard({ summary: data, ...hud }: Props) {
       cnt &&
       h(RollingNumber, { live, value: cnt, text: formatTokens(cnt), template: t("outputLabel") });
     const captions = separated(
-      threadId && turn && turn.threadId !== threadId && turn.model,
+      !live && speed && t("lastTurn"),
       !pending && turn?.ttftMs != null && t("firstTokenLabel", { ttft: formatTtft(turn.ttftMs) }),
       out,
     );
@@ -93,13 +91,23 @@ export function ThreadDetailsCard({ summary: data, ...hud }: Props) {
     const main = box("flex items-center gap-1.5 whitespace-nowrap font-mono", icon, metric, unit);
     const sub = box("t3p-sub pl-5 font-mono truncate", captions);
     const summary = h("div", { key: turn?.turnId, class: "min-w-0" }, main, sub);
-    const settings = !inline && h(Settings, hud, h(Icon, { name: "settings", size: 14 }));
+    const settings =
+      !inline && h(Settings, { ...hud, inline }, h(Icon, { name: "settings", size: 14 }));
     const head = box("flex justify-between gap-2", summary, settings);
-    const chart = !!turn?.tpsSeries.length && h(TpsCurveChart, { turn, formatTps });
+    const chart =
+      host.getShowChart() && !!turn?.tpsSeries.length && h(TpsCurveChart, { turn, formatTps });
     const sec = {
       class: "t3p-card flex flex-col gap-2 px-3.5 py-2.5 text-muted-foreground",
       "aria-label": t("title"),
     };
-    return h("section", sec, head, chart, details, recent);
+    return h(
+      "section",
+      sec,
+      head,
+      chart,
+      details,
+      recent,
+      h(HudTools, { ...hud, threadId, limits: host.getShowLimits() }),
+    );
   }
 }

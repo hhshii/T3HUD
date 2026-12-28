@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import { TpsStore } from "../src/core/tps-engine.ts";
-import { installUsage, providerUsage, subscribeUsage, turnUsage } from "../src/core/usage.ts";
+import {
+  installUsage,
+  periodRange,
+  providerUsage,
+  requestUsage,
+  subscribeUsage,
+  turnUsage,
+  usageCsv,
+  type UsageReport,
+} from "../src/core/usage.ts";
 
 const now = new Date(2026, 11, 30, 13).getTime(); // Wednesday, local time
 const iso = (t: number) => new Date(t).toISOString();
@@ -88,8 +97,8 @@ describe("HUD usage by turn", () => {
         { ...turn("undated", now), completedAt: null },
       ]),
     );
-    expect(turnUsage(store, "week", "model").total).toEqual({ turns: 3, tokens: 345 });
-    expect(turnUsage(store, "today", "model").total).toEqual({ turns: 1, tokens: 115 });
+    expect(turnUsage(store, "week", "model").total).toEqual({ turns: 3, tokens: 345, partial: 0 });
+    expect(turnUsage(store, "today", "model").total).toEqual({ turns: 1, tokens: 115, partial: 0 });
   });
   it("counts replayed and multi-model turns once and replaces old history with corrections", () => {
     const history = {
@@ -112,7 +121,7 @@ describe("HUD usage by turn", () => {
       { name: "a + z", turns: 1, tokens: 115 },
     ]);
     send(projection([{ ...item, turnTokenUsage: { usageStatus: "partial", inputTokens: 40 } }]));
-    expect(turnUsage(store, "today", "model").total).toEqual({ turns: 2, tokens: 240 });
+    expect(turnUsage(store, "today", "model").total).toEqual({ turns: 2, tokens: 240, partial: 2 });
     send(projection([{ ...item, promptDropped: true }]));
     expect(turnUsage(store, "today", "model").total.turns).toBe(1);
   });
@@ -137,7 +146,7 @@ describe("HUD usage by turn", () => {
     exit(projection([turn("a", now)]).projection);
     send({ kind: "project.updated", project: { id: "p", title: "Two" } });
     expect(turnUsage(store, "today", "project").entries).toEqual([
-      { key: "p", name: "Two", tokens: 315, turns: 2 },
+      { key: "p", name: "Two", tokens: 315, turns: 2, partial: 1 },
     ]);
     off();
     refresh.mockClear();
@@ -165,7 +174,7 @@ describe("HUD usage by turn", () => {
         ],
       },
     });
-    expect(turnUsage(store, "today", "project").entries).toEqual([]);
+    expect(turnUsage(store, "today", "project")).toMatchObject({ entries: [], missing: 1 });
     expect(providerUsage(store, "week")).toBeUndefined();
   });
 });
@@ -176,7 +185,7 @@ describe("passive server.getUsageSummary snapshots", () => {
     send(projection([turn("a", now)]));
     exit(summary([bucket, bucket]));
     exit(summary([bucket]));
-    expect(providerUsage(store, "today")?.total).toEqual({
+    expect(providerUsage(store, "today")?.total).toMatchObject({
       tokens: 85,
       usd: 0.75,
       partial: false,
@@ -193,7 +202,7 @@ describe("passive server.getUsageSummary snapshots", () => {
       filtered: true,
       total: { tokens: 85, usd: 1.5, estimated: true },
     });
-    expect(turnUsage(store, "today", "model").total).toEqual({ turns: 1, tokens: 115 });
+    expect(turnUsage(store, "today", "model").total).toEqual({ turns: 1, tokens: 115, partial: 0 });
   });
   it("uses bucket days in the response time zone and distinguishes free, unpriced and partially priced records", () => {
     const { exit, store } = setup();
@@ -209,7 +218,7 @@ describe("passive server.getUsageSummary snapshots", () => {
       timeZone: "Asia/Tokyo",
     });
     expect(providerUsage(store, "today")?.entries.map((row) => row.usd)).toEqual([null, 0, null]);
-    expect(providerUsage(store, "week")?.total).toEqual({
+    expect(providerUsage(store, "week")?.total).toMatchObject({
       tokens: 340,
       usd: 0.75,
       partial: true,
@@ -247,11 +256,209 @@ describe("passive server.getUsageSummary snapshots", () => {
       ]),
       sources,
     });
-    expect(providerUsage(store, "week")?.total).toEqual({
+    expect(providerUsage(store, "week")?.total).toMatchObject({
       tokens: 255,
       usd: 2.25,
       partial: false,
       estimated: false,
+    });
+  });
+});
+
+const windowDays = { sinceDay: "2026-12-27", untilDay: day };
+function read(raw: Record<string, unknown>) {
+  return new Promise<UsageReport | null>((resolve) =>
+    requestUsage({ usage: async () => raw }, "desktop", windowDays, false, resolve),
+  );
+}
+
+describe("native usage", () => {
+  it("requests inclusive local dates, with a Monday week and rolling calendar days", () => {
+    const at = new Date(2027, 0, 1, 0, 3).getTime();
+    expect(periodRange(at, "today")).toEqual({ sinceDay: "2027-01-01", untilDay: "2027-01-01" });
+    expect(periodRange(at, "week")).toEqual({ sinceDay: "2026-12-28", untilDay: "2027-01-01" });
+    expect(periodRange(at, "seven")).toEqual({ sinceDay: "2026-12-26", untilDay: "2027-01-01" });
+    expect(periodRange(at, "thirty")).toEqual({ sinceDay: "2026-12-03", untilDay: "2027-01-01" });
+    expect(periodRange(new Date(2024, 2, 1, 23, 55).getTime(), "seven").sinceDay).toBe(
+      "2024-02-24",
+    );
+    expect(periodRange(new Date(2026, 2, 10, 0, 3).getTime(), "seven").sinceDay).toBe("2026-03-04");
+  });
+  it("aborts superseded environment reads, ignores late replies and forwards refresh", async () => {
+    let release!: (value: ReturnType<typeof summary>) => void;
+    const deferred = new Promise<ReturnType<typeof summary>>((resolve) => {
+      release = resolve;
+    });
+    const usage = vi
+      .fn()
+      .mockReturnValueOnce(deferred)
+      .mockResolvedValueOnce(summary([{ ...bucket, provider: "remote" }]));
+    const receive = vi.fn();
+    const dispose = requestUsage({ usage }, "desktop", windowDays, false, receive);
+    expect(usage).toHaveBeenCalledWith(
+      "desktop",
+      windowDays.sinceDay,
+      day,
+      false,
+      expect.any(AbortSignal),
+    );
+    dispose();
+    expect(usage.mock.calls[0][4].aborted).toBe(true);
+    requestUsage({ usage }, "remote", windowDays, true, receive);
+    expect(usage).toHaveBeenLastCalledWith(
+      "remote",
+      windowDays.sinceDay,
+      day,
+      true,
+      expect.any(AbortSignal),
+    );
+    release(summary([bucket]));
+    await deferred;
+    await Promise.resolve();
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(receive.mock.calls[0][0].providers[0].name).toBe("remote");
+  });
+  it("recovers from timeouts and rejects mismatched, unmodified and failed reads", async () => {
+    expect(await read({ ...summary([bucket]), sinceDay: "2026-01-01" })).toBeNull();
+    expect(await read({ ...summary([]), notModified: true })).toBeNull();
+    const receive = vi.fn();
+    requestUsage(
+      {
+        usage: async () => {
+          throw new Error("offline");
+        },
+      },
+      "env",
+      windowDays,
+      false,
+      receive,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(receive).toHaveBeenCalledWith(null);
+    vi.useFakeTimers();
+    try {
+      const usage = vi.fn(() => new Promise<never>(() => {}));
+      requestUsage({ usage }, "env", windowDays, false, receive);
+      vi.advanceTimersByTime(60000);
+      expect(receive).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps daily gaps, distinct providers, exact token units and only known USD", async () => {
+    const result = await read(
+      summary([
+        { ...bucket, day: "2026-12-26" },
+        { ...bucket, day: "2026-12-27", costSource: "modelPriced", unpricedRecords: 1 },
+        { ...bucket, model: "free", costUsd: 0 },
+        { ...bucket, provider: "other", costSource: "unpriced", costUsd: 0, unpricedRecords: 2 },
+        { ...bucket, day: "2026-12-31" },
+      ]),
+    );
+    expect(result?.total).toEqual({
+      tokens: 255,
+      input: 150,
+      output: 60,
+      read: 30,
+      write: 15,
+      records: 6,
+      unpriced: 3,
+      usd: 0.75,
+      estimated: true,
+      partial: true,
+    });
+    expect(result?.days.map((r) => [r.name, r.records, r.usd])).toEqual([
+      ["2026-12-27", 2, 0.75],
+      ["2026-12-28", 0, null],
+      ["2026-12-29", 0, null],
+      [day, 4, 0],
+    ]);
+    expect(result?.providers).toMatchObject([
+      { name: "codex", tokens: 170, usd: 0.75 },
+      { name: "other", tokens: 85, usd: null },
+    ]);
+    expect(result?.entries).toHaveLength(3);
+  });
+  it("distinguishes missing, incomplete, refreshing and permission-gated sources from an empty result", async () => {
+    expect(await read(summary([]))).toMatchObject({
+      total: { records: 0, usd: null },
+      missing: false,
+      incomplete: false,
+      access: [],
+    });
+    expect(
+      await read({ ...summary([{ ...bucket, records: 0 }]), sources: [{ status: "missing" }] }),
+    ).toMatchObject({ total: { records: 0, usd: null }, missing: true });
+    const result = await read({
+      ...summary([bucket, { ...bucket, totals: {} }]),
+      sources: [{ status: "partial", refreshing: true }],
+      accessRequests: [{ provider: "codex", paths: ["private-path"] }, { provider: "codex" }],
+    });
+    expect(result).toMatchObject({
+      access: ["codex"],
+      refreshing: true,
+      incomplete: true,
+      total: { tokens: 85 },
+    });
+    expect(JSON.stringify(result)).not.toContain("private-path");
+  });
+  it("exports daily model rows without paths, escapes formulas and leaves unpriced amounts blank", async () => {
+    const result = await read(
+      summary([
+        {
+          ...bucket,
+          sourcePath: "/private",
+          model: '=run("a,b")',
+          costSource: "unpriced",
+          costUsd: 0,
+          unpricedRecords: 2,
+        },
+        { ...bucket, model: "free", day: "2026-12-28", costUsd: 0, hourStart: "01" },
+        { ...bucket, model: "free", day: "2026-12-28", costUsd: 0, hourStart: "02" },
+      ]),
+    );
+    const csv = usageCsv(result!, " +private,host");
+    expect(csv).not.toContain("/private");
+    const lines = csv.split("\r\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain('"\' +private,host"');
+    expect(lines[1]).toContain('"2026-12-28","codex","free",4,100,20,10,40,170,0,false,0');
+    expect(lines[2]).toContain('"\'=run(""a,b"")",2,50,10,5,20,85,,false,2');
+  });
+  it("accepts native timestamps and preserves complete namespaced thread IDs", async () => {
+    const result = await read({ ...summary([bucket]), readAt: { epochMillis: now } });
+    expect(result?.readAt).toBe(now);
+    expect(await read({ ...summary([bucket]), readAt: { epochMillis: 1e100 } })).toBeNull();
+    const { store, send } = setup();
+    const threads = [
+      { id: "thread:a:1", environmentId: "desk", projectId: "project:p", project: "One" },
+      { id: "thread:b:1", environmentId: "desk", projectId: "project:q", project: "Two" },
+    ];
+    for (const { id } of threads)
+      send({ kind: "snapshot", projection: { thread: { id }, providerTurns: [turn("a", now)] } });
+    expect(turnUsage(store, "today", "project", threads).entries.map((r) => r.name)).toEqual([
+      "One",
+      "Two",
+    ]);
+  });
+  it("resolves scoped projects without merging identical project IDs or guessing ambiguous legacy IDs", () => {
+    const { store, send } = setup();
+    const threads = [
+      { id: "t", environmentId: "desk", projectId: "p", project: "Desk" },
+      { id: "t", environmentId: "remote", projectId: "p", project: "Remote" },
+    ];
+    for (const id of ["desk:t", "remote:t", "t"])
+      send({
+        kind: "snapshot",
+        projection: { thread: { id, projectId: "p" }, providerTurns: [turn("a", now)] },
+      });
+    const rows = turnUsage(store, "seven", "project", threads);
+    expect(rows.total).toEqual({ tokens: 345, turns: 3, partial: 0 });
+    expect(rows.entries.map((r) => r.name)).toEqual(["Desk", "Remote", null]);
+    expect(turnUsage(store, "thirty", "project", threads.slice(0, 1)).entries[0]).toMatchObject({
+      name: "Desk",
+      turns: 2,
     });
   });
 });

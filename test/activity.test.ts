@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { installActivity, readActivity, subscribeActivity } from "../src/core/activity.ts";
+import {
+  activityIndex,
+  filterActivity,
+  inspectActivity,
+  watchActivity,
+  elapsed,
+  toolActivity,
+  installActivity,
+  readActivity,
+  subscribeActivity,
+} from "../src/core/activity.ts";
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import { TpsStore } from "../src/core/tps-engine.ts";
 
@@ -31,6 +41,7 @@ function setup() {
       return installActivity(ctx, store);
     },
   });
+  const close = subscribeActivity(store, () => {});
   const open = (threadId: string, conn = socket, id = "1") =>
     host.emitOutbound(
       JSON.stringify({
@@ -51,6 +62,7 @@ function setup() {
   return {
     host,
     store,
+    close,
     open,
     send,
     event,
@@ -281,5 +293,279 @@ describe("loaded T3 activity", () => {
       completedAt: at(7),
     });
     expect(read()[0].compact).toMatchObject({ before: null, after: 0 });
+  });
+});
+
+describe("native activity", () => {
+  it("lists unopened threads across environments and excludes stale activity and archives", () => {
+    const local = { id: "dev", label: "Desktop", connected: true, providers: [], sources: [] };
+    const thread = {
+      id: "same",
+      environmentId: "dev",
+      title: "Deploy",
+      project: "T3HUD",
+      projectId: "p",
+      model: "model-v2",
+      provider: "driver",
+      status: "running",
+      busy: true,
+      attention: false,
+      archived: false,
+      activeAgents: 0,
+      backgroundTasks: 0,
+      updatedAt: start,
+      startedAt: start,
+    };
+    const rows = activityIndex({
+      environments: [local, { ...local, id: "remote", label: "Remote", connected: false }],
+      threads: [
+        thread,
+        { ...thread, environmentId: "remote", attention: true, activeAgents: 3 },
+        { ...thread, id: "queued", status: "queued" },
+        { ...thread, id: "ask", status: "waiting", attention: true },
+        { ...thread, id: "bg", status: "completed", busy: false, backgroundTasks: 1 },
+        { ...thread, id: "old", archived: true },
+      ],
+    });
+    expect(rows[0].id).toBe("ask");
+    expect(new Set(rows.map((r) => r.key)).size).toBe(5);
+    expect(filterActivity(rows, "", "attention").map((r) => r.id)).toEqual(["ask"]);
+    expect(filterActivity(rows, "", "running").map((r) => r.id)).toEqual(["ask", "same", "bg"]);
+    expect(filterActivity(rows, "", "queued").map((r) => r.id)).toEqual(["queued"]);
+    expect(filterActivity(rows, "remote MODEL T3hud", "disconnected")).toMatchObject([
+      { id: "same", state: "disconnected", attention: false, running: false },
+    ]);
+    expect(filterActivity(rows, "driver same desktop", "all")).toMatchObject([
+      { id: "same", environmentId: "dev" },
+    ]);
+  });
+
+  it("coalesces burst updates, cancels old deltas on disconnect and ignores callbacks after close", () => {
+    vi.useFakeTimers();
+    try {
+      const stop = vi.fn();
+      const onUpdate = vi.fn();
+      const watchThread = vi.fn(
+        (
+          _env: string,
+          _id: string,
+          _listener: (p: Record<string, unknown> | null, status: string) => void,
+        ) => stop,
+      );
+      const close = watchActivity({ watchThread }, "server", "one", onUpdate);
+      expect(watchThread).toHaveBeenCalledWith("server", "one", expect.any(Function));
+      const notify = watchThread.mock.calls[0][2];
+      const send = (ordinal: number) =>
+        notify({ thread: { id: "one" }, providerTurns: [{ ...turn, ordinal }] }, "live");
+      for (let n = 1; n <= 100; n++) send(n);
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(500);
+      expect(onUpdate).toHaveBeenCalledTimes(2);
+      expect(onUpdate.mock.lastCall?.[0].turns[0].ordinal).toBe(100);
+      send(101);
+      notify(null, "disconnected");
+      vi.advanceTimersByTime(500);
+      expect(onUpdate).toHaveBeenLastCalledWith(null, "disconnected");
+      send(102);
+      send(103);
+      close();
+      expect(stop).toHaveBeenCalledTimes(1);
+      send(104);
+      vi.runAllTimers();
+      expect(onUpdate.mock.lastCall?.[0].turns[0].ordinal).toBe(102);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases the legacy monitor and skips inactive snapshots when its panel closes", () => {
+    const { close, read, snapshot } = setup();
+    snapshot({ providerTurns: [turn], subagents: [agent] });
+    expect(read()[0].busy).toBe(true);
+    close();
+    snapshot({ providerTurns: [turn], subagents: [agent] });
+    expect(read()[0]).toMatchObject({ busy: false, agents: [], subscribed: false });
+  });
+
+  it("deduplicates local and visible items, tracking execution time only with known endpoints", () => {
+    const command = { ...tool, id: "cmd", type: "command_execution", input: "private" };
+    const done = { ...command, status: "completed", completedAt: at(3), updatedAt: at(3) };
+    const p = {
+      thread: { id: "one" },
+      providerTurns: [turn, { ...turn, id: "dropped", ordinal: 2, promptDropped: true }],
+      turnItems: [
+        done,
+        { ...command, id: "cmd2", startedAt: { epochMillis: start + 2000 } },
+        { ...tool, id: "fake", toolNonExecutionKind: "denied" },
+        { ...tool, id: "secret", type: "secret_request", secretStatus: "saved" },
+        { ...tool, id: "msg", type: "assistant_message" },
+        { ...tool, id: "other", threadId: "two" },
+        { ...tool, id: "droppedTool", providerTurnId: "dropped" },
+      ],
+      visibleTurnItems: [
+        { item: command },
+        {
+          item: { ...tool, id: "read", toolName: "Read", completedAt: at(2), status: "completed" },
+        },
+        { visibility: "inherited", item: { ...tool, id: "inherited" } },
+        { item: { ...tool, id: "incomplete", status: "completed" } },
+      ],
+    };
+    expect(inspectActivity(p, "two")).toBeNull();
+    const view = inspectActivity(p, "one")!;
+    expect(view.turns).toHaveLength(1);
+    expect(JSON.stringify(view)).not.toContain("private");
+    const current = view.turns[0];
+    expect(elapsed(current, start + 5000)).toBe(5000);
+    expect(elapsed(current, null)).toBeNull();
+    expect(toolActivity(current, start + 5000)).toEqual([
+      { name: "command_execution", calls: 2, timed: 2, active: 1, duration: 5000 },
+      { name: "Read", calls: 1, timed: 1, active: 0, duration: 1000 },
+      { name: "dynamic_tool", calls: 1, timed: 0, active: 0, duration: 0 },
+    ]);
+    expect(toolActivity(current, null)[0]).toMatchObject({ active: 0, timed: 1, duration: 2000 });
+  });
+
+  it("scopes context and compactions to the selected provider and preserves partial usage", () => {
+    const provider = {
+      id: "p",
+      updatedAt: at(1),
+      contextUsage: { usedTokens: 8000, maxTokens: 20000, autoCompactThreshold: 12000 },
+    };
+    const usage = { updatedAt: at(3), usedTokens: 11500, inputTokens: 4000, outputTokens: 300 };
+    const latest = {
+      ...turn,
+      providerThreadId: "p",
+      model: "v2",
+      tokenUsage: usage,
+      turnTokenUsage: {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        inputTokens: 1500,
+        cachedInputTokens: 900,
+        cacheCreationTokens: 0,
+      },
+    };
+    const p = {
+      thread: { id: "one", activeProviderThreadId: "p" },
+      providerThreads: [provider, { id: "q", updatedAt: at(10), contextUsage: { usedTokens: 42 } }],
+      providerTurns: [latest, { ...latest, id: "old", ordinal: 5, providerThreadId: "q" }],
+      turnItems: [
+        { ...compaction, providerThreadId: null, providerTurnId: turn.id },
+        {
+          ...compaction,
+          id: "other",
+          providerThreadId: "q",
+          afterTokenCount: 100,
+          completedAt: at(7),
+        },
+      ],
+      visibleTurnItems: [{ item: compaction }],
+    };
+    const view = inspectActivity(p, "one")!;
+    expect(view.context).toMatchObject({
+      used: 2400,
+      limit: 20000,
+      threshold: 12000,
+      remaining: 9600,
+      left: 17600,
+      compact: { count: 1, before: 11500, after: 2400 },
+    });
+    expect(view.turns).toMatchObject([
+      {
+        model: "v2",
+        source: "main",
+        partial: true,
+        contextUsed: 11500,
+        input: 1500,
+        output: null,
+        cached: 900,
+        written: 0,
+      },
+    ]);
+    const refreshed = inspectActivity(
+      {
+        ...p,
+        providerThreads: [
+          { ...provider, contextUsage: { ...provider.contextUsage, compactsAutomatically: false } },
+        ],
+        providerTurns: [
+          {
+            ...turn,
+            providerThreadId: "p",
+            tokenUsage: { ...usage, usedTokens: 3600, updatedAt: at(5) },
+          },
+        ],
+      },
+      "one",
+    )!;
+    expect(refreshed.context).toMatchObject({
+      used: 3600,
+      threshold: null,
+      disabled: true,
+      remaining: null,
+    });
+    expect(refreshed.turns[0]).toMatchObject({
+      source: "reading",
+      input: 4000,
+      output: 300,
+      written: null,
+      cached: null,
+    });
+    expect(
+      inspectActivity({ ...p, thread: { id: "one", activeProviderThreadId: "missing" } }, "one"),
+    ).toMatchObject({ turns: [], context: { used: null, compact: null } });
+  });
+
+  it("shows queued work, deduplicated pending requests and scoped subagent progress", () => {
+    const view = inspectActivity(
+      {
+        runs: [{ status: "running" }, { status: "queued" }],
+        runtimeRequests: [
+          { id: "old", status: "resolved", kind: "command" },
+          { id: "ask", status: "pending", kind: "user_input" },
+          { id: "auth", kind: "auth_refresh", status: "pending" },
+        ],
+        turnItems: [
+          { id: "ui", type: "user_input_request", requestId: "ask", status: "pending" },
+          { id: "review", requestId: "old", type: "approval_request", status: "pending" },
+          { id: "s", type: "secret_request", secretStatus: "pending", reason: "private" },
+        ],
+        subagents: [
+          {
+            ...agent,
+            status: "idle",
+            parked: true,
+            startedAt: at(1),
+            progress: "Testing",
+            executedModel: "v3",
+            prompt: "private",
+            result: "private",
+            remoteChild: { environmentId: "server", threadId: "child" },
+            workflow: { agents: [{ state: "completed" }, { state: "running" }] },
+          },
+          { ...agent, threadId: "two" },
+        ],
+      },
+      "one",
+    )!;
+    expect(view).toMatchObject({
+      queued: 1,
+      pendingCount: 2,
+      pending: ["input", "secret"],
+      agents: [
+        {
+          status: "waiting",
+          progress: "Testing",
+          model: "v3",
+          child: "child",
+          environment: "server",
+          done: 1,
+          total: 2,
+        },
+      ],
+    });
+    expect(elapsed(view.agents[0], start + 5000)).toBe(4000);
+    expect(JSON.stringify(view)).not.toContain("private");
   });
 });

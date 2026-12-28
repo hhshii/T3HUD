@@ -26,8 +26,11 @@ export function Panel({ content, children, ...btn }: PanelProps) {
   ];
 }
 
-export function Settings({ children, ...hud }: Hud & { children?: ComponentChildren }) {
-  const inline = hud.host.getHudMode() === "model-inline";
+export function Settings({
+  children,
+  inline,
+  ...hud
+}: Hud & { inline: boolean; children?: ComponentChildren }) {
   const title = hud.t(inline ? "inlineTooltip" : "settings");
   const badge = "t3p-inline-badge gap-1 font-mono px-1.5 h-6 whitespace-nowrap justify-end";
   const classes = inline ? badge : "size-6 justify-center shrink-0";

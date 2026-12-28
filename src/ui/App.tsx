@@ -1,14 +1,17 @@
 import { h, render } from "preact";
 import type * as T from "../core/types.ts";
+import type { NativeData } from "../core/native-types.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
 import { installMenus, resolveSurfaceThreadId } from "./SessionContextMenu.tsx";
 import { SettingsPage } from "./SettingsPage.tsx";
-import { installSettingsNavigation, openSettings } from "./settings-navigation.ts";
+import { installSettingsNavigation, openSettings, type ToolTab } from "./settings-navigation.ts";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
 import { throttle } from "./throttle.ts";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
 
 export interface Hud {
+  native: NativeData;
+  focusThreadId?: string | null;
   host: T.PluginContext;
   store: T.TpsStoreLike;
   engine: T.TpsEngineApi;
@@ -47,25 +50,43 @@ function content(el: Element) {
   return kids.length === 1 && kids[0].tagName === "DIV" ? kids[0] : box;
 }
 
-export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine: T.TpsEngineApi) {
-  const hud: Hud = { host, store, engine, t: host.createTranslator(MESSAGES) };
+export function installHud(
+  host: T.PluginContext,
+  store: T.TpsStoreLike,
+  engine: T.TpsEngineApi,
+  native: NativeData,
+  setSideThreads: (ids: string[]) => void,
+) {
+  const hud: Hud = { host, store, engine, native, t: host.createTranslator(MESSAGES) };
   const menus = installMenus(hud);
   const mounts = new Map<Element, Mount>();
   const active = new Set<Mount>();
   const dirty = new Set<Element>();
+  const sidePanes = "[data-side-chat-pane]";
+  const syncSideThreads = () =>
+    setSideThreads(
+      Array.from(
+        document.querySelectorAll<HTMLElement>(sidePanes),
+        (el) => el.dataset.sideChatPane ?? "",
+      ).filter((id) => id && id !== "true"),
+    );
   const { signal } = menus;
   let settingsRoot: HTMLElement | undefined;
+  let tab: ToolTab = "preferences";
   function renderSettings() {
-    if (settingsRoot) render(h(SettingsPage, hud), settingsRoot);
+    if (settingsRoot) render(h(SettingsPage, { ...hud, tab }), settingsRoot);
   }
   installSettingsNavigation(
-    (root) => {
+    (root, selected, threadId) => {
+      tab = selected;
+      hud.focusThreadId = threadId;
       settingsRoot = root;
       renderSettings();
     },
     (root) => {
       render(null, root);
       settingsRoot = undefined;
+      hud.focusThreadId = null;
     },
     signal,
   );
@@ -87,7 +108,16 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
     else active.add(mount);
     if (mount.data !== (summary ?? turn)) {
       mount.data = summary ?? turn;
-      if (summary) render(h(ThreadDetailsCard, { ...hud, key: id, summary }), node);
+      if (summary)
+        render(
+          h(ThreadDetailsCard, {
+            ...hud,
+            key: id,
+            summary,
+            inline: node.dataset.t3pMount === "model-inline",
+          }),
+          node,
+        );
       else render(turn ? h(TurnStatsBar, { ...hud, key: message, turn }) : null, node);
     }
     if (store.hasActiveTurn(id) && (!message || turn?.isRunning)) update();
@@ -108,8 +138,8 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
   function placement(target: Element) {
     if (!visible(target)) return;
     if (target.matches(row)) return host.getShowTurnStats() && target.querySelector(meta);
-    if (host.getHudMode() === "thread-details") return target.matches(card) && content(target);
-    if (!target.matches(inline)) return;
+    if (target.matches(card)) return host.getHudMode() !== "model-inline" && content(target);
+    if (host.getHudMode() === "thread-details" || !target.matches(inline)) return;
     const other = target.parentElement?.querySelector(picker);
     return (!other || other === target || !visible(other)) && target.parentElement;
   }
@@ -132,7 +162,7 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
       const before = target.matches(inline) ? target : null;
       if (!mount) {
         const node = document.createElement(message || before ? "span" : "div");
-        node.dataset.t3pMount = message ? "turn-stats" : host.getHudMode();
+        node.dataset.t3pMount = message ? "turn-stats" : before ? "model-inline" : "thread-details";
         const rowClass = "t3p-turn-stats-host empty:hidden";
         node.className = message ? rowClass : before ? inlineCls : cardCls;
         if (message) node.dataset.scrollAnchorIgnore = node.dataset.threadFindIgnore = "true";
@@ -156,26 +186,36 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
     if (node.childElementCount) node.querySelectorAll(targets).forEach(queue);
   };
   const observer = new MutationObserver((records) => {
-    for (const { target, type, addedNodes, removedNodes } of records) {
+    let panesChanged = false;
+    for (const { target, type, addedNodes, removedNodes, attributeName } of records) {
       if (!(target instanceof Element)) continue;
       if (type === "childList") {
         const changed = [...addedNodes, ...removedNodes].filter((n) => n instanceof Element);
         if (!changed.length || target.closest(own)) continue;
+        panesChanged ||= changed.some(
+          (el) =>
+            el.matches(sidePanes) || (el.childElementCount > 0 && !!el.querySelector(sidePanes)),
+        );
         changed.forEach(scan);
       } else if (target.closest(own)) continue;
-      else scan(target);
+      else {
+        panesChanged ||= attributeName === "data-side-chat-pane";
+        scan(target);
+      }
       const owner = target.closest(`${card},${row}`);
       const metadata =
         target.matches(".tabular-nums") || owner === target || owner === target.parentElement;
       if (owner && (metadata || owner.matches(card))) queue(owner);
-      if (host.getHudMode() === "model-inline") {
+      if (host.getHudMode() !== "thread-details") {
         const box = target.matches(inline) ? target.parentElement : target;
         box?.querySelectorAll(`:scope > ${inline}`).forEach(queue);
       }
     }
+    if (panesChanged) syncSideThreads();
   });
   const attributeFilter = attrs.split(" ");
   observer.observe(document.body, { subtree: true, childList: true, attributeFilter });
+  syncSideThreads();
   const reset = () => {
     document.querySelectorAll(targets).forEach(queue);
   };
@@ -192,6 +232,10 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
   host.subscribeHud((r) => {
     renderSettings();
     if (r === "appearance") return appearance();
+    if (r === "content")
+      mounts.forEach((m) => {
+        if (!m.message) m.data = undefined;
+      });
     const sel = r === "mode" ? `${card},${inline}` : r === "turn-stats" ? row : targets;
     document.querySelectorAll(sel).forEach(queue);
   });

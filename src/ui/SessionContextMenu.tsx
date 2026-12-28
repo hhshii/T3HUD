@@ -1,5 +1,6 @@
 import { debounce } from "es-toolkit/function/debounce";
 import { safeCall } from "../core/rpc.ts";
+import { readSessionId } from "../core/native.ts";
 import { h, render } from "preact";
 import type { Hud } from "./App.tsx";
 import { Icon } from "./EcgIcon.tsx";
@@ -17,11 +18,13 @@ export const isEditableContextTarget = (target: Element | null) => !!target?.clo
 
 export function parseThreadIdAttr(raw?: string | null) {
   const v = raw?.trim();
+  const full = v?.match(/(?:^|:)(thread:.+)$/)?.[1];
+  if (full) return full;
   return v?.match(tailId)?.[0] || v?.split(":").at(-1)?.trim() || v || null;
 }
 export function resolveSurfaceThreadId(el: Element, fallback: string | null) {
   const pane = attr(el, "data-side-chat-pane");
-  if (pane && pane !== "true") return parseThreadIdAttr(pane);
+  if (pane && pane !== "true") return pane;
   const key = attr(el, "data-workspace-focus-key");
   return (key?.startsWith("details:") && parseThreadIdAttr(key.slice(8))) || fallback;
 }
@@ -51,7 +54,7 @@ export async function copyTextToClipboard(text: string) {
   return copied ?? false;
 }
 
-export function installMenus({ store, host, t }: Hud) {
+export function installMenus({ store, host, t, native: data }: Hud) {
   const ctrl = new AbortController();
   const { signal } = ctrl;
   const menu = document.createElement("div");
@@ -66,10 +69,31 @@ export function installMenus({ store, host, t }: Hud) {
   let injected: HTMLButtonElement | undefined;
   let pending: string | null = null;
 
-  async function copy(value: string, session: boolean) {
-    const ok = await copyTextToClipboard(value);
+  async function copy(
+    value: string,
+    session: boolean,
+    lookup?: { environmentId: string; id: string },
+  ) {
+    let failed = false;
+    if (lookup) {
+      try {
+        value = (await readSessionId(data, lookup.environmentId, lookup.id, signal)) ?? "";
+      } catch {
+        failed = true;
+      }
+    }
     if (signal.aborted) return;
-    const label = t(ok ? (session ? "copiedSessionId" : "copiedThreadId") : "copyFailed");
+    const ok = !!value && (await copyTextToClipboard(value));
+    if (signal.aborted) return;
+    const label = t(
+      ok
+        ? session
+          ? "copiedSessionId"
+          : "copiedThreadId"
+        : !value && !failed
+          ? "sessionIdUnavailable"
+          : "copyFailed",
+    );
     const cls = `${surface} t3p-toast fixed bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 pointer-events-none`;
     toast.className = ok ? cls : `${cls} text-destructive`;
     const check = ok && h(Icon, { name: "check", size: 13 });
@@ -79,23 +103,40 @@ export function installMenus({ store, host, t }: Hud) {
   }
 
   function choice(thread: string, session: boolean, native = false) {
-    const value = session ? store.getSessionIdentity(thread)?.sessionId : thread;
+    const candidates = session ? data.threads.filter((row) => row.id === thread) : [];
+    const value = session
+      ? candidates.length > 1
+        ? null
+        : store.getSessionIdentity(thread)?.sessionId
+      : thread;
+    const lookup =
+      !value &&
+      candidates.length === 1 &&
+      data.environments.some((env) => env.id === candidates[0].environmentId && env.connected)
+        ? candidates[0]
+        : undefined;
     const label = t(session ? "copySessionId" : "copyThreadId");
     const hintKey = native ? "sessionIdOpenFirst" : "sessionIdUnavailable";
-    const detail = value ? formatShortId(value) : t(hintKey);
+    const detail = value ? formatShortId(value) : lookup ? "" : t(hintKey);
     const className =
       "t3p-ctx-item flex items-center rounded-md w-full gap-2 px-2 py-1 font-sans text-sm text-foreground disabled:opacity-60";
     const btn = document.createElement("button");
-    const attrs = { type: "button", role: "menuitem", tabIndex: -1, className, disabled: !value };
+    const attrs = {
+      type: "button",
+      role: "menuitem",
+      tabIndex: -1,
+      className,
+      disabled: !value && !lookup,
+    };
     Object.assign(btn, attrs, { title: value ?? "", ariaLabel: `${label}, ${detail}` });
     btn.onmouseenter = () => btn.focus({ preventScroll: true });
     btn.onclick = (e) => {
       e.stopPropagation();
-      if (!value) return;
+      if (!value && !lookup) return;
       const escape = { key: "Escape", bubbles: true, cancelable: true };
       if (native) btn.dispatchEvent(new KeyboardEvent("keydown", escape));
       else hide();
-      void copy(value, session);
+      void copy(value ?? "", session, lookup);
     };
     const hint = h("small", { class: "ml-auto ps-4 text-muted-foreground font-mono" }, detail);
     render([h(Icon, { name: session ? "copy" : "hash", size: 16 }), label, hint], btn);

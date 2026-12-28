@@ -38,7 +38,7 @@ const eachRow = (list: unknown, fn: (row: rpc.PlainObject) => void) => {
   if (Array.isArray(list)) for (const r of list) if (isObj(r)) fn(r);
 };
 
-const ts = (value: unknown) => num(typeof value === "string" ? Date.parse(value) : value);
+const ts = rpc.timestamp;
 const ctxAt = (u: rpc.PlainObject | null) => ts(u?.updatedAt) ?? -1;
 
 export function formatModelName(model?: string | null) {
@@ -1055,6 +1055,26 @@ export class TpsStore {
       if (sel && m.tag !== "orchestration.getThreadProjection") this.setActiveThreadId(id);
     }
   }
+  private applyProjection(thread: Thread, projection: T.RpcMessage, now: number) {
+    thread.updated = ts(projection.updatedAt) ?? now;
+    const meta = obj(projection.thread);
+    if (meta) thread.metadata(meta);
+    eachRow(projection.providerThreads, (r) => thread.updateProvider(r, now, true));
+    eachRow(projection.providerTurns, (r) => thread.updateTurn(r, now, true));
+    eachRow(projection.turnItems, (r) => thread.updateItem(r, now, true));
+    eachRow(projection.visibleTurnItems, (r) => thread.updateItem(r, now, true));
+  }
+  hydrateProjection(projection: T.RpcMessage) {
+    const id = str(obj(projection.thread)?.id);
+    if (!id) return;
+    const thread = this.threads.get(id) ?? new Thread(id);
+    const now = this.now();
+    this.applyProjection(thread, projection, now);
+    this.threads.set(id, thread);
+    thread.version++;
+    this.dirty.add(thread);
+    this.flush(now);
+  }
   handleInboundMessage(raw: string, parsed?: T.RpcMessage[] | null, conn?: object) {
     if (parsed === null) return;
     const reqs = this.requests(conn),
@@ -1078,12 +1098,7 @@ export class TpsStore {
         const existing = this.threads.get(id);
         const t = existing ?? new Thread(id);
         if (proj) {
-          t.updated = ts(proj.updatedAt) ?? now;
-          if (meta) t.metadata(meta);
-          eachRow(proj.providerThreads, (r) => t.updateProvider(r, now, true));
-          eachRow(proj.providerTurns, (r) => t.updateTurn(r, now, true));
-          eachRow(proj.turnItems, (r) => t.updateItem(r, now, true));
-          eachRow(proj.visibleTurnItems, (r) => t.updateItem(r, now, true));
+          this.applyProjection(t, proj, now);
           this.activeThreadId ??= id;
         } else if (v.kind === "text-delta") {
           if (!t.delta(v, now)) continue;
@@ -1101,6 +1116,9 @@ export class TpsStore {
         this.dirty.add(t);
       }
     }
+    this.flush(now);
+  }
+  private flush(now: number) {
     if (!this.dirty.size) return;
     let saveTurns = false,
       saveIds = false;

@@ -2,7 +2,7 @@ import type * as Host from "./plugin-host.ts";
 import type * as Engine from "./tps-engine.ts";
 import type { debugApi } from "../ui/index.tsx";
 
-export type HudMode = "thread-details" | "model-inline";
+export type HudMode = "thread-details" | "model-inline" | "both";
 export type RpcMessage = Record<string, unknown>;
 export type RpcListener = (raw: string, parsed: RpcMessage[] | null, connection?: object) => void;
 export type TranslatorFn<K extends string = string> = (

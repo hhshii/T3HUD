@@ -2,6 +2,8 @@ const ENTRIES = {
   title: "TPS|TPS|TPS|TPS|TPS",
   settings: "Settings|设置|設定|設定|설정",
   preferences: "Preferences|偏好设置|偏好設定|環境設定|환경설정",
+  nativeFallback:
+    "Using cached data. Rebuild T3HUD with npm run build:clean for this T3 version.|正在使用缓存。请运行 npm run build:clean，按当前 T3 版本重新构建 T3HUD。|正在使用快取。請執行 npm run build:clean，依目前 T3 版本重新建置 T3HUD。|キャッシュを使用中です。npm run build:clean で現在の T3 用に再ビルドしてください。|캐시 사용 중입니다. npm run build:clean 으로 현재 T3에 맞게 다시 빌드하세요.",
   usage: "Usage & limits|用量与额度|用量與額度|使用量と上限|사용량 및 한도",
   activity: "Agents|Agent 监控|Agent 監控|エージェント|에이전트",
   sessions: "Sessions|会话工具|對話工具|セッション|세션",
@@ -12,6 +14,18 @@ const ENTRIES = {
   displayMode: "Display Mode|展示模式|顯示模式|表示モード|표시 모드",
   modeThreadDetails: "Thread Details|会话详情|對話詳情|スレッド詳細|스레드 세부정보",
   modeModelInline: "Composer|输入框|輸入框|入力欄|입력창",
+  modeBoth:
+    "Details and composer|详情与输入框同时显示|詳情與輸入框同時顯示|詳細と入力欄の両方|세부정보 및 입력창",
+  chartToggle: "Speed chart|速度曲线|速度曲線|速度グラフ|속도 그래프",
+  limitsToggle:
+    "Show provider limits in HUD|在 HUD 中显示服务商额度|在 HUD 中顯示供應商額度|HUD に利用上限を表示|HUD에서 제공업체 한도 표시",
+  limitsLeft: "Remaining|剩余额度|剩餘額度|残り|남은 한도",
+  activeAgents: "{n} active|{n} 个活跃|{n} 個活躍|{n} 件実行中|{n}개 활성",
+  attention: "{n} waiting|{n} 个待处理|{n} 個待處理|{n} 件対応待ち|{n}개 대기",
+  agentTools: "Agents|Agent|Agent|エージェント|에이전트",
+  shortUsage: "Usage|用量|用量|使用量|사용량",
+  shortSessions: "Sessions|会话工具|對話工具|セッション|세션",
+  lastTurn: "Last turn|上一轮|上一輪|前のターン|이전 턴",
   language: "Language|界面语言|介面語言|表示言語|언어",
   followT3:
     "Follow T3 ({locale})|跟随 T3 ({locale})|跟隨 T3 ({locale})|T3 に合わせる ({locale})|T3 설정 따름 ({locale})",

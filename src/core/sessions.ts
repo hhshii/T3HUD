@@ -1,4 +1,5 @@
 import { channel, isPlainObject, rpcValues, safeCall, threadRequest } from "./rpc.ts";
+import type { NativeData, NativeThread } from "./native-types.ts";
 import type { PluginContext, RpcMessage, TpsStoreLike } from "./types.ts";
 
 // Only these projected fields survive the RPC callback. Never retain a frame, tool or attachment.
@@ -22,6 +23,37 @@ type Message = {
   itemId?: string;
   runId?: string;
 };
+function isVisible(row: RpcMessage) {
+  return (
+    !row.private &&
+    !row.hidden &&
+    !row.synthetic &&
+    (row.visibility == null || row.visibility === "local" || row.visibility === "inherited")
+  );
+}
+
+function messageRole(row: RpcMessage, item: boolean): Message["role"] | null {
+  const role = !item
+    ? row.role
+    : row.type === "assistant_message"
+      ? "assistant"
+      : row.type === "user_message"
+        ? "user"
+        : null;
+  if (
+    (role !== "user" && role !== "assistant") ||
+    row.notification ||
+    row.delegatedCompletion ||
+    row.workflowScript ||
+    row.idleCompaction ||
+    !isVisible(row) ||
+    row.createdBy === "system" ||
+    (role === "user" && row.createdBy === "agent")
+  )
+    return null;
+  return role;
+}
+
 class Chat {
   messages = new Map<string, Message>();
   private itemKeys = new Map<string, string>();
@@ -48,24 +80,9 @@ class Chat {
       this.remove(this.messages.keys().next().value!);
   }
   add(row: RpcMessage, item: boolean, snapshot = false) {
-    const role = !item
-      ? row.role
-      : row.type === "assistant_message"
-        ? "assistant"
-        : row.type === "user_message"
-          ? "user"
-          : null;
+    const role = messageRole(row, item);
     const key = (item && id(row.messageId)) || id(row.id);
-    if (
-      !key ||
-      (role !== "user" && role !== "assistant") ||
-      row.notification ||
-      row.delegatedCompletion ||
-      row.workflowScript ||
-      row.createdBy === "system" ||
-      (role === "user" && row.createdBy === "agent")
-    )
-      return;
+    if (!key || !role) return;
     const prev = this.messages.get(key);
     // T3 often sends the body only once, in messages[], plus a textOmitted timeline mirror.
     const text = row.textOmitted || (snapshot && prev?.text) ? prev?.text : row.text;
@@ -166,7 +183,7 @@ function createIndex(ctx: PluginContext) {
           .map((run) => run.id),
       );
       const add = (raw: unknown, item: boolean) => {
-        if (!isPlainObject(raw) || raw.visibility === "synthetic") return;
+        if (!isPlainObject(raw) || !isVisible(raw)) return;
         const row = obj(raw.item) ?? raw;
         if ((row.threadId && row.threadId !== threadId) || hidden.has(row.runId)) return;
         chat.add(row, item, true);
@@ -197,6 +214,7 @@ function createIndex(ctx: PluginContext) {
         return true; // The TPS store may have just observed a provider session ID.
       case "message.updated":
       case "turn-item.updated": {
+        if (!isVisible(payload)) return false;
         const row = obj(payload.item) ?? payload;
         if (row.threadId && row.threadId !== threadId) return false;
         const chat = live ?? new Chat();
@@ -275,6 +293,148 @@ export function searchSessions(store: TpsStoreLike, query: string, current = sto
   return results;
 }
 
+type HistoryMatches = Awaited<ReturnType<NativeData["search"]>>;
+export interface SessionRow {
+  threadId: string;
+  title: string;
+  sessionId?: string | null;
+  projectId?: string;
+  project?: string;
+  model?: string;
+  updatedAt?: number;
+  snippet?: string;
+  loaded?: boolean;
+}
+
+// A search can find older threads missing from the current shell snapshot. Keep native
+// ranking and the first matching snippet, even when there is no corresponding shell row.
+export function nativeSessionRows(
+  store: TpsStoreLike,
+  threads: NativeThread[],
+  environmentId: string,
+  current: string | null,
+  matches?: HistoryMatches,
+): SessionRow[] {
+  const rows = new Map<string, SessionRow>();
+  const projects = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const thread of threads) {
+    if (thread.environmentId !== environmentId) {
+      ambiguous.add(thread.id);
+      continue;
+    }
+    if (thread.project) projects.set(thread.projectId, thread.project);
+    rows.set(thread.id, {
+      threadId: thread.id,
+      title: thread.title,
+      projectId: thread.projectId,
+      project: thread.project,
+      model: thread.model,
+      updatedAt: thread.updatedAt,
+    });
+  }
+  // Provider IDs in the legacy store are keyed by bare thread ID.
+  const identity = (threadId: string) =>
+    ambiguous.has(threadId) ? undefined : store.sessionIds.get(threadId)?.sessionId;
+  if (matches) {
+    const hits = new Map<string, SessionRow>();
+    for (const { threadId, snippet, projectId, title } of matches) {
+      if (!threadId || hits.has(threadId)) continue;
+      const thread = rows.get(threadId);
+      hits.set(threadId, {
+        ...thread,
+        threadId,
+        title: thread?.title || title,
+        snippet,
+        sessionId: identity(threadId),
+        projectId,
+        project: projects.get(projectId),
+      });
+    }
+    return [...hits.values()];
+  }
+  for (const row of rows.values()) row.sessionId = identity(row.threadId);
+  return [...rows.values()].sort(
+    (a, b) =>
+      Number(b.threadId === current) - Number(a.threadId === current) ||
+      (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+  );
+}
+
+export function filterSessions(rows: SessionRow[], query: string, projectId: string) {
+  const needle = query.trim().toLowerCase();
+  return rows.filter(
+    (row) =>
+      (!projectId || projectId === row.projectId) &&
+      (!needle ||
+        [row.title, row.threadId, row.sessionId, row.project, row.model].some((v) =>
+          v?.toLowerCase().includes(needle),
+        )),
+  );
+}
+
+export function validHistoryQuery(query: string) {
+  const length = query.trim().length;
+  return length >= 2 && length <= 200;
+}
+
+function markdown(
+  index: ReturnType<typeof createIndex>,
+  title: string,
+  messages: Pick<Message, "role" | "text">[],
+  partial: boolean,
+) {
+  if (!messages.length) return null;
+  const heading = title
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\\`*_[\]<>#]/g, "\\$&");
+  return (
+    [
+      `# ${heading}`,
+      ...(partial ? [`> ${index.t("partial")}`] : []),
+      ...messages.map((m) => `## ${index.t(m.role)}\n\n${m.text}`),
+    ].join("\n\n") + "\n"
+  );
+}
+
+// This path never enters Chat. The bounded live cache must not truncate an explicit
+// transcript request or retain a copy of the response when the user leaves Sessions.
+export async function readSessionMarkdown(
+  store: TpsStoreLike,
+  native: Pick<NativeData, "transcript">,
+  environmentId: string,
+  threadId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const { title, items } = await native.transcript(environmentId, threadId, signal);
+  signal.throwIfAborted();
+  const index = indexes.get(store);
+  if (!index) return null;
+  const messages: Pick<Message, "role" | "text">[] = [];
+  const seen = new Set<string>();
+  let omitted = false;
+  for (const wrapper of items.slice().sort((a, b) => Number(a?.position) - Number(b?.position))) {
+    if (!wrapper || !wrapper.visibility || !isVisible(wrapper)) continue;
+    const row = obj(wrapper.item);
+    if (!row) continue;
+    const role = messageRole(row, true);
+    const itemId = id(wrapper.sourceItemId) ?? id(row.id);
+    if (!role || !itemId) continue;
+    if (row.textOmitted) {
+      omitted = true;
+      continue;
+    }
+    if (typeof row.text !== "string" || !row.text.trim()) continue;
+    const key = JSON.stringify([wrapper.sourceThreadId ?? row.threadId ?? threadId, itemId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    messages.push({ role, text: row.text });
+  }
+  return markdown(index, title.trim() || threadId, messages, omitted);
+}
+
 export function sessionMarkdown(store: TpsStoreLike, threadId = store.activeThreadId) {
   const index = indexes.get(store);
   if (!index || !threadId) return null;
@@ -283,15 +443,7 @@ export function sessionMarkdown(store: TpsStoreLike, threadId = store.activeThre
   const messages = [...chat.messages.values()]
     .filter((m) => m.text.trim())
     .sort((a, b) => a.at - b.at);
-  if (!messages.length) return null;
-  const heading = index.titles.get(threadId) || threadId.replace(/\s+/g, " ");
-  return (
-    [
-      `# ${heading.replace(/[\\`*_[\]<>#]/g, "\\$&")}`,
-      `> ${index.t("partial")}`,
-      ...messages.map((m) => `## ${index.t(m.role)}\n\n${m.text}`),
-    ].join("\n\n") + "\n"
-  );
+  return markdown(index, index.titles.get(threadId) || threadId, messages, true);
 }
 
 export function exportSessionMarkdown(
@@ -299,7 +451,10 @@ export function exportSessionMarkdown(
   threadId = store.activeThreadId,
 ): boolean {
   const text = sessionMarkdown(store, threadId);
-  if (!text || !threadId) return false;
+  return !!text && !!threadId && downloadMarkdown(threadId, text);
+}
+
+export function downloadMarkdown(threadId: string, text: string): boolean {
   return (
     safeCall(() => {
       const link = document.createElement("a");

@@ -3,6 +3,13 @@ import type { RpcMessage } from "./types.ts";
 export type PlainObject = RpcMessage;
 export const isPlainObject = (v: unknown): v is PlainObject =>
   v !== null && typeof v === "object" && !Array.isArray(v);
+
+// The native client decodes wire dates to Effect DateTime.Utc before projecting a thread.
+export function timestamp(input: unknown): number | null {
+  const value = isPlainObject(input) ? (input.epochMilliseconds ?? input.epochMillis) : input;
+  const ms = typeof value === "string" ? Date.parse(value) : value;
+  return typeof ms === "number" && ms >= 0 && ms <= 8.64e15 ? ms : null;
+}
 export function safeCall<R>(fn: () => R): R | undefined {
   try {
     return fn();

@@ -73,6 +73,49 @@ function ensureBaseFrontendExtracted(distDir: string, forceClean: boolean): void
     fs.closeSync(fd);
   }
 }
+// Follow the active entry. A cached dist can contain several versions of the app.
+export function nativeModules(distDir: string, html: string) {
+  const entry = html.match(/src="\/?(assets\/index-[\w-]+\.js)"/)?.[1];
+  const read = (file: string) => fs.readFileSync(path.join(distDir, file), "utf8");
+  const main = entry && read(entry).match(/assets\/main-[\w-]+\.js/)?.[0];
+  if (!main) return;
+  const files = new Set(read(main).match(/assets\/[\w.-]+\.js/g) ?? []);
+  let owner,
+    threads,
+    code = "";
+  for (const file of files) {
+    if (!fs.existsSync(path.join(distDir, file))) continue;
+    const source = read(file);
+    if (source.includes("presentationsWithProvidersAtom:") && source.includes("usageSummary:")) {
+      owner = file;
+      code = source;
+    }
+    if (source.includes("threadTranscript:") && source.includes("threadSearch:")) threads = file;
+    if (owner && threads) break;
+  }
+  if (!owner || !threads) return;
+  // T3's chunk names and export aliases vary with each build. Match the command
+  // and the adjacent async atom reader, then resolve their public export names.
+  const exports = code
+    .slice(code.lastIndexOf("export{") + 7)
+    .split("}")[0]
+    .split(",");
+  const symbol = (pattern: RegExp) => {
+    const local = code.match(pattern)?.[1];
+    return exports
+      .find((entry) => entry.split(" as ")[0] === local)
+      ?.split(" as ")
+      .at(-1);
+  };
+  const run = symbol(
+    /function ([\w$]+)\(\w+,\w+,\w+,\w+=\{\},\w+=console\)\{return [\w$]+\([\w$]+\(\(\)=>\w+\.run\(\w+,\w+\)\)/,
+  );
+  const query = symbol(
+    /suspendOnWaiting:!0\}\)\}\)\);function ([\w$]+)\(\w+,\w+,\w+=\{\},\w+=console\)/,
+  );
+  return { owner, threads, run, query };
+}
+
 export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
   const { projectRoot, distDir, forceClean = false } = opts;
   let t0 = 0;
@@ -98,7 +141,13 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
         await build({ configFile: false, logLevel: "silent", build: { ...base, lib } });
       }
       const [uiJs, uiCss] = ["js", "css"].map((ext) => path.join(uiDir, `t3-plugin-ui.${ext}`));
+      const html = fs.readFileSync(path.join(distDir, ".index.base.html"), "utf8");
+      const native = nativeModules(distDir, html);
+      if (!native?.run || !native.query)
+        console.warn("[T3HUD] Native queries unavailable on this T3 build. Using observed RPCs.");
+      const bindings = native ? ` data-t3p-native='${JSON.stringify(native)}'` : "";
       const hash = crypto.createHash("sha1");
+      hash.update(bindings);
       for (const f of [...CORE.map(([, out]) => path.join(coreDir, out)), uiJs, uiCss])
         if (fs.existsSync(f)) hash.update(fs.readFileSync(f));
       const v = `?v=${hash.digest("hex").slice(0, 10)}`;
@@ -108,9 +157,8 @@ export function t3CustomFrontendPlugin(opts: T3AsarPluginOptions): Plugin {
       const block = [
         "    <!-- T3HUD Host & Preact UI (built with Vite+ & TypeScript) -->",
         ...CORE.map(([, out]) => `    <script src="/t3-plugin/core/${out}${v}"></script>`),
-        `${css}    <script defer src="/t3-plugin/ui/t3-plugin-ui.js${v}"></script>`,
+        `${css}    <script defer${bindings} src="/t3-plugin/ui/t3-plugin-ui.js${v}"></script>`,
       ].join("\n");
-      const html = fs.readFileSync(path.join(distDir, ".index.base.html"), "utf8");
       const modRe = /([ \t]*<script\s+type="module"(?=[\s>]))/;
       const patched = modRe.test(html)
         ? html.replace(modRe, `${block}\n$1`)

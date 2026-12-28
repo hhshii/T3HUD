@@ -7,6 +7,8 @@ const K_EN = "t3code-plugin:enabled:v1",
   K_STATS = "t3code-plugin:turn-stats:v1",
   K_COMPACT = "t3code-plugin:compact:v1",
   K_GLOW = "t3code-plugin:glow:v1",
+  K_CHART = "t3code-plugin:chart:v1",
+  K_LIMITS = "t3code-plugin:limits:v1",
   K_ACCENT = "t3code-plugin:accent:v1",
   UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
   outbound = /subscribeThread|getThreadProjection|"Interrupt"/,
@@ -83,13 +85,17 @@ export function createPluginHost({
       },
     };
   };
-  const initialMode = read(K_MODE) === "model-inline" ? "model-inline" : "thread-details";
+  const storedMode = read(K_MODE);
+  const initialMode =
+    storedMode === "model-inline" || storedMode === "both" ? storedMode : "thread-details";
   const accentColor = (value?: string) =>
     value && /^#[0-9a-f]{6}$/i.test(value) ? value : "#10b981";
   const mode = setting<T.HudMode>(K_MODE, "mode", initialMode),
     stats = setting<boolean>(K_STATS, "turn-stats", !/^(false|0)$/i.test(read(K_STATS) ?? "")),
     compact = setting<boolean>(K_COMPACT, "appearance", read(K_COMPACT) === "true"),
     glow = setting<boolean>(K_GLOW, "appearance", read(K_GLOW) === "true"),
+    chart = setting<boolean>(K_CHART, "content", read(K_CHART) !== "false"),
+    limits = setting<boolean>(K_LIMITS, "content", read(K_LIMITS) !== "false"),
     accent = setting<string>(K_ACCENT, "appearance", accentColor(read(K_ACCENT))),
     detect = () =>
       normalizeLocaleTag(doc?.documentElement?.lang?.trim() || win?.navigator?.language);
@@ -121,9 +127,19 @@ export function createPluginHost({
     if (!win?.location) return;
     const { hash, pathname, protocol } = win.location;
     const path = hash?.startsWith("#/") ? hash.slice(1) : protocol === "file:" ? "" : pathname;
-    const parts = path?.split(/[?#]/, 1)[0].split("/").reverse() ?? [];
+    const parts = path?.split(/[?#]/, 1)[0].split("/").filter(Boolean).reverse() ?? [];
     const decoded = safeCall(() => parts.map(decodeURIComponent));
-    return decoded?.find((id) => known.has(id) || UUID.test(id));
+    const id = decoded?.[0];
+    if (!id || !decoded) return;
+    if (
+      decoded[1] === "threads" ||
+      UUID.test(decoded[1]) ||
+      decoded[2] === "threads" ||
+      (decoded.length === 2 && id.startsWith("thread:"))
+    )
+      return id;
+    if (decoded[1] === "draft" || decoded[1] === "settings") return;
+    return decoded.find((part) => known.has(part) || UUID.test(part));
   };
   const ready = (cb: () => void) => {
     if (doc?.readyState !== "loading") {
@@ -184,6 +200,10 @@ export function createPluginHost({
     setCompact: compact.set,
     getGlow: glow.get,
     setGlow: glow.set,
+    getShowChart: chart.get,
+    setShowChart: chart.set,
+    getShowLimits: limits.get,
+    setShowLimits: limits.set,
     getAccent: accent.get,
     setAccent: (value: string) => accent.set(accentColor(value)),
     getDetectedLocale: () => detected,
@@ -201,7 +221,9 @@ export function createPluginHost({
     syncActiveThreadFromLocation: () => host.setActiveThreadId(locId() ?? ""),
     setHudMode(v: string) {
       const next = typeof v === "string" && v.trim();
-      return next === "thread-details" || next === "model-inline" ? mode.set(next) : mode.get();
+      return next === "thread-details" || next === "model-inline" || next === "both"
+        ? mode.set(next)
+        : mode.get();
     },
     setShowTurnStats: (v: boolean) => stats.set(!!v),
     setLocalePreference(v: string) {
@@ -237,7 +259,10 @@ export function createPluginHost({
         const id = threadRequest(m);
         if (!id || m.tag === "orchestration.getThreadProjection") continue;
         known.add(id);
-        host.setActiveThreadId(locId() || id);
+        const route = win?.location?.hash?.startsWith("#/")
+          ? win.location.hash.slice(1)
+          : win?.location?.pathname;
+        if (!route?.startsWith("/settings/")) host.setActiveThreadId(locId() || id);
       }
       outgoing.emit(raw, msgs, isPlainObject(conn) ? conn : undefined);
     },

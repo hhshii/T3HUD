@@ -16,25 +16,28 @@
 
 ## About
 
-T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your installed T3 Code Desktop via **View → Use Custom Frontend…** (starting with real-time Decode TPS monitoring). It taps T3 Code's native WebSocket RPC stream in read-only mode, leaving the backend, database, and app bundle untouched.
+T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your installed T3 Code Desktop via **View → Use Custom Frontend…** (starting with real-time Decode TPS monitoring). It reads data through T3’s connected environments and observes native WebSocket events for live metrics.
 
-## Two Focused Modes
+## HUD placement
 
 - **Thread Details (default).** Embeds a minimalist card inside T3 Code's scrollable Thread Details panel, showing Decode `tok/s` with an animated ECG indicator, TTFT and cumulative output tokens, a fixed 60-second live TPS chart with labeled Y-axis ticks, a dashed peak reference and hover tooltip, and a settings shortcut.
 - **Composer.** Each main and side chat shows live `tok/s` and a context ring beside the model selector. Click the ring to see the speed chart, tokens left until auto-compaction (or until the window fills if no threshold is available), and cache hit rates for the last five completed turns, oldest first. A dash means the rate is unavailable. Click the speed badge or press `Option+T` (`Alt+T`) to open settings.
+- **Both.** Show the HUD in both places. The overview includes shortcuts to usage, agents and sessions, plus remaining quota rings when the current provider reports limits.
 
 ## Settings and tools
 
-Open **Settings → T3HUD** or search for `T3HUD` in T3 Code settings. The HUD settings button, composer speed badge and `Option+T` open the same page.
+Open **Settings → T3HUD**, press `Option+T` (`Alt+T`), or search for `T3HUD` in T3 Code settings.
 
-- **Preferences.** Display mode, reply stats, language, compact layout, generation glow and accent color apply immediately. View or clear model speed history here.
-- **Usage & limits.** Group today's or this week's turns and tokens by project or model. Weeks begin Monday. Totals cover loaded threads and recent HUD history. Reported session or five-hour and weekly limits include reset countdowns. Opening T3 Usage supplies a separate snapshot of model costs with estimates and partial pricing marked.
-- **Agents.** Inspect activity in loaded threads, latest-turn tool calls and waits, subagent status, available context and the latest before/after compaction counts. Ended subscriptions appear as snapshots.
-- **Sessions.** Search by title, session ID or thread ID and export a selected chat as Markdown. Exports include loaded user and assistant text and may omit earlier messages.
+- **Preferences.** Change placement, reply stats, speed chart, limits, language, compact layout, generation glow and accent color. Changes apply immediately. View or clear model speed history here.
+- **Usage & limits.** Select an environment and view today, this week (starting Monday), the last 7 days or the last 30 days. Explore daily charts, model and provider totals, cache reads and writes, costs and CSV exports. Estimates and partial pricing are marked. If T3 requests usage file access, open T3 Usage and refresh after granting it.
+- **Local HUD history.** Group visited turns and recent history by project or model. Load recent turns from the selected environment, cancel while loading or export the results to CSV. Coverage depends on T3’s history window. Provider costs and local usage have separate totals.
+- **Limits.** Switch between used and remaining quota, inspect reset times and refresh session, five-hour, weekly, monthly and model-specific windows where supported.
+- **Agents.** Filter running, pending, queued or disconnected threads across environments. Select a thread to inspect subagents, pending requests, context, compaction and up to 20 recent turns for its active provider, including tool calls and wait times. Jump directly to the thread.
+- **Sessions.** Filter recent and archived chats by project, title, model or ID. Enter 2–200 characters and press Return to search messages for up to 50 matches. Preview, copy or download Markdown from the selected thread. The preview shows up to 12,000 characters. Copy and download include all available user and assistant text returned by T3.
 
 ## Highlights
 
-- **Standard Decode TPS + exact post-turn usage.** Uses the Ollama / llama.cpp definition: output tokens divided by active decode time, excluding TTFT, tool execution, and the next-step TTFT after a tool. Live values estimate from streamed text or live `tokenUsage` deltas, and completed turns lock onto provider-reported `turnTokenUsage.outputTokens`. When idle with no active call, the panel displays persisted historical speed data instead of an empty state.
+- **Standard Decode TPS + exact post-turn usage.** Uses the Ollama / llama.cpp definition: output tokens divided by active decode time, excluding TTFT, tool execution, and the next-step TTFT after a tool. Live values estimate from streamed text or live `tokenUsage` deltas, and completed turns lock onto provider-reported `turnTokenUsage.outputTokens`. An idle panel displays the most recent speed recorded for that thread.
 - **Immediate, non-retroactive live chart.** Samples the trailing 1-second token rate every 250 ms over a fixed 60-second window (including streamed reasoning text and live `tokenUsage` output deltas). Tool execution intervals break the generation curve and render as shaded amber bands instead of pulling the line to zero; text points are never backfilled or smoothed with future samples. Tool arguments arrive in one piece, so they are spread back over the time spent writing them.
 - **Per-turn reply stats.** Appends a compact inline summary (`tok/s`, TTFT, input/output tokens, cache hit rate, duration) beside the native timestamp on each turn's final assistant reply, with a click-to-open breakdown popover (reasoning tokens, cache reads/writes, tool wait & calls, model, partial/subagent indicators). Toggleable independently in Settings alongside either display mode.
 - **Whole-session details.** Aggregates exact per-turn `turnTokenUsage` across the thread for total input/output tokens, cache reads/writes and hit rate, reasoning tokens, provider-ledger “other” usage, tool calls, duration, and cost. Current context occupancy comes from T3's `providerThreads[].contextUsage`, with post-compaction `afterTokenCount` taking precedence when newer.
@@ -72,7 +75,9 @@ To return to the stock UI at any time, choose **View → Restore Bundled Fronten
 
 ## Privacy
 
-T3HUD runs locally inside T3 Code Desktop and observes existing RPC traffic. It stores model speed history, session IDs and display preferences in browser `localStorage`. Search and export keep up to 1,000 titles and 12 chats in memory, capped at 512 messages and 384 Ki UTF-16 code units per chat. Choosing Export saves the selected text to a Markdown file.
+Queries and refreshes use T3’s existing client and environment permissions. The thread list uses metadata. Agent inspection and bulk usage loading read thread snapshots. Message searches, previews, copies and downloads run on demand. Model speed history, session IDs and preferences use browser `localStorage`. The in-memory fallback cache keeps up to 1,000 titles and 12 chats, capped at 512 messages and 384 Ki UTF-16 code units per chat. Exports from the cache are marked partial.
+
+Native queries were tested with T3 Code 0.1.17. If a subsequent build reports missing native bindings, the HUD falls back to observed RPC events and cached data.
 
 ## Development
 

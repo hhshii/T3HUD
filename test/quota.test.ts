@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
-import { installQuota, quotaFeed } from "../src/core/quota.ts";
-import { quotaLabels } from "../src/ui/QuotaPanel.tsx";
+import type { NativeData, NativeEnvironment } from "../src/core/native-types.ts";
+import type { PluginContext } from "../src/core/types.ts";
+import { installQuota, quotaFeed, quotaDetails, quotaSummary } from "../src/core/quota.ts";
+import { quotaLabels, refreshQuotas } from "../src/ui/QuotaPanel.tsx";
 
 const resetsAt = "2026-12-30T12:34:56.000Z";
 const session = {
@@ -34,17 +36,19 @@ const update = (providers: unknown[]) => ({
 });
 function setup() {
   const host = createPluginHost({ storage: null, windowObj: null, documentObj: null });
+  let context!: PluginContext;
   let feed!: ReturnType<typeof quotaFeed>;
   host.registerPlugin({
     id: "quota",
     setup(ctx) {
+      context = ctx;
       feed = quotaFeed(ctx);
       return installQuota(ctx);
     },
   });
   const chunk = (values: unknown[], connection?: object) =>
     host.emitInbound(JSON.stringify({ _tag: "Chunk", requestId: "1", values }), connection);
-  return { host, feed, chunk };
+  return { host, feed, chunk, context };
 }
 
 describe("provider quotas", () => {
@@ -89,7 +93,7 @@ describe("provider quotas", () => {
     expect(feed.rows).toEqual([]);
   });
 
-  it("prefers shared windows and never invents missing usage", () => {
+  it("puts shared windows first and retains model and monthly limits without inventing missing usage", () => {
     const { chunk, feed } = setup();
     const model = { ...week, id: "seven_day_opus", usedPercent: 95 };
     chunk([
@@ -105,6 +109,7 @@ describe("provider quotas", () => {
     expect(feed.rows[0].windows.map((w) => [w.period, w.used])).toEqual([
       ["fiveHours", 0],
       ["weekly", 80.25],
+      ["weekly", 95],
     ]);
     chunk([
       update([
@@ -126,7 +131,21 @@ describe("provider quotas", () => {
         },
       ]),
     ]);
-    expect(feed.rows).toEqual([]);
+    expect(feed.rows).toEqual([
+      {
+        name: "Codex",
+        windows: [
+          { period: "weekly", used: 95, resetsAt: null, label: "opus" },
+          { period: "weekly", used: 80.25, resetsAt: null, label: "specific" },
+          { period: "monthly", used: 80.25, resetsAt: null },
+        ],
+      },
+    ]);
+    expect(feed.details.slice(1).map((row) => row.issue)).toEqual([
+      "unavailable",
+      "unavailable",
+      "probeFailed",
+    ]);
   });
 
   it("keeps independent source accounts and environments across updates and reconnects", () => {
@@ -173,6 +192,28 @@ describe("provider quotas", () => {
     expect(feed.rows[0].windows[0].period).toBe("weekly");
   });
 
+  it("drops disconnected fallback data without clearing a replacement connection", () => {
+    const { host, feed } = setup();
+    const runtime = { WebSocket: class extends EventTarget {} } as unknown as typeof globalThis;
+    host.installWebSocketTap(runtime);
+    function connect(usedPercent: number) {
+      const socket = new runtime.WebSocket("ws://local");
+      const data = JSON.stringify({
+        _tag: "Chunk",
+        values: [snapshot("local", [{ ...week, usedPercent }])],
+      });
+      socket.dispatchEvent(new MessageEvent("message", { data }));
+      return socket;
+    }
+    const old = connect(55);
+    const replacement = connect(65);
+    old.dispatchEvent(new Event("close"));
+    expect(feed.rows[0].windows[0].used).toBe(65);
+    replacement.dispatchEvent(new Event("close"));
+    expect(feed.details).toEqual([]);
+    expect(feed.rows).toEqual([]);
+  });
+
   it("ignores unrelated RPC frames and stops listening on disable", () => {
     const { host, chunk, feed } = setup();
     const changed = vi.fn();
@@ -186,5 +227,206 @@ describe("provider quotas", () => {
     chunk([snapshot("local", [week])]);
     expect(feed.rows).toEqual([]);
     expect(changed).toHaveBeenCalledTimes(2);
+  });
+});
+
+function environment(id: string, overrides: Partial<NativeEnvironment> = {}): NativeEnvironment {
+  return { id, label: id, connected: true, providers: [], sources: [], ...overrides };
+}
+function bridge(...environments: NativeEnvironment[]): NativeData {
+  return {
+    ready: true,
+    environments,
+    threads: [],
+    subscribe: vi.fn(),
+    usage: vi.fn(),
+    refreshLimits: vi.fn(),
+    search: vi.fn(),
+    archives: vi.fn(),
+    transcript: vi.fn(),
+    watchThread: vi.fn(),
+    openThread: vi.fn(),
+  };
+}
+
+describe("native limits", () => {
+  it("switches from fallback to native on attachment and hides expired readings in the HUD", () => {
+    const { context, chunk } = setup();
+    const native = bridge();
+    chunk([snapshot("A", [week])]);
+    expect(quotaSummary(native, context)[0].windows[0].used).toBe(80.25);
+    const checkedAt = "2020-01-01T00:00:00Z";
+    native.environments.push(
+      environment("A", {
+        providers: [
+          provider([
+            { ...session, resetsAt: checkedAt },
+            { ...week, usedPercent: 14 },
+            { ...week, usedPercent: NaN },
+          ]),
+        ],
+      }),
+    );
+    native.ready = false;
+    expect(quotaSummary(native, context)[0].windows[0].used).toBe(80.25);
+    native.ready = true;
+    expect(quotaDetails(native, context)[0].windows).toHaveLength(2);
+    expect(quotaSummary(native, context)).toEqual([
+      { name: "Codex", windows: [{ period: "weekly", used: 14, resetsAt: null }] },
+    ]);
+    native.environments[0].connected = false;
+    expect(quotaDetails(native, context)[0].issue).toBe("offline");
+    expect(quotaSummary(native, context)).toEqual([]);
+  });
+
+  it("keeps actionable statuses without provider diagnostics, credentials or stale limits", () => {
+    const { context } = setup();
+    const secret = "private@example.test";
+    const providers = [
+      { unavailable: { reason: "unsupported", message: secret } },
+      { unavailable: { reason: "probeFailed", message: secret } },
+      { unavailable: { reason: "unsupported" }, needsUsageAccess: true },
+      { windows: [] },
+    ].map((value) => ({
+      ...provider([]),
+      displayName: secret,
+      usageLimits: {
+        windows: [week],
+        checkedAt: resetsAt,
+        credentialFingerprint: secret,
+        ...value,
+      },
+    }));
+    const native = bridge(
+      environment("A", { providers: [...providers, { ...provider([week]), enabled: false }] }),
+    );
+    const rows = quotaDetails(native, context);
+    expect(rows.map((r) => r.issue)).toEqual([
+      "unsupported",
+      "probeFailed",
+      "needsUsageAccess",
+      "missing",
+    ]);
+    expect(rows[0]).toMatchObject({
+      name: "codex",
+      instanceId: "codex",
+      environmentId: "A",
+      checkedAt: Date.parse(resetsAt),
+    });
+    expect(JSON.stringify(rows)).not.toContain("private");
+    expect(quotaSummary(native, context)).toEqual([]);
+  });
+
+  it("supports both native source formats and preserves scope and source check times", () => {
+    const { context } = setup();
+    const native = bridge(
+      environment("local", {
+        sources: [
+          {
+            kind: "cliproxy",
+            label: "Proxy",
+            checkedAt: resetsAt,
+            accounts: [
+              {
+                id: "private",
+                email: "private@example.org",
+                driver: "codex",
+                usageLimits: {
+                  windows: [{ ...week, label: "Fast", modelIds: ["gpt-5"], providerIds: ["Team"] }],
+                },
+              },
+            ],
+          },
+          {
+            kind: "http",
+            label: "Shared",
+            endpoint: "https://private.example",
+            checkedAt: resetsAt,
+            accounts: [],
+            quotaAccounts: [
+              {
+                label: "private@example.org",
+                windows: [{ id: "requests", label: "Requests", kind: "other", usedPercent: 100 }],
+              },
+            ],
+          },
+          { kind: "http", label: "Billing", error: "private", checkedAt: resetsAt, accounts: [] },
+        ],
+      }),
+      environment("remote", { providers: [provider([week])] }),
+    );
+    const rows = quotaDetails(native, context);
+    expect(rows.map((row) => row.name)).toEqual([
+      "local · Proxy · codex",
+      "local · Shared · #1",
+      "local · Billing",
+      "remote · Codex",
+    ]);
+    expect(rows[0].windows[0].label).toBe("Fast · gpt-5 · Team");
+    expect(rows[1]).toMatchObject({
+      checkedAt: Date.parse(resetsAt),
+      windows: [{ period: "other", label: "Requests", used: 100 }],
+    });
+    expect(rows[2].issue).toBe("probeFailed");
+    expect(JSON.stringify(rows)).not.toContain("private");
+  });
+
+  it("passes cancellation to connected environments and distinguishes transport failures", async () => {
+    const { signal } = new AbortController();
+    const native = bridge(
+      environment("A"),
+      environment("B"),
+      environment("C", { connected: false }),
+    );
+    const refresh = vi.mocked(native.refreshLimits);
+    native.ready = false;
+    expect(await refreshQuotas(native, signal)).toBe("offline");
+    native.ready = true;
+    await expect(refreshQuotas(native, AbortSignal.abort())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    refresh.mockRejectedValueOnce(new Error("private")).mockResolvedValue(undefined);
+    expect(await refreshQuotas(native, signal)).toBe("partial");
+    expect(refresh.mock.calls).toEqual([
+      ["A", signal],
+      ["B", signal],
+    ]);
+    expect(await refreshQuotas(native, signal)).toBe("requested");
+    refresh.mockRejectedValue(new Error("private"));
+    expect(await refreshQuotas(native, signal)).toBe("failed");
+    const controller = new AbortController();
+    const pending = refreshQuotas(native, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("localizes feedback and all native provider issues in every supported locale", () => {
+    const { host } = setup();
+    const { t } = quotaLabels(host);
+    for (const key of [
+      "refreshing",
+      "failed",
+      "requested",
+      "partial",
+      "unsupported",
+      "probeFailed",
+      "needsUsageAccess",
+      "missing",
+      "unavailable",
+      "offline",
+      "settings",
+      "monthly",
+      "other",
+      "remaining",
+    ] as const) {
+      host.setLocalePreference("en");
+      const english = t(key);
+      for (const locale of ["zh", "zh-TW", "ja", "ko"]) {
+        host.setLocalePreference(locale);
+        expect(t(key)).toBeTruthy();
+        expect(t(key)).not.toBe(english);
+      }
+    }
   });
 });

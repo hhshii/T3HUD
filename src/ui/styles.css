@@ -48,6 +48,36 @@
 .t3p-grid {
   grid-template-columns: max-content minmax(0, 1fr);
 }
+.t3p-tools {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.t3p-tools > div,
+.t3p-limits,
+.t3p-limits > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.t3p-tools > div,
+.t3p-limits {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.t3p-tools button {
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 4px;
+  font-size: 11px;
+}
+.t3p-limits > span .truncate {
+  max-width: 8ch;
+}
+.t3p-limits i {
+  flex-shrink: 0;
+}
 .t3p-overview {
   width: calc(4ch + 24px);
 }

@@ -1,4 +1,6 @@
-import { channel, isPlainObject, rpcValues, threadRequest } from "./rpc.ts";
+import { throttle } from "es-toolkit/function/throttle";
+import { channel, isPlainObject, rpcValues, threadRequest, timestamp as stamp } from "./rpc.ts";
+import type { NativeData } from "./native-types.ts";
 import type { PluginContext, RpcMessage, TpsStoreLike } from "./types.ts";
 
 const states = [
@@ -15,13 +17,12 @@ type ActivityState = (typeof states)[number];
 const stateOf = (value: unknown) => states.find((s) => s === value);
 const active = (s: ActivityState) => s === "pending" || s === "running" || s === "waiting";
 const text = (value: unknown) => (typeof value === "string" && value.trim()) || null;
-const time = (value: unknown) =>
-  typeof value === "number" ? value : Date.parse(text(value) ?? "");
 type Agent = { id: string; name: string; status: ActivityState; updated: number };
 class Activity {
   subscriptions = new Map<string, number>();
   agents = new Map<string, Map<string, Agent>>();
   changes = channel<[]>();
+  reset?: () => void;
 
   agent(thread: string, row: RpcMessage) {
     const id = text(row.id);
@@ -29,7 +30,7 @@ class Activity {
     if (!id || !status || (row.threadId && row.threadId !== thread)) return;
     let agents = this.agents.get(thread);
     if (!agents) this.agents.set(thread, (agents = new Map()));
-    const updated = time(row.updatedAt) || 0;
+    const updated = stamp(row.updatedAt) ?? 0;
     if ((agents.get(id)?.updated ?? 0) > updated) return;
     // Keep display metadata only. Prompts, results and progress may contain transcript text.
     const name = text(row.title) ?? text(row.executedModel) ?? text(row.model) ?? id;
@@ -42,7 +43,7 @@ export function installActivity(ctx: PluginContext, store: TpsStoreLike) {
   const monitor = new Activity();
   monitors.set(store, monitor);
   // The TPS store retains turns after an Interrupt. Only count subscriptions still open.
-  const connections = new WeakMap<object, Map<string, string>>();
+  let connections = new WeakMap<object, Map<string, string>>();
   const requests = (conn: object = store) => {
     let map = connections.get(conn);
     if (!map) connections.set(conn, (map = new Map()));
@@ -58,6 +59,7 @@ export function installActivity(ctx: PluginContext, store: TpsStoreLike) {
     monitor.changes.emit();
   };
   const offOut = ctx.onRpcOutbound((_, messages, conn) => {
+    if (!monitor.changes.active) return;
     for (const msg of messages ?? []) {
       if (msg._tag === "Interrupt") remove(requests(conn), String(msg.requestId));
       const id = threadRequest(msg);
@@ -76,7 +78,7 @@ export function installActivity(ctx: PluginContext, store: TpsStoreLike) {
     connections.delete(conn);
   });
   const offIn = ctx.onRpcInbound((_, messages, conn) => {
-    if (!messages) return;
+    if (!messages || !monitor.changes.active) return;
     let changed = false;
     for (const msg of messages) {
       const key = String(msg.requestId);
@@ -102,6 +104,11 @@ export function installActivity(ctx: PluginContext, store: TpsStoreLike) {
     }
     if (changed) monitor.changes.emit();
   });
+  monitor.reset = () => {
+    connections = new WeakMap();
+    monitor.subscriptions.clear();
+    monitor.agents.clear();
+  };
   return () => {
     offIn();
     offOut();
@@ -112,10 +119,12 @@ export function installActivity(ctx: PluginContext, store: TpsStoreLike) {
 
 export function subscribeActivity(store: TpsStoreLike, listener: () => void) {
   const offStore = store.subscribe(listener);
-  const offMonitor = monitors.get(store)?.changes.on(listener);
+  const monitor = monitors.get(store);
+  const offMonitor = monitor?.changes.on(listener);
   return () => {
     offStore();
     offMonitor?.();
+    if (monitor && !monitor.changes.active) monitor.reset?.();
   };
 }
 
@@ -167,5 +176,386 @@ export function readActivity(store: TpsStoreLike) {
       Number(b.busy) - Number(a.busy) ||
       Number(b.subscribed) - Number(a.subscribed) ||
       (a.busy ? 0 : b.updated - a.updated),
+  );
+}
+
+export const activityFilters = ["all", "running", "attention", "queued", "disconnected"] as const;
+export type ActivityFilter = (typeof activityFilters)[number];
+const rowState = (status: string) => {
+  switch (status) {
+    case "preparing":
+    case "starting":
+    case "rolled_back":
+    case "queued":
+    case "disconnected":
+      return status;
+    default:
+      return stateOf(status) ?? ("unknown" as const);
+  }
+};
+
+export function activityIndex(native: Pick<NativeData, "threads" | "environments">) {
+  const environments = new Map(native.environments.map((e) => [e.id, e]));
+  return native.threads
+    .filter((thread) => !thread.archived)
+    .map((thread) => {
+      const env = environments.get(thread.environmentId);
+      const disconnected = env?.connected === false || thread.status === "disconnected";
+      const queued = !disconnected && thread.status === "queued";
+      const attention = !disconnected && thread.attention;
+      const running =
+        !disconnected &&
+        ((!queued && thread.busy) || thread.activeAgents > 0 || thread.backgroundTasks > 0);
+      return {
+        ...thread,
+        title: thread.title || thread.id,
+        key: JSON.stringify([thread.environmentId, thread.id]),
+        environment: env?.label || thread.environmentId,
+        state: disconnected ? ("disconnected" as const) : rowState(thread.status),
+        running,
+        attention,
+        queued,
+        disconnected,
+        rank: attention ? 0 : running ? 1 : queued ? 2 : disconnected ? 3 : 4,
+      };
+    })
+    .sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
+}
+export type ActivityRow = ReturnType<typeof activityIndex>[number];
+
+export function filterActivity(rows: ActivityRow[], query: string, filter: ActivityFilter) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((row) => {
+    if (filter !== "all" && !row[filter]) return false;
+    if (!words.length) return true;
+    const fields = [row.title, row.id, row.environment, row.project, row.model, row.provider]
+      .join(" ")
+      .toLowerCase();
+    return words.every((word) => fields.includes(word));
+  });
+}
+
+const object = (value: unknown) => (isPlainObject(value) ? value : null);
+const list = (value: unknown): RpcMessage[] =>
+  Array.isArray(value) ? value.filter(isPlainObject) : [];
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+const updated = (row: RpcMessage) =>
+  stamp(row.updatedAt) ?? stamp(row.completedAt) ?? stamp(row.startedAt) ?? 0;
+const live = (row: RpcMessage) => active(stateOf(row.status) ?? "idle") && row.completedAt == null;
+const toolKinds = new Set([
+  "file_change",
+  "command_execution",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "dynamic_tool_call",
+  "mcp_tool_call",
+  "collab_agent_tool_call",
+  "image_view",
+  "subagent",
+]);
+
+function projectionItems(p: RpcMessage, threadId: string) {
+  const items = new Map<string, RpcMessage>();
+  // The local item is authoritative on ties. A fork may also contain inherited items.
+  for (const rows of [p.visibleTurnItems, p.turnItems]) {
+    if (!Array.isArray(rows)) continue;
+    for (const raw of rows) {
+      if (!isPlainObject(raw) || raw.visibility === "inherited" || raw.visibility === "synthetic")
+        continue;
+      const item = object(raw.item) ?? raw;
+      if (item.threadId && item.threadId !== threadId) continue;
+      const id = text(raw.sourceItemId) ?? text(item.id);
+      if (!id) continue;
+      const prev = items.get(id);
+      if (!prev || updated(prev) <= updated(item)) items.set(id, item);
+    }
+  }
+  return items.values();
+}
+
+function contextDiagnostics(
+  provider: RpcMessage | undefined,
+  usage: RpcMessage | null,
+  compactions: RpcMessage[],
+) {
+  const context = object(provider?.contextUsage);
+  const providerAt = stamp(provider?.updatedAt) ?? 0;
+  const usageAt = stamp(usage?.updatedAt) ?? 0;
+  const [first, second] = !context || usageAt > providerAt ? [usage, context] : [context, usage];
+  const reading = count(first?.usedTokens) === null ? second : first;
+  const at = reading === usage ? usageAt : providerAt;
+  const limit = count(first?.maxTokens) || count(second?.maxTokens) || null;
+  const disabled = context?.compactsAutomatically === false;
+  const threshold = disabled
+    ? null
+    : count(first?.autoCompactThreshold) || count(second?.autoCompactThreshold) || null;
+  compactions.sort(
+    (a, b) => (stamp(b.completedAt) ?? updated(b)) - (stamp(a.completedAt) ?? updated(a)),
+  );
+  const compact = compactions[0];
+  const before = count(compact?.beforeTokenCount),
+    after = count(compact?.afterTokenCount);
+  const compactAt = stamp(compact?.completedAt) ?? stamp(compact?.updatedAt);
+  const measured = count(reading?.usedTokens);
+  const used =
+    after !== null && (measured === null || (compactAt !== null && compactAt > at))
+      ? after
+      : measured;
+  return {
+    used,
+    limit,
+    threshold,
+    disabled,
+    left: used !== null && limit ? Math.max(0, limit - used) : null,
+    remaining:
+      used !== null && threshold && (!limit || threshold <= limit)
+        ? Math.max(0, threshold - used)
+        : null,
+    cacheExpiresAt: stamp(usage?.promptCacheExpiresAt),
+    compact: compact ? { before, after, at: compactAt, count: compactions.length } : null,
+  };
+}
+
+function agentDetails(agent: RpcMessage) {
+  const workflow = object(agent.workflow);
+  const tasks = list(workflow?.agents);
+  const status =
+    agent.parked && agent.status === "idle" ? "waiting" : (stateOf(agent.status) ?? "idle");
+  const model = text(agent.executedModel) ?? text(agent.model);
+  return {
+    id: text(agent.id),
+    name: text(agent.title) ?? text(workflow?.name) ?? model ?? text(agent.id),
+    status,
+    model,
+    active: active(status),
+    updated: updated(agent),
+    startedAt: stamp(agent.startedAt),
+    completedAt: stamp(agent.completedAt),
+    progress: text(agent.progress)?.slice(0, 400),
+    total: tasks.length,
+    done: tasks.filter((task) => task.state === "completed" || task.state === "failed").length,
+    child: text(object(agent.remoteChild)?.threadId) ?? text(agent.childThreadId),
+    environment: text(object(agent.remoteChild)?.environmentId),
+  };
+}
+
+// Keep raw messages, prompts, inputs and results out of component state. This runs only
+// for the watched projection, never once per thread in the global list or per clock tick.
+export function inspectActivity(p: RpcMessage, threadId: string) {
+  const thread = object(p.thread);
+  if (thread?.id && thread.id !== threadId) return null;
+  const turns = list(p.providerTurns).filter((r) => text(r.id));
+  const providers = list(p.providerThreads);
+  const providerId =
+    text(thread?.activeProviderThreadId) ??
+    text(
+      providers.sort(
+        (a, b) =>
+          (count(b.lastRunOrdinal) ?? 0) - (count(a.lastRunOrdinal) ?? 0) ||
+          updated(b) - updated(a),
+      )[0]?.id,
+    );
+  const current = turns
+    .filter((r) => !r.promptDropped && (!providerId || r.providerThreadId === providerId))
+    .sort(
+      (a, b) =>
+        Number(live(b)) - Number(live(a)) ||
+        (count(b.ordinal) ?? 0) - (count(a.ordinal) ?? 0) ||
+        updated(b) - updated(a),
+    );
+  const pid = providerId ?? text(current[0]?.providerThreadId);
+  const byId = new Map(turns.map((r) => [r.id, r]));
+  const recent = current.slice(0, 20);
+  const inspected = new Set(recent.map((r) => r.id));
+  const compactions: RpcMessage[] = [];
+  const visible = { user: 0, assistant: 0, tools: 0, omitted: 0 };
+  const calls = new Map<
+    string,
+    { name: string; startedAt: number | null; completedAt: number | null; active: boolean }[]
+  >();
+  const pending = new Map<
+    string,
+    "input" | "approval" | "secret" | "link" | "handoff" | "feedback"
+  >();
+  const requestTypes = {
+    secret_request: "secret",
+    link_request: "link",
+    handoff_request: "handoff",
+    feedback_request: "feedback",
+  } as const;
+  for (const item of projectionItems(p, threadId)) {
+    const type = text(item.type);
+    if (!type) continue;
+    const tid = text(item.providerTurnId);
+    const owner = byId.get(tid);
+    if (owner?.promptDropped) continue;
+    if (type === "user_message" || type === "assistant_message") {
+      if (item.textOmitted) visible.omitted++;
+      else if (typeof item.text === "string") {
+        if (type === "user_message") visible.user += item.text.length;
+        else visible.assistant += item.text.length;
+      }
+    } else if (toolKinds.has(type) && !item.toolNonExecutionKind) {
+      if (item.outputOmitted) visible.omitted++;
+      else if (typeof item.output === "string") visible.tools += item.output.length;
+    }
+    if (
+      type === "compaction" &&
+      item.status === "completed" &&
+      (text(item.providerThreadId) ?? text(owner?.providerThreadId)) === pid
+    )
+      compactions.push(item);
+    if (type === "user_input_request" || type === "approval_request") {
+      if (live(item) && !item.questionAnswer)
+        pending.set(
+          String(item.requestId ?? item.id),
+          type === "user_input_request" ? "input" : "approval",
+        );
+    } else if (Object.hasOwn(requestTypes, type)) {
+      const kind = requestTypes[type as keyof typeof requestTypes];
+      if (item[`${kind}Status`] === "pending") pending.set(String(item.id), kind);
+    }
+    if (!tid || !inspected.has(tid) || item.toolNonExecutionKind || !toolKinds.has(type)) continue;
+    const group = calls.get(tid) ?? [];
+    if (!group.length) calls.set(tid, group);
+    group.push({
+      name: text(item.toolName) ?? type,
+      startedAt: stamp(item.startedAt),
+      completedAt: stamp(item.completedAt),
+      active: live(item) && !!owner && live(owner),
+    });
+  }
+  for (const request of list(p.runtimeRequests)) {
+    const id = text(request.id);
+    if (!id) continue;
+    if (
+      request.status !== "pending" ||
+      request.kind === "auth_refresh" ||
+      request.kind === "dynamic_tool_call"
+    )
+      pending.delete(id);
+    else pending.set(id, request.kind === "user_input" ? "input" : "approval");
+  }
+  const agents = list(p.subagents)
+    .filter((a) => !a.threadId || a.threadId === threadId)
+    .map(agentDetails)
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.updated - a.updated);
+  let latest: RpcMessage | null = null;
+  for (const turn of current) {
+    if (pid && turn.providerThreadId !== pid) continue;
+    const usage = object(turn.tokenUsage);
+    if (usage && (!latest || updated(usage) > updated(latest))) latest = usage;
+  }
+  return {
+    visible,
+    context: contextDiagnostics(
+      providers.find((r) => r.id === pid),
+      latest,
+      compactions,
+    ),
+    agents,
+    pending: [...new Set(pending.values())],
+    pendingCount: pending.size,
+    queued: list(p.runs).filter((r) => r.status === "queued").length,
+    turns: recent.map((turn) => {
+      const exact = object(turn.turnTokenUsage);
+      const main = exact?.usageStatus === "unavailable" ? null : exact;
+      const usage = main ?? object(turn.tokenUsage);
+      const id = String(turn.id);
+      return {
+        id,
+        ordinal: count(turn.ordinal),
+        status: stateOf(turn.status) ?? ("unknown" as const),
+        model:
+          text(turn.model) ??
+          ((Array.isArray(exact?.models) && exact.models.filter(text).join(", ")) || null),
+        startedAt: stamp(turn.startedAt),
+        completedAt: stamp(turn.completedAt),
+        active: live(turn),
+        contextUsed: count(object(turn.tokenUsage)?.usedTokens),
+        input: count(usage?.inputTokens),
+        output: count(usage?.outputTokens),
+        cached: count(usage?.cachedInputTokens),
+        written: count(main?.cacheCreationTokens),
+        reasoning: count(main?.reasoningTokens) ?? count(usage?.reasoningOutputTokens),
+        partial: exact?.usageStatus === "partial",
+        source: main
+          ? ("main" as const)
+          : usage &&
+              [usage.inputTokens, usage.outputTokens, usage.cachedInputTokens].some(
+                (v) => count(v) !== null,
+              )
+            ? ("reading" as const)
+            : ("missing" as const),
+        calls: calls.get(id) ?? [],
+      };
+    }),
+  };
+}
+
+export type Inspection = NonNullable<ReturnType<typeof inspectActivity>>;
+export function watchActivity(
+  native: Pick<NativeData, "watchThread">,
+  environmentId: string,
+  id: string,
+  onUpdate: (inspection: Inspection | null, status: string) => void,
+) {
+  let closed = false;
+  const refresh = throttle((projection: RpcMessage, status: string) => {
+    const inspection = inspectActivity(projection, id);
+    if (inspection) onUpdate(inspection, status);
+  }, 500);
+  const stop = native.watchThread(environmentId, id, (projection, status) => {
+    if (closed) return;
+    if (projection) refresh(projection, status);
+    else {
+      // A pending trailing delta must never turn a disconnected snapshot live again.
+      refresh.cancel();
+      onUpdate(null, status);
+    }
+  });
+  return () => {
+    closed = true;
+    refresh.cancel();
+    stop();
+  };
+}
+
+export function elapsed(
+  item: { startedAt: number | null; completedAt: number | null; active: boolean },
+  now: number | null,
+) {
+  const end = item.completedAt ?? (item.active ? now : null);
+  return end !== null && item.startedAt !== null && end >= item.startedAt
+    ? end - item.startedAt
+    : null;
+}
+
+export function toolActivity(turn: Inspection["turns"][number], now: number | null) {
+  const types = new Map<
+    string,
+    { name: string; calls: number; active: number; timed: number; duration: number }
+  >();
+  for (const call of turn.calls) {
+    const group = types.get(call.name) ?? {
+      name: call.name,
+      calls: 0,
+      active: 0,
+      timed: 0,
+      duration: 0,
+    };
+    group.calls++;
+    if (call.active && now !== null) group.active++;
+    const ms = elapsed(call, now);
+    if (ms !== null) {
+      group.duration += ms;
+      group.timed++;
+    }
+    types.set(call.name, group);
+  }
+  return [...types.values()].sort(
+    (a, b) => b.active - a.active || b.duration - a.duration || b.calls - a.calls,
   );
 }

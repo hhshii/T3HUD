@@ -5,12 +5,13 @@ import { QuotaPanel } from "./QuotaPanel.tsx";
 import { SessionTools } from "./SessionTools.tsx";
 import { UsageDashboard } from "./UsageDashboard.tsx";
 import { LOCALE_OPTIONS } from "./i18n.ts";
+import { openSettings, tabs, type ToolTab } from "./settings-navigation.ts";
 import "./settings.css";
 
 function Preferences({ host, t, engine, store }: Hud) {
   const [, update] = useState(store.getHistoryVersion());
   useEffect(() => store.subscribe(() => update(store.getHistoryVersion())), [store]);
-  const models = store.getModelLeaderboard().slice(0, 4);
+  const models = store.getModelLeaderboard();
   const toggle = (label: string, checked: boolean, set: (value: boolean) => void) => (
     <label>
       {label}
@@ -34,9 +35,12 @@ function Preferences({ host, t, engine, store }: Hud) {
           >
             <option value="thread-details">{t("modeThreadDetails")}</option>
             <option value="model-inline">{t("modeModelInline")}</option>
+            <option value="both">{t("modeBoth")}</option>
           </select>
         </label>
         {toggle(t("turnStatsToggle"), host.getShowTurnStats(), host.setShowTurnStats)}
+        {toggle(t("chartToggle"), host.getShowChart(), host.setShowChart)}
+        {toggle(t("limitsToggle"), host.getShowLimits(), host.setShowLimits)}
         {toggle(t("compact"), host.getCompact(), host.setCompact)}
         {toggle(t("glow"), host.getGlow(), host.setGlow)}
         <div>
@@ -96,19 +100,33 @@ function Preferences({ host, t, engine, store }: Hud) {
   );
 }
 
-const tabs = ["preferences", "usage", "activity", "sessions"] as const;
-export function SettingsPage(hud: Hud) {
-  const [tab, select] = useState<(typeof tabs)[number]>("preferences");
+export function SettingsPage({ tab, ...hud }: Hud & { tab: ToolTab }) {
+  const [fallback, setFallback] = useState(hud.native.unavailable);
+  useEffect(() => {
+    const update = () => setFallback(hud.native.unavailable);
+    update();
+    return hud.native.subscribe(update);
+  }, [hud.native]);
   return (
     <div class="t3p-page-content mx-auto flex w-full max-w-4xl flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
       <div class="t3p-sections" role="group" aria-label="T3HUD">
         {tabs.map((key) => (
-          <button key={key} type="button" aria-pressed={tab === key} onClick={() => select(key)}>
+          <button
+            key={key}
+            type="button"
+            aria-pressed={tab === key}
+            onClick={() => openSettings(key, hud.focusThreadId)}
+          >
             {hud.t(key)}
           </button>
         ))}
         <kbd>⌥ T</kbd>
       </div>
+      {fallback && (
+        <p role="status" class="text-muted-foreground">
+          {hud.t("nativeFallback")}
+        </p>
+      )}
       {tab === "preferences" && <Preferences {...hud} />}
       {tab === "usage" && (
         <>
