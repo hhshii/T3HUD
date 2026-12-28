@@ -2,7 +2,16 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import type { NativeData, NativeEnvironment } from "../src/core/native-types.ts";
 import type { PluginContext } from "../src/core/types.ts";
-import { installQuota, quotaFeed, quotaDetails, quotaSummary } from "../src/core/quota.ts";
+import { QuotaHistory, quotaPace } from "../src/core/quota-history.ts";
+import {
+  composerWindows,
+  installQuota,
+  quotaFeed,
+  quotaDetails,
+  quotaSummary,
+  quotaThread,
+  threadProvider,
+} from "../src/core/quota.ts";
 import { quotaLabels, refreshQuotas } from "../src/ui/QuotaPanel.tsx";
 
 const resetsAt = "2026-12-30T12:34:56.000Z";
@@ -89,6 +98,7 @@ describe("provider quotas", () => {
       ]),
     ]);
     expect(feed.rows[0].windows).toEqual([{ period: "session", used: 100, resetsAt: null }]);
+    expect(feed.details[0].windows[0].durationMs).toBe(3_600_000);
     chunk([{ type: "providerStatuses", payload: { providers: [] } }]);
     expect(feed.rows).toEqual([]);
   });
@@ -405,6 +415,28 @@ describe("native limits", () => {
     const { host } = setup();
     const { t } = quotaLabels(host);
     for (const key of [
+      "pace",
+      "noPace",
+      "estimate",
+      "lasts",
+      "exhausted",
+      "noRate",
+      "rateHelp",
+      "localUsage",
+      "noSeries",
+      "waiting",
+      "table",
+      "chart",
+      "sampleTime",
+      "clear",
+      "cleared",
+      "memory",
+      "untagged",
+      "work",
+      "personal",
+      "backup",
+      "details",
+      "low",
       "refreshing",
       "failed",
       "requested",
@@ -428,5 +460,286 @@ describe("native limits", () => {
         expect(t(key)).not.toBe(english);
       }
     }
+  });
+});
+
+const minute = 60_000;
+const now = Date.parse("2026-12-28T12:00:00Z");
+const short = { period: "fiveHours", used: 60, resetsAt: now + 150 * minute } as const;
+const weekly = { period: "weekly", used: 20, resetsAt: now + 7 * 24 * 30 * minute } as const;
+
+describe("quota pace and composer", () => {
+  it("uses reset-relative timing for a week, 5 hours and explicitly timed sessions", () => {
+    expect(quotaPace(short, now)?.elapsed).toBe(50);
+    expect(quotaPace(weekly, now)?.elapsed).toBe(50);
+    expect(quotaPace({ ...short, period: "session", durationMs: 200 * minute }, now)?.elapsed).toBe(
+      25,
+    );
+    expect(quotaPace({ ...short, period: "session" }, now)).toBeNull();
+    expect(quotaPace({ ...short, resetsAt: null }, now)).toBeNull();
+    expect(quotaPace({ ...short, resetsAt: now }, now)).toBeNull();
+    expect(quotaPace({ ...short, resetsAt: now + 301 * minute }, now)).toBeNull();
+  });
+  it("compares depletion with reset using only recent checks from the active cycle", () => {
+    expect(
+      quotaPace(short, now, [
+        [now - 30 * minute, 40],
+        [now, 60],
+      ])?.depletion,
+    ).toBe(now + 60 * minute);
+    expect(
+      quotaPace(weekly, now, [
+        [now - 120 * minute, 19],
+        [now, 20],
+      ])?.depletion,
+    ).toBe(weekly.resetsAt);
+    for (const values of [
+      [],
+      [[now, 60]],
+      [
+        [now - 2 * minute, 40],
+        [now, 60],
+      ],
+      [
+        [now - 151 * minute, 10],
+        [now, 60],
+      ],
+      [
+        [now - 120 * minute, 10],
+        [now - 61 * minute, 60],
+      ],
+      [
+        [now - 30 * minute, 60],
+        [now, 60],
+      ],
+      [
+        [now - 30 * minute, 80],
+        [now, 60],
+      ],
+    ]) {
+      expect(quotaPace(short, now, values as [number, number][])?.depletion).toBeNull();
+    }
+  });
+  it("opens the current provider first and never chooses between ambiguous thread IDs", () => {
+    const native = bridge();
+    native.threads = [
+      { id: "thread", provider: "codex", environmentId: "remote" },
+    ] as NativeData["threads"];
+    const rows = ["local", "remote"].map((environmentId) => ({
+      name: "same",
+      instanceId: "codex",
+      environmentId,
+      windows: [],
+      checkedAt: null,
+    }));
+    const thread = quotaThread(native, "thread");
+    expect(threadProvider(rows, thread)).toBe(rows[1]);
+    expect(threadProvider([...rows, rows[1]], thread)).toBeUndefined();
+    native.threads.push({ ...native.threads[0], environmentId: "local" });
+    expect(quotaThread(native, "thread")).toBeUndefined();
+    expect(threadProvider(rows, quotaThread(native, "missing"))).toBeUndefined();
+  });
+  it("keeps distinct rings, skips expired windows and honors explicit modes", () => {
+    const monthly = { ...weekly, period: "monthly" } as const;
+    const windows = [
+      { ...short, resetsAt: now },
+      short,
+      { ...short, label: "other" },
+      weekly,
+      monthly,
+    ];
+    expect(composerWindows(windows, "both", now)).toEqual([short, weekly]);
+    expect(composerWindows(windows, "auto", now)).toEqual([short, weekly]);
+    expect(composerWindows(windows, "short", now)).toEqual([short]);
+    expect(composerWindows(windows, "weekly", now)).toEqual([weekly]);
+    expect(composerWindows([weekly], "short", now)).toEqual([]);
+    expect(composerWindows([monthly], "both", now)).toEqual([]);
+    expect(composerWindows([monthly], "auto", now)).toEqual([monthly]);
+    const scoped = { ...weekly, modelIds: ["fast"] };
+    expect(composerWindows([scoped], "weekly", now, "slow")).toEqual([]);
+    expect(composerWindows([scoped], "weekly", now, "fast")).toEqual([scoped]);
+  });
+});
+
+function memoryStore() {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: vi.fn((key: string, value: string) => {
+      values.set(key, value);
+    }),
+  };
+  return { values, storage };
+}
+
+describe("quota history", () => {
+  const { context } = setup();
+  function rows(
+    at: number,
+    used: number,
+    id = "private@example.test",
+    env = "local",
+    reset = short.resetsAt,
+  ) {
+    return quotaDetails(
+      bridge(
+        environment(env, {
+          providers: [
+            {
+              ...provider([]),
+              auth: { email: id, token: "sk-private-key" },
+              usageLimits: {
+                checkedAt: at,
+                credentialFingerprint: "private-fingerprint",
+                windows: [
+                  { ...session, resetsAt: reset, usedPercent: used },
+                  { ...week, usedPercent: used / 2 },
+                ],
+              },
+            },
+          ],
+        }),
+      ),
+      context,
+    );
+  }
+  it("persists bounded numeric samples and predefined tags without raw identifiers or credentials", async () => {
+    const { storage, values } = memoryStore();
+    const history = new QuotaHistory(storage, now);
+    const first = rows(now - 10 * minute, 40);
+    const observed = await history.observe(first, now);
+    const key = observed.get(first[0].windows[0])!.account;
+    expect(key).toBe(observed.get(first[0].windows[1])!.account);
+    history.setTag(key, 2);
+    history.setTag("private", 1);
+    history.setTag(key, 500);
+    await history.observe(first, now);
+    expect(storage.setItem).toHaveBeenCalledTimes(2);
+    const next = new QuotaHistory(storage, now);
+    const current = rows(now, 60);
+    const points = await next.observe(current, now);
+    expect(next.tag(key)).toBe(2);
+    expect(points.get(current[0].windows[0])?.samples).toEqual([
+      [now - 10 * minute, 40],
+      [now, 60],
+    ]);
+    expect(points.get(current[0].windows[1])?.samples).toEqual([
+      [now - 10 * minute, 20],
+      [now, 30],
+    ]);
+    const text = Array.from(values.values())[0];
+    expect(text).not.toMatch(/private|codex|email|token|fingerprint|session|primary|local/i);
+    expect(text.match(/"[^"]*"/g)?.every((value) => /^"[a-f0-9]{32}"$/.test(value))).toBe(true);
+    const inFlight = next.observe(rows(now, 70), now);
+    next.clear();
+    expect((await inFlight).size).toBe(0);
+    expect(next.tag(key)).toBe(0);
+    expect(Array.from(values.values())).toEqual(["[[],[]]"]);
+  });
+  it("separates environments and switched provider accounts, rejects stale checks and splits refills", async () => {
+    const h = new QuotaHistory(null, now);
+    const read = async (...args: Parameters<typeof rows>) => {
+      const current = rows(...args);
+      return (await h.observe(current, now)).get(current[0].windows[0]);
+    };
+    const first = await read(now - 30 * minute, 10);
+    expect((await read(now - 20 * minute, 11, "other"))?.account).not.toBe(first?.account);
+    expect((await read(now - 20 * minute, 11, undefined, "remote"))?.account).not.toBe(
+      first?.account,
+    );
+    expect((await read(now - 15 * minute, 20))?.samples).toHaveLength(2);
+    expect(await read(now - 25 * minute, 13)).toBeUndefined();
+    expect((await read(now - 10 * minute, 5))?.samples).toHaveLength(1);
+    expect((await read(now, 8, undefined, undefined, now + 200 * minute))?.samples).toEqual([
+      [now, 8],
+    ]);
+    expect(await read(now + 1, 15)).toBeUndefined();
+  });
+  it("never links unidentified accounts by display name, instance or array position", async () => {
+    const history = new QuotaHistory(null, now);
+    const providers = [
+      { ...provider([]), auth: {}, usageLimits: { checkedAt: now, windows: [week] } },
+    ];
+    const sources = [
+      { id: "source", checkedAt: now, quotaAccounts: [{ label: "name", windows: [week] }] },
+    ];
+    const rows = quotaDetails(bridge(environment("local", { providers, sources })), context);
+    expect(rows).toHaveLength(2);
+    expect((await history.observe(rows, now)).size).toBe(0);
+  });
+  it("records observed RPC checks even with all quota panels closed", async () => {
+    const { feed, chunk } = setup();
+    const at = Date.now();
+    const post = (checkedAt: number, used: number) => {
+      const value = snapshot("test", [{ ...week, usedPercent: used }]);
+      Object.assign(value.config.providers[0].usageLimits, { checkedAt });
+      chunk([value]);
+    };
+    const observed = vi.spyOn(feed.history, "observe");
+    post(at - 10 * minute, 10);
+    await observed.mock.results[0].value;
+    post(at, 20);
+    const data = await observed.mock.results[1].value;
+    expect(data.get(feed.details[0].windows[0])?.samples).toEqual([
+      [at - 10 * minute, 10],
+      [at, 20],
+    ]);
+  });
+
+  it("isolates source accounts across reorderings and ignores ambiguous or missing IDs", async () => {
+    const h = new QuotaHistory(null, now);
+    const read = async (ids: string[], at: number) => {
+      const current = quotaDetails(
+        bridge(
+          environment("local", {
+            sources: [
+              {
+                id: "private-source",
+                label: "Shared",
+                checkedAt: at,
+                quotaAccounts: ids.map((id, i) => ({
+                  id,
+                  label: "Same",
+                  windows: [{ ...week, usedPercent: (at === now ? 40 : 10) + i }],
+                })),
+              },
+            ],
+          }),
+        ),
+        context,
+      );
+      const data = await h.observe(current, now);
+      return current.map((row) => data.get(row.windows[0])?.samples);
+    };
+    await read(["a", "b"], now - 10 * minute);
+    expect(await read(["b", "a", ""], now)).toEqual([
+      [
+        [now - 10 * minute, 11],
+        [now, 40],
+      ],
+      [
+        [now - 10 * minute, 10],
+        [now, 41],
+      ],
+      undefined,
+    ]);
+    expect(await read(["a", "a"], now)).toEqual([undefined, undefined]);
+  });
+  it("limits series and samples and tolerates corrupt or blocked storage", async () => {
+    const { storage, values } = memoryStore();
+    values.set("t3hud.quota.v1", "{bad");
+    const h = new QuotaHistory(storage, now);
+    for (let i = 0; i < 200; i++) await h.observe(rows(now - (200 - i) * 3 * minute, i / 2), now);
+    const read = () => JSON.parse(Array.from(values.values())[0])[0];
+    expect(read()[0][2].length).toBeLessThanOrEqual(180);
+    for (let i = 0; i < 40; i++) await h.observe(rows(now, 10, String(i)), now);
+    expect(read()).toHaveLength(64);
+    storage.setItem.mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect((await h.observe(rows(now, 15, "more"), now)).size).toBe(2);
+    expect(h.persistent).toBe(false);
+    h.dispose();
+    expect((await h.observe(rows(now, 30), now)).size).toBe(0);
   });
 });

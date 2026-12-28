@@ -1,5 +1,12 @@
+import { translations } from "../ui/i18n.ts";
 import { channel, isPlainObject, rpcValues, safeCall, threadRequest } from "./rpc.ts";
 import type { NativeData, NativeThread } from "./native-types.ts";
+import {
+  indexedMatch,
+  publicText,
+  type SessionMatch,
+  type SessionText,
+} from "./sessions-search.ts";
 import type { PluginContext, RpcMessage, TpsStoreLike } from "./types.ts";
 
 // Only these projected fields survive the RPC callback. Never retain a frame, tool or attachment.
@@ -32,6 +39,19 @@ function isVisible(row: RpcMessage) {
   );
 }
 
+function isPublicEntry(row: RpcMessage) {
+  return (
+    isVisible(row) &&
+    !row.notification &&
+    row.type !== "reasoning" &&
+    row.type !== "thinking" &&
+    !row.delegatedCompletion &&
+    !row.workflowScript &&
+    !row.idleCompaction &&
+    row.createdBy !== "system"
+  );
+}
+
 function messageRole(row: RpcMessage, item: boolean): Message["role"] | null {
   const role = !item
     ? row.role
@@ -42,12 +62,7 @@ function messageRole(row: RpcMessage, item: boolean): Message["role"] | null {
         : null;
   if (
     (role !== "user" && role !== "assistant") ||
-    row.notification ||
-    row.delegatedCompletion ||
-    row.workflowScript ||
-    row.idleCompaction ||
-    !isVisible(row) ||
-    row.createdBy === "system" ||
+    !isPublicEntry(row) ||
     (role === "user" && row.createdBy === "agent")
   )
     return null;
@@ -118,29 +133,12 @@ class Chat {
   }
 }
 
-const labels = {
-  en: {
-    user: "User",
-    assistant: "Assistant",
-    partial: "Partial transcript. Only loaded user and assistant text is included.",
-  },
-  zh: { user: "用户", assistant: "助手", partial: "部分记录，仅包含已加载的用户和助手文本。" },
-  "zh-TW": {
-    user: "使用者",
-    assistant: "助理",
-    partial: "部分紀錄，僅包含已載入的使用者和助理文字。",
-  },
-  ja: {
-    user: "ユーザー",
-    assistant: "アシスタント",
-    partial: "会話の一部です。読み込み済みのユーザーとアシスタントのテキストのみを含みます。",
-  },
-  ko: {
-    user: "사용자",
-    assistant: "어시스턴트",
-    partial: "불러온 사용자 및 어시스턴트 텍스트만 포함된 일부 대화입니다.",
-  },
-};
+const labels = translations({
+  user: "User|用户|使用者|ユーザー|사용자",
+  assistant: "Assistant|助手|助理|アシスタント|어시스턴트",
+  partial:
+    "Partial transcript. Only loaded user and assistant text is included.|部分记录，仅包含已加载的用户和助手文本。|部分紀錄，僅包含已載入的使用者和助理文字。|会話の一部です。読み込み済みのユーザーとアシスタントのテキストのみを含みます。|불러온 사용자 및 어시스턴트 텍스트만 포함된 일부 대화입니다.",
+});
 
 function createIndex(ctx: PluginContext) {
   const titles = new Map<string, string>();
@@ -183,7 +181,7 @@ function createIndex(ctx: PluginContext) {
           .map((run) => run.id),
       );
       const add = (raw: unknown, item: boolean) => {
-        if (!isPlainObject(raw) || !isVisible(raw)) return;
+        if (!isPlainObject(raw) || !isPublicEntry(raw)) return;
         const row = obj(raw.item) ?? raw;
         if ((row.threadId && row.threadId !== threadId) || hidden.has(row.runId)) return;
         chat.add(row, item, true);
@@ -214,7 +212,7 @@ function createIndex(ctx: PluginContext) {
         return true; // The TPS store may have just observed a provider session ID.
       case "message.updated":
       case "turn-item.updated": {
-        if (!isVisible(payload)) return false;
+        if (!isPublicEntry(payload)) return false;
         const row = obj(payload.item) ?? payload;
         if (row.threadId && row.threadId !== threadId) return false;
         const chat = live ?? new Chat();
@@ -288,7 +286,7 @@ export function searchSessions(store: TpsStoreLike, query: string, current = sto
       continue;
     const chat = index?.chats.get(threadId);
     const loaded = !!chat && [...chat.messages.values()].some((m) => m.text.trim());
-    results.push({ threadId, title, sessionId, loaded });
+    results.push({ threadId, title: publicText(title), sessionId, loaded });
   }
   return results;
 }
@@ -303,6 +301,8 @@ export interface SessionRow {
   model?: string;
   updatedAt?: number;
   snippet?: string;
+  matches?: SessionMatch[];
+  matchCount?: number;
   loaded?: boolean;
 }
 
@@ -314,6 +314,7 @@ export function nativeSessionRows(
   environmentId: string,
   current: string | null,
   matches?: HistoryMatches,
+  query = "",
 ): SessionRow[] {
   const rows = new Map<string, SessionRow>();
   const projects = new Map<string, string>();
@@ -326,7 +327,7 @@ export function nativeSessionRows(
     if (thread.project) projects.set(thread.projectId, thread.project);
     rows.set(thread.id, {
       threadId: thread.id,
-      title: thread.title,
+      title: publicText(thread.title),
       projectId: thread.projectId,
       project: thread.project,
       model: thread.model,
@@ -339,13 +340,21 @@ export function nativeSessionRows(
   if (matches) {
     const hits = new Map<string, SessionRow>();
     for (const { threadId, snippet, projectId, title } of matches) {
-      if (!threadId || hits.has(threadId)) continue;
+      if (!threadId) continue;
+      const match = indexedMatch(snippet, query);
+      const previous = hits.get(threadId);
+      if (previous?.matches) {
+        previous.matchCount = previous.matches.push(match);
+        continue;
+      }
       const thread = rows.get(threadId);
       hits.set(threadId, {
         ...thread,
         threadId,
-        title: thread?.title || title,
-        snippet,
+        title: thread?.title || publicText(title),
+        snippet: match.before + match.hit + match.after,
+        matches: [match],
+        matchCount: 1,
         sessionId: identity(threadId),
         projectId,
         project: projects.get(projectId),
@@ -378,13 +387,87 @@ export function validHistoryQuery(query: string) {
   return length >= 2 && length <= 200;
 }
 
-function markdown(
-  index: ReturnType<typeof createIndex>,
-  title: string,
-  messages: Pick<Message, "role" | "text">[],
-  partial: boolean,
+export interface SessionDocument {
+  threadId: string;
+  title: string;
+  messages: SessionText[];
+  partial: boolean;
+}
+export type SessionFormat = "markdown" | "json";
+
+function localDocument(store: TpsStoreLike, threadId: string): SessionDocument | null {
+  const index = indexes.get(store);
+  const chat = index?.chats.get(threadId);
+  if (!chat || !index) return null;
+  const messages = [...chat.messages.values()]
+    .filter((m) => m.text.trim())
+    .sort((a, b) => a.at - b.at)
+    .map(({ role, text }) => ({ role, text: publicText(text) }));
+  return {
+    threadId,
+    title: publicText(index.titles.get(threadId) || threadId),
+    messages,
+    partial: true,
+  };
+}
+
+// Read one explicit transcript at a time. Never put native responses in the live cache
+// or substitute a legacy bare-ID cache entry when a native request fails.
+export async function readSession(
+  store: TpsStoreLike,
+  native: Pick<NativeData, "transcript">,
+  environmentId: string,
+  threadId: string,
+  signal: AbortSignal,
+  includeCommands = false,
+): Promise<SessionDocument | null> {
+  signal.throwIfAborted();
+  if (!environmentId) return localDocument(store, threadId);
+  const { title, items } = await native.transcript(environmentId, threadId, signal);
+  signal.throwIfAborted();
+  if (!indexes.has(store)) return null;
+  const messages: SessionText[] = [];
+  const seen = new Set<string>();
+  let partial = false;
+  for (const wrapper of items.slice().sort((a, b) => Number(a?.position) - Number(b?.position))) {
+    if (!wrapper?.visibility || !isPublicEntry(wrapper)) continue;
+    const row = obj(wrapper.item);
+    if (!row || !isPublicEntry(row)) continue;
+    const role =
+      includeCommands && row.type === "command_execution" ? "command" : messageRole(row, true);
+    const itemId = id(wrapper.sourceItemId) ?? id(row.id);
+    if (!role || !itemId) continue;
+    if (
+      wrapper.textOmitted ||
+      row.textOmitted ||
+      (role === "command" && (wrapper.inputOmitted || row.inputOmitted))
+    ) {
+      partial = true;
+      continue;
+    }
+    const text = role === "command" ? row.input : row.text;
+    if (typeof text !== "string" || !text.trim()) continue;
+    const key = JSON.stringify([wrapper.sourceThreadId ?? row.threadId ?? threadId, itemId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    messages.push({ role, text: publicText(text) });
+  }
+  return { threadId, title: publicText(title.trim() || threadId), messages, partial };
+}
+
+export function serializeSession(
+  store: TpsStoreLike,
+  doc: SessionDocument | null,
+  format: SessionFormat,
 ) {
+  const index = indexes.get(store);
+  if (!index || !doc) return null;
+  const { threadId, title, partial } = doc;
+  const messages = doc.messages.flatMap(({ role, text }) =>
+    role === "command" ? [] : [{ role, text }],
+  );
   if (!messages.length) return null;
+  if (format === "json") return JSON.stringify({ threadId, title, partial, messages }, null, 2);
   const heading = title
     .replace(/\s+/g, " ")
     .trim()
@@ -398,8 +481,6 @@ function markdown(
   );
 }
 
-// This path never enters Chat. The bounded live cache must not truncate an explicit
-// transcript request or retain a copy of the response when the user leaves Sessions.
 export async function readSessionMarkdown(
   store: TpsStoreLike,
   native: Pick<NativeData, "transcript">,
@@ -407,43 +488,15 @@ export async function readSessionMarkdown(
   threadId: string,
   signal: AbortSignal,
 ) {
-  signal.throwIfAborted();
-  const { title, items } = await native.transcript(environmentId, threadId, signal);
-  signal.throwIfAborted();
-  const index = indexes.get(store);
-  if (!index) return null;
-  const messages: Pick<Message, "role" | "text">[] = [];
-  const seen = new Set<string>();
-  let omitted = false;
-  for (const wrapper of items.slice().sort((a, b) => Number(a?.position) - Number(b?.position))) {
-    if (!wrapper || !wrapper.visibility || !isVisible(wrapper)) continue;
-    const row = obj(wrapper.item);
-    if (!row) continue;
-    const role = messageRole(row, true);
-    const itemId = id(wrapper.sourceItemId) ?? id(row.id);
-    if (!role || !itemId) continue;
-    if (row.textOmitted) {
-      omitted = true;
-      continue;
-    }
-    if (typeof row.text !== "string" || !row.text.trim()) continue;
-    const key = JSON.stringify([wrapper.sourceThreadId ?? row.threadId ?? threadId, itemId]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    messages.push({ role, text: row.text });
-  }
-  return markdown(index, title.trim() || threadId, messages, omitted);
+  return serializeSession(
+    store,
+    await readSession(store, native, environmentId, threadId, signal),
+    "markdown",
+  );
 }
 
 export function sessionMarkdown(store: TpsStoreLike, threadId = store.activeThreadId) {
-  const index = indexes.get(store);
-  if (!index || !threadId) return null;
-  const chat = index.chats.get(threadId);
-  if (!chat) return null;
-  const messages = [...chat.messages.values()]
-    .filter((m) => m.text.trim())
-    .sort((a, b) => a.at - b.at);
-  return markdown(index, index.titles.get(threadId) || threadId, messages, true);
+  return threadId ? serializeSession(store, localDocument(store, threadId), "markdown") : null;
 }
 
 export function exportSessionMarkdown(
@@ -455,11 +508,16 @@ export function exportSessionMarkdown(
 }
 
 export function downloadMarkdown(threadId: string, text: string): boolean {
+  return downloadSessions(threadId, [text], "markdown");
+}
+
+export function downloadSessions(name: string, parts: BlobPart[], format: SessionFormat) {
   return (
     safeCall(() => {
       const link = document.createElement("a");
-      const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
-      link.download = `t3-${threadId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 80)}.md`;
+      const mime = format === "json" ? "application/json" : "text/markdown";
+      const url = URL.createObjectURL(new Blob(parts, { type: `${mime};charset=utf-8` }));
+      link.download = `t3-${name.replace(/[^a-z0-9_-]/gi, "_").slice(0, 80)}.${format === "json" ? "json" : "md"}`;
       link.href = url;
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       link.click();

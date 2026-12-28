@@ -1,3 +1,4 @@
+import { identifyQuota, QuotaHistory } from "./quota-history.ts";
 import type { NativeData } from "./native-types.ts";
 import { channel, isPlainObject, rpcValues, timestamp, type PlainObject } from "./rpc.ts";
 import type { PluginContext } from "./types.ts";
@@ -7,6 +8,8 @@ export type QuotaWindow = {
   used: number;
   resetsAt: number | null;
   label?: string;
+  durationMs?: number;
+  modelIds?: string[];
 };
 export type QuotaRow = { name: string; windows: QuotaWindow[] };
 export type QuotaDetail = QuotaRow & {
@@ -35,7 +38,7 @@ function scope(value: unknown) {
   return Array.isArray(value) ? value.map(label).filter(Boolean) : [];
 }
 const order = { fiveHours: 0, session: 1, weekly: 2, monthly: 3, other: 4 };
-function quotaWindows(limits: PlainObject): QuotaWindow[] {
+function quotaWindows(limits: PlainObject, identity?: string[]): QuotaWindow[] {
   const result: QuotaWindow[] = [];
   for (const w of records(limits.windows)) {
     const { kind, usedPercent: used } = w;
@@ -49,17 +52,29 @@ function quotaWindows(limits: PlainObject): QuotaWindow[] {
     const period = fiveHours ? "fiveHours" : kind;
     const name = label(w.label);
     const parts = /^(?:session|weekly|monthly|other|5[ -]?h(?:ours?)?)$/i.test(name) ? [] : [name];
-    const ids = [...scope(w.modelIds), ...scope(w.providerIds)];
+    const models = scope(w.modelIds);
+    const ids = [...models, ...scope(w.providerIds)];
     for (const id of ids) if (!name.toLowerCase().includes(id.toLowerCase())) parts.push(id);
     const suffix = label(w.id).match(/^seven_day_([a-z0-9_]+)$/i)?.[1];
     if (!parts.some(Boolean) && suffix) parts.push(suffix.replaceAll("_", " "));
     const detail = [...new Set(parts.filter(Boolean))].join(" · ");
-    result.push({
+    const mins = w.windowDurationMins;
+    const window: QuotaWindow = {
+      ...((period === "session" || period === "weekly") &&
+        typeof mins === "number" &&
+        Number.isSafeInteger(mins) &&
+        mins > 0 &&
+        mins <= 31 * 1440 && { durationMs: mins * 60_000 }),
+      ...(models.length && { modelIds: models }),
       period,
       used,
       resetsAt: timestamp(w.resetsAt),
       ...(detail && { label: detail }),
-    });
+    };
+    if (identity && (period === "weekly" || period === "fiveHours" || period === "session")) {
+      identifyQuota(window, identity, [period, text(w.id), window.durationMs, detail, ids]);
+    }
+    result.push(window);
   }
   // Put shared limits first so the compact HUD can truncate without choosing a model cap.
   return result.sort(
@@ -67,7 +82,12 @@ function quotaWindows(limits: PlainObject): QuotaWindow[] {
   );
 }
 
-function readLimits(name: string, value: unknown, checked?: unknown): QuotaDetail {
+function readLimits(
+  name: string,
+  value: unknown,
+  checked?: unknown,
+  identity?: string[],
+): QuotaDetail {
   const limits = isPlainObject(value) ? value : {};
   const checkedAt = timestamp(limits.checkedAt) ?? timestamp(checked);
   const unavailable = limits.unavailable;
@@ -80,17 +100,30 @@ function readLimits(name: string, value: unknown, checked?: unknown): QuotaDetai
         : "probeFailed";
     return { name, checkedAt, issue, windows: [] };
   }
-  const windows = quotaWindows(limits);
+  const windows = quotaWindows(limits, identity);
   return { name, checkedAt, windows, ...(!windows.length && { issue: "missing" }) };
 }
 
-function providerRows(providers: unknown) {
+function providerRows(providers: unknown, env?: string) {
   const rows: QuotaDetail[] = [];
   for (const p of records(providers)) {
     if (p.enabled === false) continue;
     const name = label(p.displayName) || label(p.driver) || label(p.instanceId);
     if (!name) continue;
-    const row = readLimits(name, p.usageLimits);
+    const auth = isPlainObject(p.auth) ? p.auth : {};
+    const limits = isPlainObject(p.usageLimits) ? p.usageLimits : {};
+    // Scope history to an account, not just a provider slot that can be signed into again.
+    const account =
+      text(auth.email) || text(auth.profileId)
+        ? ["profile", text(auth.profileId), text(auth.email).toLowerCase()]
+        : text(limits.credentialFingerprint)
+          ? ["fingerprint", text(limits.credentialFingerprint)]
+          : [];
+    const identity =
+      env && text(p.instanceId) && account.length
+        ? [env, "provider", text(p.instanceId), text(p.driver), text(auth.workspaceId), ...account]
+        : undefined;
+    const row = readLimits(name, p.usageLimits, undefined, identity);
     if (p.installed === false || p.availability === "unavailable") {
       row.windows = [];
       if (!row.issue || row.issue === "missing") row.issue = "unavailable";
@@ -102,7 +135,7 @@ function providerRows(providers: unknown) {
   return rows;
 }
 
-function sourceRows(sources: unknown) {
+function sourceRows(sources: unknown, env?: string) {
   const rows: QuotaDetail[] = [];
   for (const [index, source] of records(sources).entries()) {
     const name = label(source.label) || `#${index + 1}`;
@@ -117,6 +150,17 @@ function sourceRows(sources: unknown) {
       });
       continue;
     }
+    const identity = (account: PlainObject, kind: string) =>
+      env && text(source.id) && text(account.id)
+        ? [
+            env,
+            kind,
+            text(source.id),
+            text(account.id),
+            text(account.driver),
+            text(account.workspaceId),
+          ]
+        : undefined;
     for (const [i, account] of accounts.entries()) {
       const driver = label(account.driver);
       const title = driver ? `${name} · ${driver}` : name;
@@ -125,24 +169,32 @@ function sourceRows(sources: unknown) {
           accounts.length > 1 ? `${title} #${i + 1}` : title,
           account.usageLimits,
           source.checkedAt,
+          identity(account, "account"),
         ),
       );
     }
     for (const [i, account] of quotas.entries()) {
       const title = label(account.label) || `#${i + 1}`;
-      rows.push(readLimits(`${name} · ${title}`, account, source.checkedAt));
+      rows.push(
+        readLimits(`${name} · ${title}`, account, source.checkedAt, identity(account, "quota")),
+      );
     }
   }
   return rows;
 }
 
-function createFeed() {
-  return { rows: [] as QuotaRow[], details: [] as QuotaDetail[], changed: channel<[]>() };
+function createFeed(ctx: PluginContext) {
+  return {
+    history: new QuotaHistory(ctx.storage),
+    rows: [] as QuotaRow[],
+    details: [] as QuotaDetail[],
+    changed: channel<[]>(),
+  };
 }
 const feeds = new WeakMap<PluginContext, ReturnType<typeof createFeed>>();
 export function quotaFeed(ctx: PluginContext) {
   let feed = feeds.get(ctx);
-  if (!feed) feeds.set(ctx, (feed = createFeed()));
+  if (!feed) feeds.set(ctx, (feed = createFeed(ctx)));
   return feed;
 }
 
@@ -162,7 +214,11 @@ export function quotaDetails(native: NativeData, ctx: PluginContext): QuotaDetai
     const name = label(env.label) || `#${index + 1}`;
     if (!env.connected) return [{ name, checkedAt: null, windows: [], issue: "offline" }];
     return environmentRows(
-      { label: name, providers: providerRows(env.providers), sources: sourceRows(env.sources) },
+      {
+        label: name,
+        providers: providerRows(env.providers, env.id),
+        sources: sourceRows(env.sources, env.id),
+      },
       environments.length > 1,
       env.id,
     );
@@ -171,7 +227,14 @@ export function quotaDetails(native: NativeData, ctx: PluginContext): QuotaDetai
 
 function summary(rows: QuotaDetail[], now: number) {
   return rows.flatMap((row) => {
-    const windows = row.windows.filter((w) => w.resetsAt === null || w.resetsAt > now);
+    const windows = row.windows
+      .filter((w) => w.resetsAt === null || w.resetsAt > now)
+      .map(({ period, used, resetsAt, label }) => ({
+        period,
+        used,
+        resetsAt,
+        ...(label && { label }),
+      }));
     return windows.length ? [{ name: row.name, windows }] : [];
   });
 }
@@ -188,6 +251,7 @@ export function installQuota(ctx: PluginContext) {
       environmentRows(env, environments.size > 1, typeof id === "string" ? id : undefined),
     );
     feed.rows = summary(feed.details, -Infinity);
+    void feed.history.observe(feed.details);
     feed.changed.emit();
   };
   const stop = ctx.onRpcInbound((raw, parsed, conn = ctx) => {
@@ -229,8 +293,9 @@ export function installQuota(ctx: PluginContext) {
         };
         state.connection = conn;
         if (environment) state.label = label(environment.label);
-        if (Array.isArray(providers)) state.providers = providerRows(providers);
-        if (Array.isArray(sources)) state.sources = sourceRows(sources);
+        const env = typeof key === "string" ? key : undefined;
+        if (Array.isArray(providers)) state.providers = providerRows(providers, env);
+        if (Array.isArray(sources)) state.sources = sourceRows(sources, env);
         environments.set(key, state);
         changed = true;
       }
@@ -248,8 +313,44 @@ export function installQuota(ctx: PluginContext) {
   return () => {
     stop();
     stopClose();
+    feed.history.dispose();
     environments.clear();
     publish();
     feeds.delete(ctx);
   };
+}
+
+// A thread ID alone can be ambiguous when multiple environments are connected.
+export function quotaThread(native: NativeData, threadId?: string | null) {
+  if (!threadId) return;
+  const matches = native.threads.filter((thread) => thread.id === threadId);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+export function threadProvider(rows: QuotaDetail[], thread: ReturnType<typeof quotaThread>) {
+  if (!thread?.provider) return;
+  const matches = rows.filter(
+    (row) => row.environmentId === thread.environmentId && row.instanceId === thread.provider,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export type QuotaMode = "auto" | "short" | "weekly" | "both";
+export function composerWindows(
+  windows: QuotaWindow[],
+  mode: QuotaMode,
+  now: number,
+  model?: string,
+) {
+  const valid = windows.filter(
+    (w) =>
+      (w.resetsAt === null || w.resetsAt > now) &&
+      (!w.modelIds || (!!model && w.modelIds.includes(model))),
+  );
+  const short = valid.find((w) => w.period === "fiveHours" || w.period === "session");
+  const weekly = valid.find((w) => w.period === "weekly");
+  const selected: QuotaWindow[] = [];
+  if (mode !== "weekly" && short) selected.push(short);
+  if (mode !== "short" && weekly) selected.push(weekly);
+  if (!selected.length && mode === "auto" && valid.length) selected.push(valid[0]);
+  return selected;
 }

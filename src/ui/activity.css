@@ -181,3 +181,214 @@
     max-height: min(65vh, 42rem);
   }
 }
+
+.t3p-task.t3p-activity {
+  border-top: 1px solid var(--border);
+  padding-top: 5px;
+  font-size: inherit;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.t3p-task > details {
+  margin: 0;
+}
+.t3p-task > details > summary {
+  position: relative;
+  padding: 3px 15px 3px 0;
+  border-radius: 4px;
+  list-style: none;
+}
+.t3p-task > details > summary::-webkit-details-marker {
+  display: none;
+}
+.t3p-task > details > summary::after {
+  position: absolute;
+  top: 8px;
+  right: 4px;
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted-foreground);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.t3p-task > details[open] > summary::after {
+  transform: rotate(45deg);
+}
+.t3p-task-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+  min-height: 17px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.t3p-task-phase {
+  margin-inline-end: auto;
+}
+.t3p-task-current {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.t3p-task-indicator {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-inline: 2px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 32% 25%,
+    color-mix(in srgb, currentColor 35%, white),
+    currentColor 62%
+  );
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 14%, transparent);
+}
+.t3p-task-track {
+  display: block;
+  height: 5px;
+  background: var(--muted);
+  border-radius: 4px;
+  mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px);
+  margin-block: 5px;
+}
+.t3p-task-track > span {
+  display: block;
+  height: 100%;
+  background: var(--t3p-theme);
+}
+.t3p-task-motion {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-block: 7px;
+}
+.t3p-task-orb {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  color: var(--muted-foreground);
+  perspective: 70px;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, currentColor 16%, transparent),
+    transparent 70%
+  );
+}
+.t3p-task-orb > span {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(-25deg);
+}
+.t3p-task-orb i {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.t3p-task-orb i:nth-child(3n) {
+  opacity: 0.55;
+}
+.t3p-task-orb[data-phase="usingTools"] {
+  --spin: 2.7s;
+  --tilt: 49deg;
+}
+.t3p-task-orb[data-phase="reasoning"] {
+  --spin: 6s;
+  --tilt: 18deg;
+}
+.t3p-task-orb[data-phase="agents"] {
+  --spin: 3.3s;
+  --tilt: -62deg;
+}
+.t3p-task-orb[data-phase="compacting"] {
+  --spin: 2.3s;
+  --tilt: 76deg;
+}
+:is(.t3p-task-orb, .t3p-task-indicator)[data-live="yes"] {
+  color: var(--t3p-theme);
+}
+:is(.t3p-task-orb, .t3p-task-indicator):is([data-phase="attention"], [data-phase="waiting"]) {
+  color: var(--warning);
+}
+:is(.t3p-task-orb, .t3p-task-indicator):is([data-phase="failed"], [data-phase="error"]) {
+  color: var(--destructive);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .t3p-task-orb i {
+    transition: transform 360ms cubic-bezier(0.22, 0.68, 0.32, 1);
+  }
+  .t3p-task-track > span {
+    transition: width 260ms ease-out;
+  }
+  .t3p-task-indicator[data-live="yes"]:not([data-phase="attention"], [data-phase="waiting"]) {
+    animation: t3p-task-pulse 1.25s ease-in-out infinite alternate;
+  }
+  .t3p-task-orb[data-live="yes"]:not([data-phase="attention"], [data-phase="waiting"]) > span {
+    animation: t3p-task-rotate var(--spin, 4.2s) linear infinite;
+  }
+}
+@keyframes t3p-task-rotate {
+  from {
+    transform: rotateX(var(--tilt, -25deg)) rotateY(0deg);
+  }
+  to {
+    transform: rotateX(var(--tilt, -25deg)) rotateY(360deg);
+  }
+}
+@keyframes t3p-task-pulse {
+  to {
+    opacity: 0.6;
+    transform: scale(0.9);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .t3p-task summary:hover {
+    background: var(--muted);
+  }
+}
+.t3p-task-body {
+  max-height: min(40vh, 22rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 3px;
+  user-select: text;
+}
+.t3p-task-body :is(p, dt, small, button) {
+  font-size: inherit;
+}
+.t3p-task-body :is(details, section, ol, h4, p:not(:empty)) {
+  margin-block: 6px;
+}
+.t3p-task-body section {
+  padding-top: 4px;
+}
+.t3p-task-body li {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 0;
+  color: var(--foreground);
+}
+.t3p-task-body li[data-state="completed"] {
+  color: var(--muted-foreground);
+}
+.t3p-task-body li[data-state="running"] {
+  font-weight: 550;
+}
+.t3p-task-body li:is([data-state="running"], [data-state="completed"]) > span:first-child {
+  color: var(--t3p-accent);
+}
+.t3p-task-proposal {
+  white-space: pre-wrap;
+}

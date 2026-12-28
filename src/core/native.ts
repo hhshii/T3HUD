@@ -33,6 +33,7 @@ type T3 = {
   registry: Registry;
   service: Service;
   commands: Commands;
+  vcs?: { readRefs: unknown };
   presentations: unknown;
   shell: { stateValueAtom(id: string): unknown };
   details: { stateAtom(ref: { environmentId: string; threadId: string }): unknown };
@@ -71,6 +72,9 @@ async function loadT3(): Promise<T3> {
     registry: service(owner, "get", "subscribe", "mount", "refresh"),
     service: service(owner, "usageSummary", "refreshProviders"),
     commands: service(threads, "threadTranscript", "threadSearch"),
+    vcs: Object.values(threads).find(
+      (x): x is { readRefs: unknown } => isPlainObject(x) && "readRefs" in x && "listRefs" in x,
+    ),
     presentations: service<Row>(owner, "presentationsWithProvidersAtom")
       .presentationsWithProvidersAtom,
     shell: service(owner, "stateValueAtom", "commandHistoryAtom"),
@@ -86,14 +90,22 @@ export function shellThreads(
   archived = false,
   cache?: WeakMap<Row, NativeThread>,
 ): NativeThread[] {
-  const names = new Map(rows(snapshot.projects).map((p) => [text(p.id), text(p.title)]));
+  const projects = new Map(rows(snapshot.projects).map((p) => [text(p.id), p]));
   const items = rows(snapshot.threads);
   return items
     .filter((row) => text(row.id) && !row.deletedAt)
     .map((row) => {
-      const project = names.get(text(row.projectId)) ?? "";
+      const parent = projects.get(text(row.projectId));
+      const project = text(parent?.title);
+      const workspaceRoot = text(parent?.workspaceRoot);
       const saved = cache?.get(row);
-      if (saved && saved.project === project && saved.environmentId === environmentId) return saved;
+      if (
+        saved &&
+        saved.project === project &&
+        saved.workspaceRoot === workspaceRoot &&
+        saved.environmentId === environmentId
+      )
+        return saved;
       const model = obj(row.modelSelection);
       const status = text(row.activityRunStatus) || text(row.status) || "idle";
       const background = rows(row.pendingBackgroundTasks);
@@ -105,6 +117,12 @@ export function shellThreads(
         title: text(row.title),
         projectId: text(row.projectId),
         project,
+        workspaceRoot,
+        worktreePath: text(row.worktreePath),
+        branch: text(row.branch),
+        createdAt: time(row.createdAt),
+        completedAt: time(row.latestRunCompletedAt),
+        lastVisitedAt: time(row.lastVisitedAt),
         provider: text(row.providerInstanceId) || text(model?.instanceId),
         model: text(model?.model),
         status,
@@ -210,6 +228,40 @@ export function createNativeData(host: PluginContext, store: TpsStoreLike, load 
     environments: [],
     threads: [],
     subscribe: changes.on,
+    async branches(environmentId, cwd, query, cursor, signal) {
+      signal.throwIfAborted();
+      const { registry, run, vcs } = connected(environmentId);
+      if (!vcs || !cwd) throw new Error("VCS unavailable");
+      const input = {
+        cwd,
+        refKind: "local",
+        cursor,
+        limit: 50,
+        ...(query.trim() ? { query: query.trim() } : {}),
+      };
+      signal = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+      const data = result(
+        await run(
+          registry,
+          vcs.readRefs,
+          { environmentId, input },
+          { signal, reportFailure: false },
+        ),
+        signal,
+      );
+      if (!data.isRepo || !Array.isArray(data.refs)) throw new Error("No repository");
+      return {
+        branches: rows(data.refs)
+          .filter((r) => text(r.name) && !r.isRemote)
+          .map((r) => ({
+            name: text(r.name),
+            current: r.current === true,
+            worktreePath: text(r.worktreePath),
+          })),
+        next:
+          typeof data.nextCursor === "number" && data.nextCursor > cursor ? data.nextCursor : null,
+      };
+    },
     async usage(environmentId, sinceDay, untilDay, refresh, signal) {
       signal.throwIfAborted();
       const { registry, query, service } = connected(environmentId);

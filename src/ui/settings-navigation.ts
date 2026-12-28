@@ -5,7 +5,14 @@ const general = "/settings/general";
 const hash = "t3hud";
 const section = `[data-settings-section="${general}"]`;
 const target = `${general}#${hash}`;
-export const tabs = ["preferences", "usage", "activity", "sessions"] as const;
+export const tabs = [
+  "preferences",
+  "usage",
+  "activity",
+  "sessions",
+  "devices",
+  "documents",
+] as const;
 export type ToolTab = (typeof tabs)[number];
 export function toolTab(anchor: string) {
   if (anchor === hash) return "preferences";

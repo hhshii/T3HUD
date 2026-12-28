@@ -1,5 +1,6 @@
 import { h, render } from "preact";
 import { isSessionRunning } from "../core/activity.ts";
+import { formatCount } from "../core/preferences.ts";
 import type * as T from "../core/types.ts";
 import type { NativeData } from "../core/native-types.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
@@ -9,6 +10,7 @@ import { installSettingsNavigation, openSettings, type ToolTab } from "./setting
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
 import { throttle } from "./throttle.ts";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
+import { installWorkspaceTools } from "./WorkspaceTools.tsx";
 
 export interface Hud {
   native: NativeData;
@@ -33,12 +35,12 @@ const row =
   ':is([data-timeline-row-kind="assistant-meta"],[data-timeline-row-kind="message"][data-message-role="assistant"])[data-message-id]';
 const meta = ":scope > div > div.flex.items-center.text-xs.tabular-nums";
 const own =
-  "[data-t3p-mount],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page,.t3p-composer-glow";
+  "[data-t3p-mount],[data-t3p-workspace],.t3p-popover,.t3p-ctx-menu,.t3p-toast,.t3p-settings-page,.t3p-composer-glow";
 const targets = `${card},${inline},${row},${composer}`;
 const inlineCls = "t3p-inline-host shrink-0 mr-1";
 const cardCls = "t3p-details-host shrink-0 w-full border-t border-border";
 const attrs =
-  "hidden aria-hidden style class data-state data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role data-thread-details-card data-chat-provider-model-picker data-chat-provider-unavailable data-chat-composer-main-surface";
+  "hidden aria-hidden style class data-state data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role data-thread-details-card data-chat-provider-model-picker data-chat-provider-unavailable data-chat-composer-main-surface data-thread-item data-sidebar-row data-chat-composer-form data-chat-header";
 const visible = (el: Element) =>
   el.isConnected &&
   !el.closest('[hidden],[aria-hidden="true"]') &&
@@ -75,7 +77,17 @@ export function installHud(
   native: NativeData,
   setSideThreads: (ids: string[]) => void,
 ) {
-  const hud: Hud = { host, store, engine, native, t: host.createTranslator(MESSAGES) };
+  const displayEngine = () => ({
+    ...engine,
+    formatTokens: (n: number) => formatCount(n, host.getOptions().units, engine.formatTokens),
+  });
+  const hud: Hud = {
+    host,
+    store,
+    engine: displayEngine(),
+    native,
+    t: host.createTranslator(MESSAGES),
+  };
   const menus = installMenus(hud);
   const mounts = new Map<Element, Mount>();
   const composers = new Map<Element, HTMLElement>();
@@ -90,6 +102,7 @@ export function installHud(
       ).filter((id) => id && id !== "true"),
     );
   const { signal } = menus;
+  const workspace = installWorkspaceTools(hud, signal);
   let settingsRoot: HTMLElement | undefined;
   let tab: ToolTab = "preferences";
   function renderSettings() {
@@ -129,9 +142,15 @@ export function installHud(
   }
   function appearance() {
     root.toggleAttribute("data-t3p-compact", host.getCompact());
-    const accent = host.getAccent();
-    root.style.setProperty("--t3p-accent", accent);
-    root.style.setProperty("--t3p-beam-color", accent === "#10b981" ? "#fa5039" : accent);
+    const { beamSpeed, intensity, tint, weight, sidebar } = host.getOptions();
+    root.style.setProperty("--t3p-accent", host.getAccent());
+    root.style.setProperty("--t3p-lap-duration", 3 / beamSpeed + "s");
+    root.style.setProperty("--t3p-beam-intensity", String(intensity));
+    root.style.setProperty("--t3p-message-tint", tint + "%");
+    root.style.setProperty("--t3p-text-weight", weight === "auto" ? "" : weight);
+    root.toggleAttribute("data-t3p-tint", tint > 0);
+    root.toggleAttribute("data-t3p-weight", weight !== "auto");
+    root.dataset.t3pSidebar = sidebar;
     composers.forEach(paintComposer);
   }
   appearance();
@@ -237,6 +256,7 @@ export function installHud(
   };
   const scan = (node: Element) => {
     if (node.matches(own)) return;
+    workspace.scan(node);
     if (node.matches(targets) || mounts.has(node) || composers.has(node)) queue(node);
     if (node.childElementCount) node.querySelectorAll(targets).forEach(queue);
   };
@@ -289,18 +309,27 @@ export function installHud(
     if (host.getGlow()) composers.forEach(paintComposer);
   });
   host.subscribeHud((r) => {
+    if (r === "options") {
+      hud.engine = displayEngine();
+      appearance();
+      workspace.update();
+      mounts.forEach((m) => (m.data = undefined));
+    }
     renderSettings();
     if (r === "appearance") return appearance();
-    if (r === "content")
+    if (r === "content") {
+      workspace.update();
       mounts.forEach((m) => {
         if (!m.message) m.data = undefined;
       });
+    }
     const sel = r === "mode" ? `${card},${inline}` : r === "turn-stats" ? row : targets;
     document.querySelectorAll(sel).forEach(queue);
   });
   host.onThreadChange(reset);
   host.onLocaleChange(() => {
     hud.t = host.createTranslator(MESSAGES);
+    workspace.update();
     renderSettings();
     mounts.forEach((m) => (m.data = undefined));
     reset();
@@ -316,8 +345,9 @@ export function installHud(
     observer.disconnect();
     mounts.forEach(detach);
     composers.forEach((glow) => glow.remove());
-    root.removeAttribute("data-t3p-compact");
-    root.style.removeProperty("--t3p-accent");
-    root.style.removeProperty("--t3p-beam-color");
+    for (const key of ["compact", "tint", "weight", "sidebar"])
+      root.removeAttribute("data-t3p-" + key);
+    for (const key of ["accent", "lap-duration", "beam-intensity", "message-tint", "text-weight"])
+      root.style.removeProperty("--t3p-" + key);
   };
 }

@@ -28,12 +28,23 @@ T3HUD adds a clean, native-feeling HUD &amp; extensible plugin runtime to your i
 
 Open **Settings → T3HUD**, press `Option+T` (`Alt+T`), or search for `T3HUD` in T3 Code settings.
 
-- **Preferences.** Change placement, reply stats, speed chart, limits, language, compact layout and accent color. **Composer glow while the session runs** is on by default. Each chat input glows independently throughout a run, including tool calls and waits, in all three HUD modes. Changes apply immediately. View or clear model speed history here.
-- **Usage & limits.** Select an environment and view today, this week (starting Monday), the last 7 days or the last 30 days. Explore daily charts, model and provider totals, cache reads and writes, costs and CSV exports. Estimates and partial pricing are marked. If T3 requests usage file access, open T3 Usage and refresh after granting it.
-- **Local HUD history.** Group visited turns and recent history by project or model. Load recent turns from the selected environment, cancel while loading or export the results to CSV. Coverage depends on T3’s history window. Provider costs and local usage have separate totals.
-- **Limits.** Switch between used and remaining quota, inspect reset times and refresh session, five-hour, weekly, monthly and model-specific windows where supported.
-- **Agents.** Filter running, pending, queued or disconnected threads across environments. Select a thread to inspect subagents, pending requests, context, compaction and up to 20 recent turns for its active provider, including tool calls and wait times. Jump directly to the thread.
-- **Sessions.** Filter recent and archived chats by project, title, model or ID. Enter 2–200 characters and press Return to search messages for up to 50 matches. Preview, copy or download Markdown from the selected thread. The preview shows up to 12,000 characters. Copy and download include all available user and assistant text returned by T3.
+- **Preferences.** Search groups, names and option labels, reset a group or transfer settings as JSON. Customize the layout, font weight, message tint, chart accent and token units (K/M, exact or 万/亿). Check connection status, open T3 settings and manage model speed history.
+- **Usage & limits.** Choose an environment and view today, this week (starting Monday), the last 7 days or the last 30 days. Compare token and cost shares, cache reads and writes by model or provider. Pick from 16 currencies and enter a rate or refresh it on demand. CSV exports retain USD prices and include the currency, rate and converted amounts when available. Estimates, partial pricing and missing prices are marked. If T3 requests usage file access, open T3 Usage and refresh after granting it.
+- **Agents.** Filter running, pending, queued or disconnected threads across environments. Inspect subagents, background tasks, context, compactions and up to 20 recent turns for the active provider, including tool calls and wait times. In Thread Details, expand Task overview for the current step, active tools, animated status and subagents. Progress uses the checklist reported by T3.
+- **Sessions.** Filter by project, title, model or ID. Enter 2–200 characters and press Return to query the T3 index for up to 50 matches. Scan selected conversations for user messages, replies, code or commands and step through highlighted matches by line. Select recent and archived threads together to download Markdown or JSON. Batch jobs support cancellation and report skipped threads. Previews show up to 12,000 characters. Exports include available user and assistant text.
+- **Devices.** Combine connected environments or import T3HUD summaries from other devices. Select multiple files or import a shared folder containing `t3hud-xxxxxxxx.json` reports. Overlapping days from the same source count once, with complete data taking priority, then newer reads. Time zones are grouped separately. When environments share the same usage files, select just one.
+- **Documents.** Choose or drop a local CSV, TSV, XLSX, DOCX, HTML or text file. Search and page through results, switch worksheets or jump to headings. HTML previews extract static text. Office previews show text and cell values. Files are limited to 8 MiB, with a 16 MiB combined limit on decompressed Office XML used for previews.
+
+### Composer and sidebar
+
+**Composer glow while the session runs** is on by default in every HUD mode. Each main and side chat glows independently through tool calls and waits, then fades out. The glow follows T3’s light, dark or custom theme. Adjust speed from 0.25× to 2× and intensity from 20% to 100%. Reduced motion keeps the highlight stationary.
+
+In Preferences, enable the header overview, active thread group, sidebar highlights, creation dates or background completion count in the window title. The sidebar search field can query T3’s message index on demand. Enable **Show workspace and branch above input** to copy paths and branch names, search local branches and see other worktree checkouts. When the current thread’s branch picker is visible in Thread Details, the branch list can open T3’s native switcher.
+
+### Usage and quota coverage
+
+- **Local HUD history.** Load turns from recently updated chats, filter by project, model, provider, date or status, and export turn CSVs. Explore the activity calendar, model health, TTFT and cache drops. Loading is cancellable and coverage depends on T3’s history window. Provider costs and local turns have separate totals.
+- **Limits.** Inspect provider-reported windows, reset countdowns, even pacing, local consumption curves and account tags. Time-to-depletion estimates require enough recent samples from the same cycle. Composer options include short and weekly quota rings, a weekly pacing marker and a quota outline.
 
 ## Highlights
 
@@ -43,7 +54,7 @@ Open **Settings → T3HUD**, press `Option+T` (`Alt+T`), or search for `T3HUD` i
 - **Whole-session details.** Aggregates exact per-turn `turnTokenUsage` across the thread for total input/output tokens, cache reads/writes and hit rate, reasoning tokens, provider-ledger “other” usage, tool calls, duration, and cost. Current context occupancy comes from T3's `providerThreads[].contextUsage`, with post-compaction `afterTokenCount` taking precedence when newer.
 - **One-click Copy Session ID.** Injects **Copy Session ID** into the sidebar and chat-header thread context menus (backed by a read-only local cache of provider `nativeThreadRef` IDs), and adds a native-styled right-click menu in the chat canvas (main & side chat) and Thread Details panel to copy either the provider Session ID or T3 Thread ID without interfering with text selection, composer inputs, or native link/file menus.
 - **Multi-instance thread isolation.** Tracks main chat and side chat threads independently via T3 Code's DOM focus keys and side-chat pane bindings.
-- **Native theme & language sync.** Reuses T3 Code's CSS variables for light, dark, and custom themes, and watches `<html lang>` to follow T3 Code's language automatically (`en`, `zh`, `zh-TW`, `ja`, `ko`).
+- **Native theme & language sync.** T3HUD follows T3 Code’s theme and language. Choose from 13 locales in Preferences (`en`, `zh`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `tr`, `vi`, `th`).
 
 ## TPS Definition
 
@@ -75,7 +86,9 @@ To return to the stock UI at any time, choose **View → Restore Bundled Fronten
 
 ## Privacy
 
-Queries and refreshes use T3’s existing client and environment permissions. The thread list uses metadata. Agent inspection and bulk usage loading read thread snapshots. Message searches, previews, copies and downloads run on demand. Model speed history, session IDs and preferences use browser `localStorage`. The in-memory fallback cache keeps up to 1,000 titles and 12 chats, capped at 512 messages and 384 Ki UTF-16 code units per chat. Exports from the cache are marked partial.
+Queries and refreshes use T3’s existing client and environment permissions. Visible chats, agent inspection and bulk usage loading read thread snapshots. Message searches, scans, previews and exports run on demand. Text exports mask common credential patterns. Review the contents before sharing. Document previews run locally. Refreshing an exchange rate sends the currency codes to Frankfurter.
+
+Preferences, model speed history, session IDs, exchange rates, quota samples and imported summaries use browser `localStorage`. Device files contain a random source ID, time zone, dates, read times, coverage flags and request and token counts by model. Custom model names are hashed. The in-memory fallback cache keeps up to 1,000 titles and 12 chats, capped at 512 messages and 384 Ki UTF-16 code units per chat. Exports from the cache are marked partial.
 
 Native queries were tested with T3 Code 0.1.17. If a subsequent build reports missing native bindings, the HUD falls back to observed RPC events and cached data.
 

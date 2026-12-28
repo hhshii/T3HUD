@@ -1,5 +1,12 @@
 import { throttle } from "es-toolkit/function/throttle";
-import { channel, isPlainObject, rpcValues, threadRequest, timestamp as stamp } from "./rpc.ts";
+import {
+  channel,
+  isActiveRun,
+  isPlainObject,
+  rpcValues,
+  threadRequest,
+  timestamp as stamp,
+} from "./rpc.ts";
 import type { NativeData, NativeThread } from "./native-types.ts";
 import type { PluginContext, RpcMessage, TpsStoreLike } from "./types.ts";
 
@@ -209,7 +216,7 @@ export function isSessionRunning(
   return runningWork(thread) || (thread.status === "idle" && observed);
 }
 
-const rowState = (status: string) => {
+const rowState = (status: unknown) => {
   switch (status) {
     case "preparing":
     case "starting":
@@ -288,7 +295,12 @@ function projectionItems(p: RpcMessage, threadId: string) {
   for (const rows of [p.visibleTurnItems, p.turnItems]) {
     if (!Array.isArray(rows)) continue;
     for (const raw of rows) {
-      if (!isPlainObject(raw) || raw.visibility === "inherited" || raw.visibility === "synthetic")
+      if (
+        !isPlainObject(raw) ||
+        raw.visibility === "inherited" ||
+        raw.visibility === "synthetic" ||
+        (raw.sourceThreadId && raw.sourceThreadId !== threadId)
+      )
         continue;
       const item = object(raw.item) ?? raw;
       if (item.threadId && item.threadId !== threadId) continue;
@@ -346,7 +358,16 @@ function contextDiagnostics(
 
 function agentDetails(agent: RpcMessage) {
   const workflow = object(agent.workflow);
-  const tasks = list(workflow?.agents);
+  const tasks = list(workflow?.agents).map((task) => ({
+    label: text(task.label),
+    phase: text(task.phaseTitle),
+    model: text(task.model),
+    status: rowState(task.state),
+    child: text(task.childThreadId),
+    duration: count(task.durationMs),
+    tools: count(task.toolCalls),
+    tokens: count(task.totalTokens),
+  }));
   const status =
     agent.parked && agent.status === "idle" ? "waiting" : (stateOf(agent.status) ?? "idle");
   const model = text(agent.executedModel) ?? text(agent.model);
@@ -355,15 +376,161 @@ function agentDetails(agent: RpcMessage) {
     name: text(agent.title) ?? text(workflow?.name) ?? model ?? text(agent.id),
     status,
     model,
-    active: active(status),
+    active: active(status) && agent.completedAt == null,
     updated: updated(agent),
     startedAt: stamp(agent.startedAt),
     completedAt: stamp(agent.completedAt),
     progress: text(agent.progress)?.slice(0, 400),
     total: tasks.length,
-    done: tasks.filter((task) => task.state === "completed" || task.state === "failed").length,
+    tasks,
+    done: tasks.filter((task) => task.status === "completed" || task.status === "failed").length,
     child: text(object(agent.remoteChild)?.threadId) ?? text(agent.childThreadId),
     environment: text(object(agent.remoteChild)?.environmentId),
+  };
+}
+
+const ongoing = (row: RpcMessage) => isActiveRun(row.status) && row.completedAt == null;
+
+// Plans can be thin records with the actual content in a local turn item. Match by
+// planId before ranking, so an old mirror cannot revive a superseded plan.
+function taskPlans(
+  records: RpcMessage[],
+  mirrors: Map<string, RpcMessage>,
+  runs: RpcMessage[],
+  running: boolean | null,
+) {
+  const byRun = new Map(runs.filter((r) => text(r.id)).map((r) => [r.id, r]));
+  const candidates: RpcMessage[] = [];
+  for (const record of records) {
+    const id = text(record.id);
+    const item = id ? mirrors.get(id) : undefined;
+    if (id) mirrors.delete(id);
+    if (record.status === "superseded") continue;
+    const mirror = item?.type === record.kind ? item : undefined;
+    candidates.push({
+      ...record,
+      steps: record.detailInTurnItem
+        ? (mirror?.steps ?? record.steps)
+        : (record.steps ?? mirror?.steps),
+      explanation: record.explanation ?? mirror?.explanation,
+      markdown: record.detailInTurnItem
+        ? (mirror?.markdown ?? record.markdown)
+        : (record.markdown ?? mirror?.markdown),
+    });
+  }
+  for (const item of mirrors.values()) candidates.push({ ...item, kind: item.type });
+  const latest = (kind: string) => {
+    let best: RpcMessage | undefined;
+    let ordinal = -1;
+    for (const plan of candidates) {
+      if (plan.kind !== kind) continue;
+      const run = byRun.get(plan.runId);
+      if (run?.status === "rolled_back") continue;
+      const rank = count(run?.ordinal) ?? -1;
+      if (rank >= ordinal) {
+        best = plan;
+        ordinal = rank;
+      }
+    }
+    return best;
+  };
+  const todo = latest("todo_list");
+  const reporter = byRun.get(todo?.reportedByRunId ?? todo?.runId);
+  const moving = running !== false && (!reporter || ongoing(reporter) || !todo?.reportedByRunId);
+  const steps = list(todo?.steps).flatMap((step) => {
+    const label = text(step.text);
+    if (!label) return [];
+    const state = step.status === "running" && !moving ? "pending" : step.status;
+    const status: "running" | "pending" | "completed" | "unknown" =
+      state === "running" || state === "pending" || state === "completed" ? state : "unknown";
+    return [{ label, status, duration: count(step.durationMs) }];
+  });
+  const proposal = latest("proposed_plan");
+  const markdown = text(proposal?.markdown);
+  return {
+    steps,
+    partial:
+      !!todo &&
+      (!Array.isArray(todo.steps) ||
+        steps.length !== todo.steps.length ||
+        steps.some((s) => s.status === "unknown")),
+    done: steps.filter((step) => step.status === "completed").length,
+    explanation: text(todo?.explanation)?.slice(0, 500),
+    proposal: markdown
+      ? { preview: markdown.slice(0, 4000), truncated: markdown.length > 4000 }
+      : null,
+  };
+}
+
+function taskActivity(
+  runs: RpcMessage[],
+  turn: RpcMessage | undefined,
+  items: RpcMessage[],
+  background: RpcMessage[],
+  pending: number,
+  agents: boolean,
+) {
+  // A later queued request must not replace the run currently executing.
+  let run: RpcMessage | undefined;
+  for (const row of runs) {
+    if (run) {
+      const order =
+        Number(ongoing(row)) - Number(ongoing(run)) ||
+        (count(row.ordinal) ?? 0) - (count(run.ordinal) ?? 0) ||
+        updated(row) - updated(run);
+      if (order < 0) continue;
+    }
+    run = row;
+  }
+  const source = run ?? turn;
+  const running = source ? ongoing(source) : items.length > 0;
+  const current = running
+    ? items.filter((item) => {
+        if (run?.id && item.runId) return item.runId === run.id;
+        return !turn || !item.providerTurnId || item.providerTurnId === turn.id;
+      })
+    : [];
+  const tools = current
+    .filter((item) => toolKinds.has(String(item.type)) && item.type !== "subagent")
+    .map((item) => ({
+      name: text(item.toolName) ?? String(item.type),
+      startedAt: stamp(item.startedAt),
+    }));
+  const tasks = background.map((task) => ({
+    name: text(task.description) ?? text(task.taskId) ?? text(task.kind),
+    attention: task.needsUserAction === true,
+    child: text(task.childThreadId),
+  }));
+  const status = rowState(source?.status);
+  function phase():
+    | typeof status
+    | "attention"
+    | "compacting"
+    | "usingTools"
+    | "planning"
+    | "reasoning"
+    | "responding"
+    | "agents"
+    | "backgroundWork" {
+    if (pending || tasks.some((task) => task.attention)) return "attention";
+    if (current.some((item) => item.type === "compaction")) return "compacting";
+    if (tools.length) return "usingTools";
+    if (current.some((item) => item.type === "proposed_plan" || item.type === "todo_list"))
+      return "planning";
+    if (current.some((item) => item.type === "reasoning")) return "reasoning";
+    if (current.some((item) => item.type === "assistant_message")) return "responding";
+    if (agents) return "agents";
+    if (tasks.length && !running) return "backgroundWork";
+    return status;
+  }
+  return {
+    status,
+    phase: phase(),
+    active: running,
+    startedAt: stamp(source?.workStartedAt) ?? stamp(source?.startedAt),
+    completedAt: stamp(source?.completedAt),
+    tools,
+    tasks,
   };
 }
 
@@ -373,7 +540,14 @@ export function inspectActivity(p: RpcMessage, threadId: string) {
   const thread = object(p.thread);
   if (thread?.id && thread.id !== threadId) return null;
   const turns = list(p.providerTurns).filter((r) => text(r.id));
-  const providers = list(p.providerThreads);
+  const local = (row: RpcMessage) => !row.threadId || row.threadId === threadId;
+  const runs = list(p.runs).filter(local);
+  const plans = new Map<string, RpcMessage>();
+  const activeItems: RpcMessage[] = [];
+  const agentItems = new Map<string, RpcMessage>();
+  const providers = list(p.providerThreads).filter(
+    (r) => !r.appThreadId || r.appThreadId === threadId,
+  );
   const providerId =
     text(thread?.activeProviderThreadId) ??
     text(
@@ -417,6 +591,30 @@ export function inspectActivity(p: RpcMessage, threadId: string) {
     const tid = text(item.providerTurnId);
     const owner = byId.get(tid);
     if (owner?.promptDropped) continue;
+    if (type === "todo_list" || type === "proposed_plan") {
+      const id = text(item.planId) ?? String(item.id);
+      const prior = plans.get(id);
+      if (!prior || updated(prior) <= updated(item)) plans.set(id, item);
+    }
+    if (type === "subagent" && !item.toolNonExecutionKind) {
+      const id = text(item.subagentId) ?? String(item.id);
+      const previous = agentItems.get(id);
+      if (!previous || updated(item) >= updated(previous)) agentItems.set(id, { ...item, id });
+    }
+    const itemProvider = text(item.providerThreadId) ?? text(owner?.providerThreadId);
+    if (
+      (toolKinds.has(type) ||
+        type === "todo_list" ||
+        type === "proposed_plan" ||
+        type === "compaction" ||
+        type === "reasoning" ||
+        type === "assistant_message") &&
+      live(item) &&
+      !item.toolNonExecutionKind &&
+      (!owner || live(owner)) &&
+      (!itemProvider || !pid || itemProvider === pid)
+    )
+      activeItems.push(item);
     if (type === "user_message" || type === "assistant_message") {
       if (item.textOmitted) visible.omitted++;
       else if (typeof item.text === "string") {
@@ -464,10 +662,25 @@ export function inspectActivity(p: RpcMessage, threadId: string) {
       pending.delete(id);
     else pending.set(id, request.kind === "user_input" ? "input" : "approval");
   }
-  const agents = list(p.subagents)
-    .filter((a) => !a.threadId || a.threadId === threadId)
-    .map(agentDetails)
-    .sort((a, b) => Number(b.active) - Number(a.active) || b.updated - a.updated);
+  for (const agent of list(p.subagents).filter(local)) {
+    const id = text(agent.id);
+    if (id) agentItems.set(id, { ...agentItems.get(id), ...agent });
+  }
+  const agents = Array.from(agentItems.values(), agentDetails).sort(
+    (a, b) => Number(b.active) - Number(a.active) || b.updated - a.updated,
+  );
+  const task = taskActivity(
+    runs,
+    current[0],
+    activeItems,
+    providers.flatMap((row) =>
+      list(row.pendingBackgroundTasks).filter(
+        (task) => (!task.sourceThreadId || task.sourceThreadId === threadId) && text(task.taskId),
+      ),
+    ),
+    pending.size,
+    agents.some((a) => a.active),
+  );
   let latest: RpcMessage | null = null;
   for (const turn of current) {
     if (pid && turn.providerThreadId !== pid) continue;
@@ -484,7 +697,16 @@ export function inspectActivity(p: RpcMessage, threadId: string) {
     agents,
     pending: [...new Set(pending.values())],
     pendingCount: pending.size,
-    queued: list(p.runs).filter((r) => r.status === "queued").length,
+    queued: runs.filter((r) => r.status === "queued").length,
+    task: {
+      ...task,
+      ...taskPlans(
+        list(p.plans).filter(local),
+        plans,
+        runs,
+        task.status === "unknown" ? null : task.active,
+      ),
+    },
     turns: recent.map((turn) => {
       const exact = object(turn.turnTokenUsage);
       const main = exact?.usageStatus === "unavailable" ? null : exact;
@@ -522,18 +744,51 @@ export function inspectActivity(p: RpcMessage, threadId: string) {
 }
 
 export type Inspection = NonNullable<ReturnType<typeof inspectActivity>>;
+type ActivityUpdate = [Inspection | null, string];
+type ActivitySource = Pick<NativeData, "watchThread">;
+const watches = new WeakMap<ActivitySource, Map<string, ReturnType<typeof createWatch>>>();
+
+// The thread card, composer popover and settings inspector can coexist. Share their
+// throttled read, replay only sanitized data, and release it with the last reader.
 export function watchActivity(
-  native: Pick<NativeData, "watchThread">,
+  native: ActivitySource,
   environmentId: string,
   id: string,
-  onUpdate: (inspection: Inspection | null, status: string) => void,
+  onUpdate: (...args: ActivityUpdate) => void,
+  hydrate = true,
 ) {
+  let pool = watches.get(native);
+  if (!pool) watches.set(native, (pool = new Map()));
+  const key = JSON.stringify([environmentId, id]);
+  let watch = pool.get(key);
+  if (!watch) {
+    watch = createWatch(native, environmentId, id, hydrate);
+    pool.set(key, watch);
+  }
+  const off = watch.updates.on(onUpdate);
+  if (watch.latest) onUpdate(...watch.latest);
+  return () => {
+    off();
+    if (!watch.updates.active && pool.get(key) === watch) {
+      pool.delete(key);
+      watch.close();
+    }
+  };
+}
+
+function createWatch(native: ActivitySource, environmentId: string, id: string, hydrate: boolean) {
+  const updates = channel<ActivityUpdate>();
+  let latest: ActivityUpdate | undefined;
+  function onUpdate(...args: ActivityUpdate) {
+    latest = args;
+    updates.emit(...args);
+  }
   let closed = false;
   const refresh = throttle((projection: RpcMessage, status: string) => {
     const inspection = inspectActivity(projection, id);
     if (inspection) onUpdate(inspection, status);
   }, 500);
-  const stop = native.watchThread(environmentId, id, (projection, status) => {
+  const receive: Parameters<NativeData["watchThread"]>[2] = (projection, status) => {
     if (closed) return;
     if (projection) refresh(projection, status);
     else {
@@ -541,11 +796,20 @@ export function watchActivity(
       refresh.cancel();
       onUpdate(null, status);
     }
-  });
-  return () => {
-    closed = true;
-    refresh.cancel();
-    stop();
+  };
+  const stop = hydrate
+    ? native.watchThread(environmentId, id, receive)
+    : native.watchThread(environmentId, id, receive, false);
+  return {
+    updates,
+    get latest() {
+      return latest;
+    },
+    close() {
+      closed = true;
+      refresh.cancel();
+      stop();
+    },
   };
 }
 

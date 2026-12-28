@@ -1,3 +1,4 @@
+import { LOCALE_OPTIONS } from "../src/ui/i18n.ts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   activityIndex,
@@ -11,6 +12,7 @@ import {
   readActivity,
   subscribeActivity,
 } from "../src/core/activity.ts";
+import { activityMessages } from "../src/ui/ActivityPanel.tsx";
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import { TpsStore } from "../src/core/tps-engine.ts";
 
@@ -604,5 +606,286 @@ describe("native activity", () => {
     });
     expect(elapsed(view.agents[0], start + 5000)).toBe(4000);
     expect(JSON.stringify(view)).not.toContain("private");
+  });
+});
+
+describe("thread task overview", () => {
+  const run = {
+    id: "r",
+    ordinal: 2,
+    status: "running",
+    startedAt: at(0),
+    workStartedAt: { epochMilliseconds: start + 1000 },
+  };
+  const steps = [
+    { id: "a", text: "Inspect", status: "completed", durationMs: 810 },
+    { id: "b", text: "Implement", status: "running" },
+    { id: "c", text: "Test", status: "pending" },
+  ];
+  const todo = { id: "plan", kind: "todo_list", runId: run.id, status: "active", steps };
+  const item = {
+    type: "todo_list",
+    id: "item",
+    planId: todo.id,
+    runId: run.id,
+    steps,
+    status: "completed",
+  };
+
+  it("supplies every activity label and preserves placeholders in all supported locales", () => {
+    expect(Object.keys(activityMessages)).toEqual(Object.keys(LOCALE_OPTIONS));
+    const params = (label: string) => label.match(/\{\w+\}/g)?.sort();
+    for (const dictionary of Object.values(activityMessages)) {
+      for (const [key, value] of Object.entries(dictionary)) {
+        expect(value?.trim(), key).toBeTruthy();
+        expect(params(value), key).toEqual(
+          params(activityMessages.en[key as keyof typeof dictionary]),
+        );
+      }
+    }
+  });
+
+  it("joins thin plans to local details, ranks by run, and excludes superseded and foreign content", () => {
+    const view = inspectActivity(
+      {
+        runs: [
+          run,
+          { ...run, id: "old", ordinal: 1, status: "completed" },
+          { ...run, id: "new", ordinal: 3, status: "queued" },
+        ],
+        plans: [
+          { ...todo, steps: [], detailInTurnItem: true, explanation: "Local" },
+          { ...todo, id: "prior", runId: "old", steps: [] },
+          { ...todo, id: "gone", runId: "new", status: "superseded" },
+          { ...todo, id: "foreign", threadId: "two", steps: [] },
+          { kind: "proposed_plan", id: "p", runId: "r", markdown: "# Proposal" },
+        ],
+        turnItems: [
+          item,
+          { ...item, id: "mirror", planId: "gone", runId: "new", steps: [] },
+          { ...item, id: "foreign", threadId: "two", steps: [] },
+        ],
+        visibleTurnItems: [
+          { item },
+          {
+            visibility: "inherited",
+            item: { ...item, id: "prior", planId: "inherited", steps: [] },
+          },
+        ],
+      },
+      "one",
+    )!;
+    expect(view.queued).toBe(1);
+    expect(view.task).toMatchObject({
+      phase: "running",
+      active: true,
+      done: 1,
+      explanation: "Local",
+      proposal: { preview: "# Proposal" },
+      steps: [
+        { label: "Inspect", status: "completed", duration: 810 },
+        { label: "Implement", status: "running" },
+        { label: "Test", status: "pending" },
+      ],
+    });
+    expect(elapsed(view.task, start + 5000)).toBe(4000);
+  });
+
+  it("uses the latest item-only checklist, respects clearing and terminal runs, and never derives steps from prose", () => {
+    const stopped = { ...run, status: "interrupted", completedAt: at(6) };
+    const view = inspectActivity(
+      {
+        runs: [stopped],
+        turnItems: [
+          { ...item, id: "earlier", updatedAt: at(1), steps: [] },
+          { ...item, updatedAt: at(2) },
+          { ...tool, id: "oldTool", runId: "r" },
+        ],
+      },
+      "one",
+    )!;
+    expect(view.task).toMatchObject({ active: false, phase: "interrupted", done: 1, tools: [] });
+    expect(view.task.steps[1].status).toBe("pending");
+    expect(elapsed(view.task, start + 60000)).toBe(5000);
+    const cleared = inspectActivity(
+      { plans: [todo, { ...todo, id: "clear", steps: [] }], turnItems: [item] },
+      "one",
+    )!;
+    expect(cleared.task.steps).toEqual([]);
+    const proposal = inspectActivity(
+      { turnItems: [{ type: "proposed_plan", id: "p", markdown: "- [x] Draft\n".repeat(500) }] },
+      "one",
+    )!.task;
+    expect(proposal.steps).toEqual([]);
+    expect(proposal.proposal?.preview).toHaveLength(4000);
+    expect(proposal.proposal?.truncated).toBe(true);
+    expect(inspectActivity({ plans: [null, {}], turnItems: [null] }, "one")?.task).toMatchObject({
+      active: false,
+      phase: "unknown",
+      done: 0,
+      steps: [],
+      proposal: null,
+    });
+  });
+
+  it("marks malformed lists partial and allows a tool to arrive before its run", () => {
+    const view = inspectActivity(
+      {
+        plans: [{ ...todo, steps: [steps[0], null, { text: "No status" }] }],
+        turnItems: [{ ...tool, id: "early", toolName: "Read" }],
+      },
+      "one",
+    )!;
+    expect(view.task).toMatchObject({
+      active: true,
+      phase: "usingTools",
+      partial: true,
+      done: 1,
+      steps: [{ label: "Inspect" }, { label: "No status", status: "unknown" }],
+    });
+    expect(elapsed(view.task, start + 5000)).toBeNull();
+    expect(
+      inspectActivity({ runs: [{ ...run, status: "rolled_back" }], plans: [todo] }, "one")?.task
+        .steps,
+    ).toEqual([]);
+  });
+
+  it("does not carry a finished reporter's active step into a new run", () => {
+    const view = inspectActivity(
+      {
+        runs: [{ ...run, id: "first", status: "completed", ordinal: 1 }, run],
+        plans: [{ ...todo, reportedByRunId: "first" }],
+      },
+      "one",
+    )!;
+    expect(view.task.steps[1].status).toBe("pending");
+  });
+
+  it("derives phases only from active work and suppresses stale, denied and dropped tool calls", () => {
+    const p = {
+      runs: [run],
+      providerTurns: [turn, { ...turn, id: "dropped", promptDropped: true }],
+      turnItems: [
+        { ...tool, id: "a", toolName: "Read", input: "private" },
+        { ...tool, id: "b", toolNonExecutionKind: "denied" },
+        { ...tool, id: "c", runId: "old" },
+        { ...tool, id: "d", completedAt: at(2) },
+        { ...tool, id: "e", providerTurnId: "dropped" },
+        { ...tool, id: "f", providerTurnId: "other" },
+      ],
+    };
+    const view = inspectActivity(p, "one")!;
+    expect(view.task).toMatchObject({
+      phase: "usingTools",
+      tools: [{ name: "Read", startedAt: start + 1000 }],
+    });
+    expect(JSON.stringify(view)).not.toContain("private");
+    expect(
+      inspectActivity(
+        { ...p, runtimeRequests: [{ id: "ask", status: "pending", kind: "user_input" }] },
+        "one",
+      )?.task.phase,
+    ).toBe("attention");
+    for (const [type, phase] of [
+      ["compaction", "compacting"],
+      ["reasoning", "reasoning"],
+      ["assistant_message", "responding"],
+      ["proposed_plan", "planning"],
+    ]) {
+      expect(
+        inspectActivity(
+          { providerTurns: [turn], turnItems: [{ ...tool, id: "live", type }] },
+          "one",
+        )?.task.phase,
+      ).toBe(phase);
+    }
+  });
+
+  it("merges agent mirrors with workflow metadata and limits background work to this thread", () => {
+    const view = inspectActivity(
+      {
+        turnItems: [
+          {
+            type: "subagent",
+            id: "tool",
+            subagentId: agent.id,
+            childThreadId: "child",
+            status: "running",
+            prompt: "private",
+          },
+        ],
+        subagents: [
+          {
+            ...agent,
+            workflow: {
+              agents: [
+                {
+                  label: "Check",
+                  phaseTitle: "Review",
+                  state: "running",
+                  toolCalls: 3,
+                  totalTokens: 100,
+                  prompt: "private",
+                  result: "private",
+                },
+              ],
+            },
+          },
+        ],
+        providerThreads: [
+          {
+            id: "p",
+            pendingBackgroundTasks: [{ taskId: "t", kind: "command", description: "Compile" }],
+          },
+          { appThreadId: "two", pendingBackgroundTasks: [{ description: "private" }] },
+        ],
+      },
+      "one",
+    )!;
+    expect(view.task).toMatchObject({ phase: "agents", tasks: [{ name: "Compile" }] });
+    expect(view.agents).toMatchObject([
+      {
+        child: "child",
+        name: "Review",
+        tasks: [{ label: "Check", phase: "Review", status: "running", tools: 3, tokens: 100 }],
+      },
+    ]);
+    expect(JSON.stringify(view)).not.toContain("private");
+  });
+
+  it("shares a single live inspection per environment including synchronous cache reads and last-release cleanup", () => {
+    const stop = vi.fn();
+    const watchThread = vi.fn(
+      (
+        _env: string,
+        id: string,
+        notify: (view: Record<string, unknown>, status: string) => void,
+      ) => {
+        notify({ thread: { id }, runs: [run], plans: [todo] }, "live");
+        return stop;
+      },
+    );
+    const native = { watchThread };
+    const card = vi.fn(),
+      settings = vi.fn();
+    const close = watchActivity(native, "local", "one", card, false);
+    const release = watchActivity(native, "local", "one", settings);
+    expect(watchThread).toHaveBeenCalledExactlyOnceWith(
+      "local",
+      "one",
+      expect.any(Function),
+      false,
+    );
+    expect(card.mock.calls[0][0]).toBe(settings.mock.calls[0][0]);
+    expect(card.mock.calls[0][0].task.done).toBe(1);
+    const remote = watchActivity(native, "remote", "one", vi.fn());
+    expect(watchThread).toHaveBeenCalledTimes(2);
+    close();
+    expect(stop).not.toHaveBeenCalled();
+    release();
+    release();
+    expect(stop).toHaveBeenCalledOnce();
+    remote();
+    expect(stop).toHaveBeenCalledTimes(2);
   });
 });

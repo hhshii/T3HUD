@@ -20,6 +20,23 @@ import "./activity.css";
 
 const labels = {
   title: "Agent activity|代理监控|代理監控|エージェントの状況|에이전트 활동",
+  overview: "Task overview|任务概览|工作概覽|タスク概要|작업 개요",
+  partialList:
+    "Incomplete checklist data|清单数据不完整|清單資料不完整|チェックリストの一部が不明です|체크리스트 정보가 불완전합니다",
+  unspecified: "Unknown status|状态未知|狀態不明|状態不明|상태 알 수 없음",
+  checklist: "Checklist|任务清单|工作清單|チェックリスト|체크리스트",
+  noChecklist:
+    "No checklist reported.|暂无任务清单。|尚無工作清單。|チェックリストはありません。|보고된 체크리스트가 없습니다.",
+  proposal: "Proposed plan|计划提案|計畫提案|提案された計画|제안된 계획",
+  compacting: "Compacting|压缩上下文|壓縮上下文|コンテキスト圧縮中|컨텍스트 압축 중",
+  usingTools: "Using tools|调用工具|呼叫工具|ツール実行中|도구 사용 중",
+  planning: "Planning|制定计划|擬定計畫|計画中|계획 중",
+  reasoning: "Thinking|思考中|思考中|思考中|생각 중",
+  responding: "Responding|回复中|回覆中|応答中|답변 중",
+  backgroundWork: "Background tasks|后台任务|背景工作|バックグラウンドタスク|백그라운드 작업",
+  activeTools: "Active tools|运行中的工具|執行中的工具|実行中のツール|실행 중인 도구",
+  workflow: "Workflow|工作流|工作流程|ワークフロー|워크플로",
+  tokens: "{n} tokens|{n} Token|{n} Token|{n} トークン|토큰 {n}개",
   all: "All|全部|全部|すべて|전체",
   search:
     "Search threads, projects or models|搜索会话、项目或模型|搜尋對話、專案或模型|スレッド、プロジェクト、モデルを検索|스레드, 프로젝트 또는 모델 검색",
@@ -104,7 +121,7 @@ const labels = {
     "T3 doesn’t report separate token counts for system instructions, history and tools.|T3 未分别提供系统指令、历史消息和工具的 Token 数。|T3 未分別提供系統指令、歷史訊息與工具的 Token 數。|T3 はシステム指示、履歴、ツール別のトークン数を提供していません。|T3는 시스템 지침, 대화 기록, 도구별 토큰 수를 제공하지 않습니다.",
 };
 type Label = keyof typeof labels;
-const messages = translations(labels);
+export const activityMessages = translations(labels);
 
 type Translate = TranslatorFn<Label>;
 const number = new Intl.NumberFormat().format;
@@ -266,6 +283,100 @@ function TurnDetails({
   );
 }
 
+export function ContextDetails({ inspection, t }: { inspection: Inspection; t: Translate }) {
+  return (
+    <>
+      <Context t={t} context={inspection.context} />
+      {Object.values(inspection.visible).some(Boolean) && (
+        <details>
+          <summary>{t("textVolume")}</summary>
+          <dl>
+            {metric(t("userText"), inspection.visible.user)}
+            {metric(t("assistantText"), inspection.visible.assistant)}
+            {metric(t("toolText"), inspection.visible.tools)}
+            {!!inspection.visible.omitted && metric(t("omitted"), inspection.visible.omitted)}
+          </dl>
+        </details>
+      )}
+    </>
+  );
+}
+
+export function AgentDetails({
+  agents,
+  now,
+  engine,
+  t,
+  environmentId,
+  open,
+}: {
+  agents: Inspection["agents"];
+  now: number | null;
+  engine: Hud["engine"];
+  t: Translate;
+  environmentId: string;
+  open: (thread: string, env: string) => Promise<void>;
+}) {
+  if (!agents.length) return null;
+  const busy = agents.filter((a) => a.active).length;
+  function link(name: string | null, child: string | null, env: string | null) {
+    return child ? (
+      <button type="button" onClick={() => void open(child, env ?? environmentId)}>
+        {name || t("open")} ↗
+      </button>
+    ) : (
+      <strong>{name ?? "—"}</strong>
+    );
+  }
+  return (
+    <details open={now !== null && busy > 0}>
+      <summary>
+        {t("agents")} ({agents.length})
+        {now !== null && !!busy && ` · ${t("agentsBusy", { n: busy })}`}
+      </summary>
+      <div class="t3p-activity-agents">
+        {agents.map((a) => (
+          <div key={a.id ?? undefined}>
+            <div class="t3p-activity-head">
+              {link(a.name, a.child, a.environment)}
+              <span>
+                {t(a.status)} · {engine.formatTtft(elapsed(a, now))}
+              </span>
+            </div>
+            <p>{[a.model !== a.name && a.model, a.progress].filter(Boolean).join(" · ")}</p>
+            {!!a.tasks.length && (
+              <details>
+                <summary>
+                  {t("workflow")} · {a.done}/{a.total}
+                </summary>
+                {a.tasks.map((task, i) => (
+                  <div key={i}>
+                    <div class="t3p-activity-head">
+                      {link(task.label, task.child, a.environment)}
+                      <span>{t(task.status)}</span>
+                    </div>
+                    <p>
+                      {[
+                        task.phase,
+                        task.model,
+                        task.duration !== null && engine.formatDuration(task.duration),
+                        task.tools !== null && t("tools", { n: task.tools }),
+                        task.tokens !== null && t("tokens", { n: number(task.tokens) }),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  </div>
+                ))}
+              </details>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function ThreadInspector({ hud, t, row }: { hud: Hud; t: Translate; row: ActivityRow }) {
   const { native, engine } = hud;
   const { id, environmentId, disconnected } = row;
@@ -367,55 +478,15 @@ function ThreadInspector({ hud, t, row }: { hud: Hud; t: Translate; row: Activit
               )}
             </div>
           )}
-          {!!inspection.agents.length && (
-            <details open={inspection.agents.some((a) => a.active)}>
-              <summary>
-                {t("agents")} ({inspection.agents.length})
-              </summary>
-              <div class="t3p-activity-agents">
-                {inspection.agents.map((a) => (
-                  <div key={a.id ?? undefined}>
-                    <div class="t3p-activity-head">
-                      {a.child ? (
-                        <button
-                          type="button"
-                          onClick={() => void open(a.child!, a.environment ?? environmentId)}
-                        >
-                          {a.name} ↗
-                        </button>
-                      ) : (
-                        <strong>{a.name}</strong>
-                      )}
-                      <span>
-                        {t(a.status)} · {engine.formatTtft(elapsed(a, now))}
-                      </span>
-                    </div>
-                    <p>
-                      {[
-                        a.model !== a.name && a.model,
-                        a.total && `${a.done}/${a.total}`,
-                        a.progress,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
-          <Context t={t} context={inspection.context} />
-          {Object.values(inspection.visible).some(Boolean) && (
-            <details>
-              <summary>{t("textVolume")}</summary>
-              <dl>
-                {metric(t("userText"), inspection.visible.user)}
-                {metric(t("assistantText"), inspection.visible.assistant)}
-                {metric(t("toolText"), inspection.visible.tools)}
-                {!!inspection.visible.omitted && metric(t("omitted"), inspection.visible.omitted)}
-              </dl>
-            </details>
-          )}
+          <AgentDetails
+            agents={inspection.agents}
+            now={now}
+            engine={engine}
+            t={t}
+            environmentId={environmentId}
+            open={open}
+          />
+          <ContextDetails t={t} inspection={inspection} />
           <TurnDetails inspection={inspection} now={now} hud={hud} t={t} />
         </>
       )}
@@ -478,7 +549,7 @@ function LocalActivity({ hud, t }: { hud: Hud; t: Translate }) {
 
 export function ActivityPanel(hud: Hud) {
   const { native, host, store } = hud;
-  const t = useMemo(() => host.createTranslator(messages), [host]);
+  const t = useMemo(() => host.createTranslator(activityMessages), [host]);
   const [selected, select] = useState("");
   const [query, search] = useState("");
   const [filter, setFilter] = useState<ActivityFilter>("all");

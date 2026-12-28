@@ -1,8 +1,17 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { shellThreads } from "../src/core/native.ts";
 import { createPluginHost } from "../src/core/plugin-host.ts";
 import { TpsStore } from "../src/core/tps-engine.ts";
 import {
+  activityCalendar,
+  environmentTotals,
+  filterRequests,
   installUsage,
+  loadUsageHistory,
+  localUsageCsv,
+  modelHealth,
+  summarizeTurns,
+  usageRequests,
   periodRange,
   providerUsage,
   requestUsage,
@@ -426,6 +435,20 @@ describe("native usage", () => {
     expect(lines[1]).toContain('"2026-12-28","codex","free",4,100,20,10,40,170,0,false,0');
     expect(lines[2]).toContain('"\'=run(""a,b"")",2,50,10,5,20,85,,false,2');
   });
+  it("exports the selected exchange rate and preserves USD and missing prices", async () => {
+    const report = await read(
+      summary([
+        bucket,
+        { ...bucket, model: "unpriced", costSource: "unpriced", costUsd: 0, unpricedRecords: 2 },
+      ]),
+    );
+    const usd = usageCsv(report!, "desk");
+    expect(usageCsv(report!, "desk", { currency: "USD", rate: 1 })).toBe(usd);
+    const rows = usageCsv(report!, "desk", { currency: "CNY", rate: 7 }).split("\r\n");
+    expect(rows[0]).toContain("display_currency,rate_per_usd,display_cost");
+    expect(rows.some((row) => row.includes(",0.75,") && row.endsWith(',"CNY",7,5.25'))).toBe(true);
+    expect(rows.some((row) => row.endsWith(',"CNY",7,'))).toBe(true);
+  });
   it("accepts native timestamps and preserves complete namespaced thread IDs", async () => {
     const result = await read({ ...summary([bucket]), readAt: { epochMillis: now } });
     expect(result?.readAt).toBe(now);
@@ -460,5 +483,233 @@ describe("native usage", () => {
       name: "Desk",
       turns: 2,
     });
+  });
+});
+
+describe("request explorer", () => {
+  const threads = shellThreads("desk", {
+    projects: [{ id: "p", title: "=private,project" }],
+    threads: [{ id: "t", title: "A release", projectId: "p", providerInstanceId: "setting" }],
+  });
+  const record = (id: string, offset: number, cache: number | null, input = 100) => {
+    const item = turn(id, now + offset);
+    return {
+      ...item,
+      providerThreadId: "pt",
+      turnTokenUsage: { ...item.turnTokenUsage, cachedInputTokens: cache, inputTokens: input },
+    };
+  };
+  const live = {
+    thread: { id: "t", projectId: "p" },
+    providerThreads: [{ id: "pt", nativeThreadRef: { driver: "driver", nativeId: "session" } }],
+    providerTurns: [
+      record("first", -6000, 90),
+      { ...record("slower", -3000, 140, 200), status: "interrupted", startedAt: iso(now - 5000) },
+      { ...record("failed", 0, 0), status: "failed", turnTokenUsage: undefined },
+    ],
+    turnItems: [
+      {
+        id: "reply",
+        type: "assistant_message",
+        providerTurnId: "first",
+        startedAt: iso(now - 6700),
+        text: "do not export messages",
+      },
+    ],
+  };
+  it("uses observed times and weighted cache rates and includes status-only failures without inventing token counts", () => {
+    const { store } = setup();
+    store.hydrateProjection(live);
+    const data = usageRequests(store, "today", threads);
+    expect(data.map((r) => r.turnId)).toEqual(["failed", "slower", "first"]);
+    expect(data[0]).toMatchObject({ tokens: null, cache: null, ttftMs: null, status: "failed" });
+    expect(data[1].cacheDrop).toBeCloseTo(0.2);
+    expect(data[2]).toMatchObject({
+      latencyMs: 1000,
+      ttftMs: 300,
+      provider: "driver",
+      threadId: "t",
+      environmentId: "desk",
+      project: "=private,project",
+    });
+    expect(modelHealth(data)).toMatchObject([
+      {
+        model: "m",
+        provider: "driver",
+        turns: 3,
+        knownStatus: 3,
+        completed: 1,
+        partial: 1,
+        drops: 1,
+        latency: { samples: 3, sum: 4000 },
+        ttft: { samples: 1, mean: 300 },
+        tokens: { sum: 330, samples: 2 },
+        cache: { sum: 230, samples: 2 },
+        cacheRate: 230 / 300,
+      },
+    ]);
+    expect(summarizeTurns(data, "project")).toMatchObject({
+      missing: 1,
+      total: { turns: 2, tokens: 330, partial: 0 },
+    });
+  });
+  it("reads live projections in isolation, filters before CSV export and keeps navigation IDs intact", async () => {
+    const { store } = setup();
+    const stop = vi.fn();
+    const batch = await loadUsageHistory(
+      {
+        watchThread: (env, id, notify, hydrate) => {
+          expect([env, id, hydrate]).toEqual(["desk", "t", false]);
+          notify(live, "live");
+          return stop;
+        },
+      },
+      threads,
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(stop).toHaveBeenCalledOnce();
+    expect(store.threads.size).toBe(0);
+    const requests = usageRequests(store, "seven", threads, batch);
+    expect(requests[2].ttftMs).toBe(300);
+    expect(filterRequests(requests, { search: "SESSION" })).toHaveLength(3);
+    const filters = {
+      projectKey: JSON.stringify(["desk", "p"]),
+      provider: "driver",
+      model: "m",
+      search: "  RELEASE",
+      status: "interrupted",
+      drops: true,
+      day,
+    };
+    const matches = filterRequests(requests, filters);
+    expect(matches.map((r) => r.turnId)).toEqual(["slower"]);
+    for (const key of ["projectKey", "provider", "model", "search", "status", "day"])
+      expect(filterRequests(requests, { ...filters, [key]: "none" })).toHaveLength(0);
+    const csv = localUsageCsv(summarizeTurns(matches, "model"));
+    expect(csv.trim().split("\r\n")).toHaveLength(2);
+    expect(csv).toContain('"slower"');
+    expect(csv).toContain('"\'=private,project","driver","interrupted",,2000,0.7,');
+    expect(csv).not.toMatch(/"first"|"failed"|do not export messages/);
+    store.hydrateProjection({
+      ...live,
+      providerTurns: [{ ...live.providerTurns[1], promptDropped: true }],
+    });
+    expect(usageRequests(store, "seven", threads, batch).map((r) => r.turnId)).toEqual([
+      "failed",
+      "first",
+    ]);
+  });
+  it("exports all matching pages, preserving unknown outcomes and absent token values", async () => {
+    const { store } = setup();
+    const providerTurns = Array.from({ length: 120 }, (_, i) => ({
+      ...record(String(i), -i, null),
+      status: i === 119 ? "failed" : undefined,
+      turnTokenUsage: undefined,
+    }));
+    const loaded = await loadUsageHistory(
+      {
+        watchThread: (_, __, notify) => {
+          notify({ ...live, providerTurns, turnItems: [] }, "live");
+          return () => {};
+        },
+      },
+      threads,
+      new AbortController().signal,
+      vi.fn(),
+    );
+    const rows = filterRequests(usageRequests(store, "today", threads, loaded), { status: null });
+    expect(rows).toHaveLength(119);
+    const csv = localUsageCsv(summarizeTurns(rows, "model"));
+    expect(csv.trim().split("\r\n")).toHaveLength(120);
+    expect(csv).toContain('"118","m",,,,,true');
+    expect(csv).not.toContain('"failed"');
+  });
+  it("does not compare across missing samples, model or provider changes, partial usage or equal timestamps", () => {
+    const { store } = setup();
+    const incomplete = record("partial", -2000, 90);
+    store.hydrateProjection({
+      ...live,
+      providerTurns: [
+        record("start", -9000, 90),
+        record("unknown", -8000, null),
+        record("zero", -7000, 0),
+        record("new", -6000, 95),
+        { ...record("model", -5000, 0), model: "other" },
+        record("before", -4000, 80),
+        { ...record("provider", -3000, 0), providerThreadId: "p2" },
+        { ...incomplete, turnTokenUsage: { ...incomplete.turnTokenUsage, usageStatus: "partial" } },
+        record("after", -1000, 0),
+        record("equal1", 0, 80),
+        record("equal2", 0, 0),
+      ],
+    });
+    expect(filterRequests(usageRequests(store, "seven", threads), { drops: true })).toEqual([]);
+  });
+  it("retains old timing samples without assuming a status or choosing an ambiguous environment", () => {
+    const { store } = setup([
+      {
+        threadId: "t",
+        turnId: "old",
+        model: "m",
+        completedAtMs: now,
+        genMs: 500,
+        genTps: 10,
+        wallMs: 1000,
+        ttftMs: 0,
+        outputTokens: 5,
+      },
+    ]);
+    const records = usageRequests(store, "seven", [
+      ...threads,
+      { ...threads[0], environmentId: "other" },
+    ]);
+    expect(
+      filterRequests(records, { status: null, projectKey: null, provider: null }),
+    ).toMatchObject([{ environmentId: null, latencyMs: 1000, ttftMs: 0 }]);
+    expect(modelHealth(records)[0]).toMatchObject({
+      knownStatus: 0,
+      ttft: { mean: 0, samples: 1 },
+      cacheRate: null,
+      cache: { samples: 0 },
+    });
+  });
+  it("places leap day and gaps on the local Monday calendar and measures active streaks", () => {
+    const { store } = setup();
+    store.now = () => new Date(2024, 2, 3, 12).getTime();
+    const at = (d: number) => new Date(2024, 2, d, 0, 0, 1).getTime();
+    store.hydrateProjection(
+      projection([
+        turn("wed", at(-1)),
+        turn("thu", at(0)),
+        turn("again", at(0) + 1),
+        turn("sat", at(2)),
+      ]).projection,
+    );
+    const records = usageRequests(store, "week");
+    const calendar = activityCalendar(records, { sinceDay: "2024-02-27", untilDay: "2024-03-03" });
+    expect(calendar).toMatchObject({ offset: 1, active: 3, longest: 2, peak: 2 });
+    expect(calendar.days.map((d) => d.turns)).toEqual([0, 1, 2, 0, 1, 0]);
+    expect(calendar.days[2]).toMatchObject({ day: "2024-02-29", tokens: 230 });
+    expect(filterRequests(records, { day: "2024-02-29" })).toHaveLength(2);
+  });
+  it("sums distinct connected environments, flags partial reads and refuses mismatched calendar scopes", async () => {
+    const one = (await read(summary([bucket])))!;
+    const two = (await read(summary([{ ...bucket, costSource: "unpriced", unpricedRecords: 2 }])))!;
+    const reports = new Map<string, UsageReport | null>([
+      ["one", one],
+      ["two", two],
+      ["offline", null],
+    ]);
+    expect(environmentTotals(reports)).toMatchObject({
+      available: 2,
+      incomplete: true,
+      total: { tokens: 170, usd: 0.75, partial: true, unpriced: 2 },
+    });
+    reports.set("two", { ...two, timeZone: "another" });
+    expect(environmentTotals(reports)).toBeNull();
+    reports.set("two", { ...two, from: day });
+    expect(environmentTotals(reports)).toBeNull();
+    expect(environmentTotals(new Map([["failed", null]]))).toBeNull();
   });
 });

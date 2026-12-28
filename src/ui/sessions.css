@@ -41,20 +41,23 @@
 .t3p-sessions :is(select, button:enabled, label) {
   cursor: pointer;
 }
-.t3p-sessions :is(button:enabled:hover, label:hover) {
+@media (hover: hover) and (pointer: fine) {
+  .t3p-sessions :is(button:enabled:hover, .t3p-session-row label:hover) {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+}
+.t3p-sessions button:enabled:active {
   background: var(--accent);
   color: var(--accent-foreground);
 }
-.t3p-sessions :is(button[aria-pressed="true"], label:has(:checked)) {
+.t3p-sessions :is(button[aria-pressed="true"], label:has(input[type="radio"]:checked)) {
   background: color-mix(in srgb, var(--t3p-accent) 13%, var(--background));
   font-weight: 550;
 }
 .t3p-sessions :is(:focus-visible, label:has(:focus-visible)) {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 1px;
-}
-.t3p-sessions button:disabled {
-  opacity: 0.55;
 }
 .t3p-sessions :is(p, dl, small, header > span) {
   margin: 0;
@@ -86,7 +89,69 @@
   padding: 9px 10px;
   border-radius: 6px;
 }
-.t3p-session-list input {
+.t3p-session-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+.t3p-sessions input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-inline: 3px;
+  accent-color: var(--t3p-accent);
+}
+.t3p-sessions :is(input[type="checkbox"]:enabled, summary) {
+  cursor: pointer;
+}
+.t3p-sessions :is(button, input, select):disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.t3p-sessions progress {
+  max-width: 36%;
+  accent-color: var(--t3p-accent);
+}
+.t3p-session-checked[open] {
+  flex-basis: 100%;
+}
+.t3p-session-checked > div {
+  overflow: auto;
+  max-height: 10rem;
+}
+.t3p-session-checked span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.t3p-session-checked label,
+.t3p-session-scan label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 32px;
+}
+.t3p-session-scan select {
+  margin-inline: 0;
+}
+.t3p-session-scan button {
+  margin-inline-start: auto;
+}
+.t3p-session-nav strong {
+  margin-inline: 0 auto;
+}
+.t3p-sessions .t3p-session-nav span {
+  font-variant-numeric: tabular-nums;
+}
+.t3p-sessions :is(.t3p-session-nav, .t3p-session-selection) p {
+  flex-basis: 100%;
+}
+.t3p-sessions mark {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--t3p-accent) 32%, var(--background));
+  text-decoration: underline;
+}
+.t3p-session-list input[type="radio"] {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -142,6 +207,22 @@
   padding-block: 10px;
   user-select: text;
   font: 12px/1.6 var(--font-mono, monospace);
+}
+.t3p-session-excerpt {
+  min-width: 0;
+  border-inline-start: 2px solid var(--t3p-accent);
+  padding: 6px 10px;
+  background: var(--muted);
+}
+.t3p-session-excerpt pre {
+  padding-block: 3px;
+  border: none;
+  color: var(--foreground);
+}
+.t3p-sessions details p {
+  max-height: 8rem;
+  overflow: auto;
+  user-select: text;
 }
 @container (max-width: 575px) {
   .t3p-session-body {

@@ -1,5 +1,5 @@
 .t3p-usage {
-  --usage-bar: light-dark(#257de0, #338ced);
+  --usage-bar: var(--t3p-accent);
   min-width: 0;
   container-type: inline-size;
   color: var(--foreground);
@@ -14,14 +14,22 @@
   flex-wrap: wrap;
   gap: 6px 8px;
 }
-.t3p-local-turns summary {
-  cursor: pointer;
-  padding-top: 12px;
-  font-size: 12px;
-  font-weight: 550;
-}
 .t3p-usage > header:not(:first-child) {
   margin-top: 14px;
+}
+.t3p-currency label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.t3p-currency input {
+  width: 100px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
 }
 .t3p-usage header :is(strong, select) {
   margin-inline-end: auto;
@@ -242,4 +250,156 @@
 }
 .t3p-usage :is(tfoot, strong) {
   font-weight: 550;
+}
+.t3p-explorer > header {
+  margin-top: 16px;
+}
+.t3p-explorer table small,
+.t3p-explorer td span {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.t3p-explorer table small {
+  display: block;
+}
+.t3p-explorer tbody th {
+  max-width: 16rem;
+}
+.t3p-explorer tbody button {
+  width: 100%;
+  display: block;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--t3p-accent);
+  text-underline-offset: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 16rem;
+}
+.t3p-explorer tbody button:hover {
+  text-decoration-thickness: 2px;
+}
+.t3p-usage header.t3p-usage-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.t3p-usage-filters select {
+  margin-block-start: 3px;
+  display: block;
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.t3p-usage-filters input[type="search"] {
+  min-width: 0;
+  grid-column: span 2;
+  background: var(--background);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 28px;
+}
+.t3p-usage-filters label:has(input) {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--foreground);
+  accent-color: var(--t3p-accent);
+}
+.t3p-usage-calendar {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(100px, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
+}
+.t3p-usage-calendar dl {
+  grid-template-columns: 1fr;
+  align-content: center;
+  margin: 0;
+}
+.t3p-usage-week {
+  --heat: color-mix(in srgb, var(--t3p-accent) 60%, var(--foreground));
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+.t3p-usage-week > span {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.t3p-usage-week button {
+  padding: 4px;
+  min-height: 34px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--heat) var(--intensity, 0%), var(--background));
+}
+.t3p-usage-week [data-level="0"] {
+  background: var(--muted);
+}
+.t3p-usage-week button span {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  padding: 1px;
+  border-radius: 2px;
+  background: var(--background);
+}
+.t3p-usage-week [data-level="1"] {
+  --intensity: 49%;
+}
+.t3p-usage-week [data-level="2"] {
+  --intensity: 66%;
+}
+.t3p-usage-week [data-level="3"] {
+  --intensity: 83%;
+}
+.t3p-usage-week [data-level="4"] {
+  --intensity: 100%;
+}
+.t3p-usage-week button[aria-pressed="true"] {
+  outline: 2px solid var(--t3p-accent);
+  outline-offset: 0;
+}
+.t3p-usage-week button:hover span {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.t3p-usage-week time {
+  font-size: 11px;
+}
+.t3p-usage-week b {
+  font-weight: 550;
+}
+@container (max-width: 520px) {
+  .t3p-usage header.t3p-usage-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .t3p-usage-calendar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .t3p-usage-calendar dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.t3p-usage-environments summary {
+  margin-top: 14px;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.t3p-usage-environments small {
+  display: block;
+  color: var(--muted-foreground);
 }

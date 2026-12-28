@@ -1,27 +1,43 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
+  environmentTotals,
   periodRange,
   providerUsage,
   requestUsage,
   subscribeUsage,
-  turnUsage,
+  usageRequests,
   usageCsv,
-  localUsageCsv,
   loadUsageHistory,
   type HistoryBatch,
-  type Group,
   type Period,
   type UsageReport,
   type UsageTotals,
 } from "../core/usage.ts";
 import type { TranslatorFn } from "../core/types.ts";
+import { currencies, type Enhancements } from "../core/preferences.ts";
+import { safeCall } from "../core/rpc.ts";
 import type { Hud } from "./App.tsx";
+import { explorerLabels, UsageExplorer } from "./UsageExplorer.tsx";
 import { translations } from "./i18n.ts";
 import { openUsage } from "./settings-navigation.ts";
 import { throttle } from "./throttle.ts";
 import "./usage.css";
 
 const copy = {
+  currency: "Display currency|显示币种|顯示幣別|表示通貨|표시 통화",
+  exchange: "Exchange rate|汇率|匯率|為替レート|환율",
+  perDollar: "Rate per USD|每美元兑换|每美元兌換|1 USD あたり|1달러당",
+  manual: "Manual rate|手动汇率|手動匯率|手動レート|수동 환율",
+  tokenShare: "Token share|Token 占比|Token 佔比|トークン比率|토큰 비율",
+  costShare: "Cost share|费用占比|費用佔比|費用比率|비용 비율",
+  refreshFailed:
+    "Refresh failed. Check the connection and retry.|刷新失败，请检查连接后重试。|重新整理失敗，請檢查連線後重試。|更新できません。接続を確認してください。|새로고침 실패. 연결을 확인하고 다시 시도하세요.",
+  ...explorerLabels,
+  connectedEnvs:
+    "Connected environments|已连接环境汇总|已連線環境彙總|接続環境の集計|연결된 환경 요약",
+  envScope:
+    "Sums available reports for the same dates and time zone. Shared usage files may be counted twice.|仅合计日期与时区相同的可用报表。跨环境共享用量文件可能重复计入。|僅合計日期與時區相同的可用報表。跨環境共用用量檔案可能重複計入。|同じ期間・タイムゾーンの取得済み集計のみ合算。共有ファイルは重複する場合があります。|기간과 시간대가 같은 보고서만 합산합니다. 공유 사용량 파일이 중복 집계될 수 있습니다.",
+  partialReport: "Partial coverage|覆盖不完整|涵蓋範圍不完整|一部のみ|일부만 포함",
   title: "T3 usage|T3 用量|T3 用量|T3 使用量|T3 사용량",
   today: "Today|今天|今天|今日|오늘",
   week: "This week|本周|本週|今週|이번 주",
@@ -40,7 +56,6 @@ const copy = {
   cancelled: "Cancelled|已取消|已取消|キャンセル済み|취소됨",
   scope:
     "Reads recent turns from the selected environment. Older turns may be missing.|按需读取所选环境中近期更新会话的轮次，较早的轮次可能缺失。|按需讀取所選環境中近期更新對話的回合，較早的回合可能缺失。|選択中の環境の最近のターンを読み込みます。古いターンが含まれない場合があります。|선택한 환경의 최근 턴을 읽습니다. 이전 턴은 누락될 수 있습니다.",
-  turnRows: "Recent turns|最近轮次|最近回合|最近のターン|최근 턴",
   completed: "Completed|完成时间|完成時間|完了時刻|완료 시각",
   turnInput: "Input|输入|輸入|入力|입력",
   downloadFailed:
@@ -94,7 +109,7 @@ const copy = {
     "Finished turns in visited threads and recent HUD history across environments. Counted separately. Weeks start Monday.|单独统计所有环境中已访问会话和 HUD 近期历史的已结束轮次。每周从周一开始。|單獨統計所有環境中已造訪對話和 HUD 近期紀錄的已結束回合。每週從週一開始。|全環境の閲覧済みスレッドと最近の HUD 履歴の終了済みターンを別集計します。週は月曜始まりです。|모든 환경에서 방문한 스레드와 최근 HUD 기록의 종료된 턴을 별도로 집계합니다. 한 주는 월요일부터 시작합니다.",
   limited: "Partial or estimated|不完整或估算|不完整或估算|一部のみ・推定|부분 또는 추정",
   omitted:
-    "{count} turns without token data excluded.|已排除 {count} 个缺少 Token 数据的轮次。|已排除 {count} 個缺少 Token 資料的回合。|トークン数不明の {count} ターンを除外しました。|토큰 정보가 없는 턴 {count}개를 제외했습니다.",
+    "Token totals exclude {count} turns with no token data.|Token 合计不含 {count} 个缺少用量的轮次。|Token 合計不含 {count} 個缺少用量的回合。|トークン合計は使用量不明の {count} ターンを除きます。|토큰 합계에서 사용량이 없는 턴 {count}개를 제외했습니다.",
   empty:
     "No turn usage recorded. Open a thread with finished turns to load its history.|暂无轮次用量。打开有已完成轮次的会话即可加载历史。|尚無回合用量。開啟有已完成回合的對話即可載入紀錄。|ターン使用量がありません。完了済みターンのあるスレッドを開くと履歴を読み込めます。|턴 사용량이 없습니다. 완료된 턴이 있는 스레드를 열어 기록을 불러오세요.",
 };
@@ -104,7 +119,7 @@ type Dimension = "model" | "provider" | "day";
 type Measure = "tokens" | "cost";
 const parts = ["input", "read", "write", "output"] as const;
 
-function options<T extends Period | Group | Dimension | Measure>(
+function options<T extends Period | Dimension | Measure>(
   t: Translate,
   choices: T[],
   value: T,
@@ -126,7 +141,81 @@ function options<T extends Period | Group | Dimension | Measure>(
   );
 }
 
-function formats(t: Translate, locale?: string) {
+type Currency = Enhancements["currency"];
+type Rate = { currency: Currency; rate: number; date?: string };
+const rateKey = (currency: Currency) => "t3hud.rate.v1." + currency;
+const validRate = (rate: unknown): rate is number =>
+  typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= 1e6;
+function useCurrency(host: Hud["host"]) {
+  const currency = host.getOptions().currency;
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const quote = useMemo<Rate | null>(() => {
+    if (currency === "USD") return { currency, rate: 1 };
+    const cached = safeCall(() => JSON.parse(host.storage?.getItem(rateKey(currency)) || "null"));
+    return cached?.currency === currency &&
+      validRate(cached.rate) &&
+      (cached.date === undefined || typeof cached.date === "string")
+      ? cached
+      : null;
+  }, [currency, host]);
+  const [active, change] = useState<Rate | null>(quote);
+  useLayoutEffect(() => {
+    setError(false);
+    setPending(false);
+    change(quote);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [quote, currency]);
+  function save(rate: number, date?: string) {
+    const value = { currency, rate, date };
+    safeCall(() => host.storage?.setItem(rateKey(currency), JSON.stringify(value)));
+    change(value);
+    setError(false);
+  }
+  async function refresh() {
+    if (request.current || currency === "USD") return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError(false);
+    try {
+      const response = await fetch("https://api.frankfurter.dev/v2/rate/USD/" + currency, {
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+      });
+      if (!response.ok) throw new Error("Rate unavailable");
+      const data = await response.json();
+      if (
+        data?.base !== "USD" ||
+        data.quote !== currency ||
+        !validRate(data.rate) ||
+        !/^\d{4}-\d\d-\d\d$/.test(data.date)
+      )
+        throw new Error("Invalid rate");
+      if (!controller.signal.aborted) save(data.rate, data.date);
+    } catch {
+      if (!controller.signal.aborted) setError(true);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setPending(false);
+      }
+    }
+  }
+  const rate = active?.currency === currency ? active : quote;
+  return { currency, rate, pending, error, save, refresh };
+}
+
+function formats(translate: Translate, locale: string | undefined, quote: Rate | null) {
+  const currency = quote?.currency ?? "USD",
+    rate = quote?.rate ?? 1;
+  const t: Translate = (key, params) =>
+    key === "cost" ? translate(key, params).replace("USD", currency) : translate(key, params);
   const number = new Intl.NumberFormat(locale).format;
   const compact = new Intl.NumberFormat(locale, {
     notation: "compact",
@@ -141,25 +230,26 @@ function formats(t: Translate, locale?: string) {
   const price = ({ usd, records, estimated, partial }: UsageTotals) => {
     if (!records) return "—";
     if (usd === null) return t("unpriced");
-    const value = usd > 0 && usd < 0.0001 ? `<${dollars(0.0001)}` : dollars(usd);
+    const amount = usd * rate;
+    const value = amount > 0 && amount < 0.0001 ? `<${dollars(0.0001)}` : dollars(amount);
     return `${estimated ? "≈" : ""}${value}${partial ? "*" : ""}`;
   };
-  return { t, locale, number, percent, price, compact };
+  return { t, locale, number, percent, price, compact, currency, rate };
 }
-type Format = ReturnType<typeof formats>;
+export type UsageFormat = ReturnType<typeof formats>;
 
-function DailyChart({ days, format }: { days: UsageReport["days"]; format: Format }) {
+function DailyChart({ days, format }: { days: UsageReport["days"]; format: UsageFormat }) {
   const { t, number, price, compact } = format;
   const [measure, select] = useState<Measure>("tokens");
   const [selected, inspect] = useState<number | null>(null);
   const value = (day: UsageTotals) =>
-    !day.records ? -1 : measure === "tokens" ? day.tokens : (day.usd ?? -1);
+    !day.records ? -1 : measure === "tokens" ? day.tokens : (day.usd ?? -1) * format.rate;
   const peak = days.reduce((best, day, i) => (value(day) > value(days[best]) ? i : best), 0);
   const max = value(days[peak]);
   const label = (day: UsageReport["days"][number]) =>
     !day.records
       ? `${day.name} · ${t("noRecords")}`
-      : `${day.name} · ${number(day.tokens)} ${t("tokens")} · ${price(day)}${day.usd === null ? "" : " USD"}`;
+      : `${day.name} · ${number(day.tokens)} ${t("tokens")} · ${price(day)}${day.usd === null ? "" : " " + format.currency}`;
   const active =
     selected ??
     (max < 0
@@ -232,12 +322,20 @@ function DailyChart({ days, format }: { days: UsageReport["days"]; format: Forma
   );
 }
 
-function ProviderReport({ data, format }: { data: UsageReport; format: Format }) {
+function ProviderReport({ data, format }: { data: UsageReport; format: UsageFormat }) {
   const { t, number, percent, price, locale } = format;
   const [dimension, group] = useState<Dimension>("model");
   const { total, days, access, readAt, timeZone, filtered } = data;
   const rows = { model: data.entries, provider: data.providers, day: days }[dimension];
-  const columns = [dimension, "tokens", "cost", ...parts, "records"] as const;
+  const columns = [
+    dimension,
+    "tokens",
+    "tokenShare",
+    "cost",
+    "costShare",
+    ...parts,
+    "records",
+  ] as const;
   const inputs = total.input + total.read + total.write;
   return (
     <>
@@ -326,14 +424,18 @@ function ProviderReport({ data, format }: { data: UsageReport; format: Format })
                     {row.records ? (
                       <>
                         <td>{number(row.tokens)}</td>
+                        <td>{total.tokens ? percent(row.tokens / total.tokens) : "—"}</td>
                         <td>{price(row)}</td>
+                        <td>
+                          {row.usd !== null && total.usd ? percent(row.usd / total.usd) : "—"}
+                        </td>
                         {parts.map((part) => (
                           <td key={part}>{number(row[part])}</td>
                         ))}
                         <td>{number(row.records)}</td>
                       </>
                     ) : (
-                      <td colSpan={7}>{t("noRecords")}</td>
+                      <td colSpan={columns.length - 1}>{t("noRecords")}</td>
                     )}
                   </tr>
                 ))}
@@ -343,6 +445,128 @@ function ProviderReport({ data, format }: { data: UsageReport; format: Format })
         </>
       )}
     </>
+  );
+}
+
+function ConnectedSummary({
+  native,
+  format,
+  selected,
+  data,
+  sinceDay,
+  untilDay,
+  revision,
+}: {
+  native: Hud["native"];
+  format: UsageFormat;
+  selected?: string;
+  data?: UsageReport | null;
+  sinceDay: string;
+  untilDay: string;
+  revision: number;
+}) {
+  const { t, number, price } = format;
+  const [open, toggle] = useState(false);
+  const [others, update] = useState(new Map<string, UsageReport | null>());
+  const connected = native.environments.filter((e) => e.connected);
+  const ids = JSON.stringify(connected.map((e) => e.id));
+  // The environment list can refresh on every shell update. Restart only for identity changes.
+  useLayoutEffect(() => {
+    update(new Map());
+    if (!open) return;
+    const stops = connected
+      .filter((e) => e.id !== selected)
+      .map((e) =>
+        requestUsage(native, e.id, { sinceDay, untilDay }, false, (report) => {
+          update((previous) => new Map(previous).set(e.id, report));
+        }),
+      );
+    return () => stops.forEach((stop) => stop());
+  }, [native, ids, selected, open, sinceDay, untilDay, revision]);
+
+  const reports = new Map(others);
+  if (selected && data !== undefined && connected.some((e) => e.id === selected))
+    reports.set(selected, data);
+  const summary = reports.size === connected.length && environmentTotals(reports);
+  const cells = (v: UsageTotals) => (
+    <>
+      <td>{number(v.records)}</td>
+      <td>{number(v.tokens)}</td>
+      <td>{number(v.read)}</td>
+      <td>{price(v)}</td>
+    </>
+  );
+  return (
+    <details class="t3p-usage-environments" onToggle={(event) => toggle(event.currentTarget.open)}>
+      <summary>
+        {t("connectedEnvs")} · {connected.length}
+      </summary>
+      {open && (
+        <>
+          <p>{t("envScope")}</p>
+          <div class="t3p-usage-scroll">
+            <table aria-label={t("connectedEnvs")}>
+              <thead>
+                <tr>
+                  {(["environment", "records", "tokens", "read", "cost"] as const).map((k) => (
+                    <th key={k} scope="col">
+                      {t(k)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {connected.map((env) => {
+                  const row = reports.get(env.id);
+                  return (
+                    <tr key={env.id}>
+                      <th scope="row">
+                        {env.label || env.id}
+                        {row && (
+                          <small>
+                            {[
+                              row.timeZone,
+                              row.filtered && t("filtered"),
+                              row.refreshing && t("scanning"),
+                              row.missing && t("missing"),
+                              (row.incomplete || row.access.length > 0) && t("partialReport"),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </small>
+                        )}
+                      </th>
+                      {row ? (
+                        cells(row.total)
+                      ) : (
+                        <td colSpan={4}>{t(row === undefined ? "loading" : "failed")}</td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              {summary && (
+                <tfoot>
+                  <tr>
+                    <th scope="row">
+                      {t("total")} · {summary.available}/{connected.length}
+                      {summary.incomplete && <small>{t("partialReport")}</small>}
+                    </th>
+                    {cells(summary.total)}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          {summary && (
+            <p>
+              {summary.total.estimated && t("estimated")}{" "}
+              {summary.total.partial && t("partial", { count: number(summary.total.unpriced) })}
+            </p>
+          )}
+        </>
+      )}
+    </details>
   );
 }
 
@@ -358,7 +582,6 @@ function downloadCsv(name: string, csv: string) {
 export function UsageDashboard({ host, store, native, focusThreadId }: Hud) {
   const t = useMemo(() => host.createTranslator(messages), [host]);
   const [period, setPeriod] = useState<Period>("seven");
-  const [group, setGroup] = useState<Group>("project");
   const [choice, choose] = useState<string>();
   const [localVersion, update] = useState(0);
   const [revision, reload] = useState(0);
@@ -471,11 +694,11 @@ export function UsageDashboard({ host, store, native, focusThreadId }: Hud) {
     host.getLocale(),
     messages,
   );
-  const format = useMemo(() => formats(t, locale), [t, locale]);
-  const { number } = format;
-  const local = useMemo(
-    () => turnUsage(store, period, group, native.threads, loaded),
-    [store, period, group, native.threads, loaded, localVersion, sinceDay, untilDay],
+  const fx = useCurrency(host);
+  const format = useMemo(() => formats(t, locale, fx.rate), [t, locale, fx.rate]);
+  const requests = useMemo(
+    () => usageRequests(store, period, native.threads, loaded),
+    [store, period, native.threads, loaded, localVersion, sinceDay, untilDay],
   );
   const loading = connected && data === undefined;
   // Unsupported builds can still observe the T3 Usage page. Never substitute a passive
@@ -487,6 +710,47 @@ export function UsageDashboard({ host, store, native, focusThreadId }: Hud) {
         <strong>{t("title")}</strong>
         {options<Period>(t, ["today", "week", "seven", "thirty"], period, setPeriod)}
       </header>
+      <header class="t3p-currency">
+        <label>
+          {t("currency")}{" "}
+          <select
+            value={fx.currency}
+            onChange={(e) => host.setOptions({ currency: e.currentTarget.value as Currency })}
+          >
+            {currencies.map((iso) => (
+              <option value={iso} key={iso}>
+                {iso}
+              </option>
+            ))}
+          </select>
+        </label>
+        {fx.currency !== "USD" && (
+          <>
+            <label>
+              {t("perDollar")}{" "}
+              <input
+                type="number"
+                step="any"
+                min="0"
+                max="1000000"
+                disabled={fx.pending}
+                value={fx.rate?.rate ?? ""}
+                placeholder={t("manual")}
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  if (validRate(input.valueAsNumber)) fx.save(input.valueAsNumber);
+                  else input.value = String(fx.rate?.rate ?? "");
+                }}
+              />
+            </label>
+            <button type="button" disabled={fx.pending} onClick={() => void fx.refresh()}>
+              {t(fx.pending ? "loading" : "refresh")} · Frankfurter
+            </button>
+            <span>{fx.rate?.date || (fx.rate ? t("manual") : t("cost"))}</span>
+          </>
+        )}
+      </header>
+      {fx.error && <p role="alert">{t("refreshFailed")}</p>}
       <header>
         {env && (
           <select
@@ -519,7 +783,7 @@ export function UsageDashboard({ host, store, native, focusThreadId }: Hud) {
             try {
               downloadCsv(
                 `t3-usage-${data.from}-${data.to}.csv`,
-                usageCsv(data, env.label || env.id),
+                usageCsv(data, env.label || env.id, fx.rate),
               );
               setDownloadFailed(false);
             } catch {
@@ -565,27 +829,22 @@ export function UsageDashboard({ host, store, native, focusThreadId }: Hud) {
           )}
         </p>
       )}
+      {native.ready && envs.filter((e) => e.connected).length > 1 && (
+        <ConnectedSummary
+          native={native}
+          format={format}
+          selected={id}
+          data={data}
+          sinceDay={sinceDay}
+          untilDay={untilDay}
+          revision={revision}
+        />
+      )}
       <header class="t3p-usage-local">
         <strong>{t("history")}</strong>
-        {options<Group>(t, ["project", "model"], group, setGroup)}
         {(progress?.busy || (connected && candidates.length > 0)) && (
           <button type="button" onClick={() => void collect()} title={t("scope")}>
             {progress?.busy ? t("stop") : t("collect", { count: candidates.length })}
-          </button>
-        )}
-        {!!local.details.length && (
-          <button
-            type="button"
-            onClick={() => {
-              try {
-                downloadCsv(`t3-turns-${sinceDay}-${untilDay}.csv`, localUsageCsv(local));
-                setDownloadFailed(false);
-              } catch {
-                setDownloadFailed(true);
-              }
-            }}
-          >
-            {t("localCsv")}
           </button>
         )}
       </header>
@@ -601,82 +860,22 @@ export function UsageDashboard({ host, store, native, focusThreadId }: Hud) {
           · {t("scope")}
         </p>
       )}
-      {local.missing > 0 && <p>{t("omitted", { count: number(local.missing) })}</p>}
-      {local.entries.length ? (
-        <div class="t3p-usage-scroll" key={group}>
-          <table aria-label={`${t("history")} · ${t(group)}`}>
-            <thead>
-              <tr>
-                <th scope="col">{t(group)}</th>
-                <th scope="col">{t("turns")}</th>
-                <th scope="col">{t("tokens")}</th>
-                <th scope="col">{t("limited")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {local.entries.map((row) => (
-                <tr key={row.key ?? ""}>
-                  <th scope="row">{row.name ?? t("unknown")}</th>
-                  <td>{number(row.turns)}</td>
-                  <td>{number(row.tokens)}</td>
-                  <td>{number(row.partial)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <th scope="row">{t("total")}</th>
-                <td>{number(local.total.turns)}</td>
-                <td>{number(local.total.tokens)}</td>
-                <td>{number(local.total.partial)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      ) : (
-        <p>{t("empty")}</p>
-      )}
-      {!!local.details.length && (
-        <details class="t3p-local-turns">
-          <summary>
-            {t("turnRows")} · {Math.min(local.details.length, 100)}
-          </summary>
-          <div class="t3p-usage-scroll">
-            <table aria-label={t("turnRows")}>
-              <thead>
-                <tr>
-                  {(["completed", "model", "turnInput", "read", "output", "tokens"] as const).map(
-                    (k) => (
-                      <th scope="col" key={k}>
-                        {t(k)}
-                      </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {local.details.slice(0, 100).map((row) => (
-                  <tr>
-                    <th scope="row" title={row.thread}>
-                      {new Date(row.at).toLocaleString(locale, {
-                        dateStyle: "short",
-                        timeStyle: "short",
-                      })}
-                    </th>
-                    <td>{row.model ?? t("unknown")}</td>
-                    {[row.input, row.cache, row.output, row.tokens].map((value, i) => (
-                      <td>
-                        {i === 3 && row.partial && "≈"}
-                        {value === null ? "—" : number(value)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
+      <UsageExplorer
+        key={`turns/${id}/${sinceDay}/${untilDay}`}
+        requests={requests}
+        native={native}
+        format={format}
+        sinceDay={sinceDay}
+        untilDay={untilDay}
+        download={(csv) => {
+          try {
+            downloadCsv(`t3-turns-${sinceDay}-${untilDay}.csv`, csv);
+            setDownloadFailed(false);
+          } catch {
+            setDownloadFailed(true);
+          }
+        }}
+      />
     </section>
   );
 }

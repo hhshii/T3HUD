@@ -1,12 +1,23 @@
+import { LOCALE_OPTIONS } from "../src/ui/i18n.ts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
+import { runSessionJob } from "../src/core/sessions-batch.ts";
 import {
+  findSessionMatches,
+  sessionNavigator,
+  type SessionText,
+} from "../src/core/sessions-search.ts";
+import { messages } from "../src/ui/sessions-labels.ts";
+import {
+  downloadSessions,
   exportSessionMarkdown,
   filterSessions,
   installSessions,
   nativeSessionRows,
+  readSession,
   readSessionMarkdown,
   searchSessions,
+  serializeSession,
   sessionMarkdown,
   validHistoryQuery,
 } from "../src/core/sessions.ts";
@@ -456,5 +467,289 @@ describe("native Sessions", () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow("offline");
+  });
+});
+
+describe("session transcript search and batch export", () => {
+  const rows = ["current", "archived"].map((threadId) => ({ threadId, title: threadId }));
+  const scan = { kind: "scan", query: "needle", scope: "all", exactCase: false } as const;
+  const signal = new AbortController().signal;
+
+  it("finds literal Unicode, inline code, fenced snippets and commands and reports the exact line", () => {
+    const entries: SessionText[] = [
+      { role: "user", text: "[A]+ [a]+ 你" },
+      {
+        role: "assistant",
+        text: "See `[a]+`\r\n~~~ts\r\nconst x = '[a]+'\r\n~~~\n```bash\necho [a]+\n```\n$ echo [a]+\nTry `git show [a]+`",
+      },
+      { role: "command", text: "tool [a]+" },
+    ];
+    const search = (scope: Parameters<typeof findSessionMatches>[2]) =>
+      findSessionMatches(entries, " [a]+ ", scope, false, 100);
+    expect(search("all").count).toBe(8);
+    expect(search("user").matches.map((m) => m.hit)).toEqual(["[A]+", "[a]+"]);
+    expect(search("assistant").count).toBe(5);
+    expect(search("code").matches.map((m) => m.line)).toEqual([1, 3, 6, 8, 9, 1]);
+    expect(search("command").matches.map((m) => m.line)).toEqual([6, 8, 9, 1]);
+    expect(search("command").matches.at(-1)).toMatchObject({
+      role: "command",
+      item: 3,
+      kind: "command",
+      before: "tool ",
+    });
+    expect(findSessionMatches(entries, "[a]+", "user", true, 1).count).toBe(1);
+    expect(findSessionMatches(entries, "你", "all", false, 5).matches[0].hit).toBe("你");
+    expect(findSessionMatches(entries, " ", "all", false, 20).matches).toEqual([]);
+    expect(findSessionMatches(entries, "x".repeat(201), "all", false, 20).matches).toEqual([]);
+  });
+
+  it("keeps ranked native snippets and navigates in both directions across filtered threads", () => {
+    const { store } = setup();
+    const hits = ["old", "new", "old", "other"].map((threadId, index) => ({
+      threadId,
+      snippet: `${index} KEY!`,
+      projectId: threadId === "other" ? "b" : "a",
+      title: "",
+    }));
+    const results = filterSessions(nativeSessionRows(store, [], "env", null, hits, "key"), "", "a");
+    expect(results.map((r) => r.matchCount)).toEqual([2, 1]);
+    const nav = sessionNavigator(results);
+    expect(nav.shown).toBe(3);
+    expect(nav.at(nav.indexOf(results[0], 0) + 1)?.match).toEqual({
+      before: "2 ",
+      hit: "KEY",
+      after: "!",
+    });
+    expect(nav.at(-1)?.row.threadId).toBe("new");
+    expect(nav.at(3)?.row.threadId).toBe("old");
+    expect(sessionNavigator([]).at(-1)).toBeUndefined();
+  });
+
+  it("scans only visible text and explicit public command inputs and never caches native content", async () => {
+    const { store, setItem } = setup();
+    const command = (n: number, input: unknown, flags = {}) => {
+      const wrapper = visible(n, "needle private", "command_execution");
+      return { ...wrapper, item: { ...wrapper.item, input, output: "needle private", ...flags } };
+    };
+    const transcript = vi.fn(async () => ({
+      title: "safe",
+      items: [
+        visible(1, "a".repeat(500000) + "needle end"),
+        visible(2, "needle private", "reasoning"),
+        command(3, "git show Needle"),
+        command(4, { command: "needle private" }),
+        command(5, "needle private", { hidden: true }),
+        command(6, "needle private", { inputOmitted: true }),
+        { ...command(7, "needle private"), visibility: "private" },
+        command(8, ["curl -H", "Authorization:", "needle private"].join(" ")),
+        command(9, "API_KEY=needle-private npm test"),
+        visible(
+          10,
+          [
+            "safe",
+            "-----BEGIN " + "PRIVATE KEY-----",
+            "needle private",
+            "-----END " + "PRIVATE KEY-----",
+          ].join("\n"),
+        ),
+      ],
+    }));
+    const result = await runSessionJob(
+      store,
+      { transcript },
+      "env",
+      rows.slice(0, 1),
+      scan,
+      signal,
+      vi.fn(),
+    );
+    expect(transcript).toHaveBeenCalledWith("env", "current", signal);
+    expect(result.results[0].matches).toMatchObject([
+      { role: "assistant", hit: "needle", after: " end" },
+      { role: "command", hit: "Needle" },
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(/private|a{100}/i);
+    expect(result.parts).toEqual([]);
+    expect(result.state.partial).toBe(1);
+    expect(searchSessions(store, "")).toEqual([]);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("searches loaded local bodies without querying T3 or filtering by title, counting excess hits", async () => {
+    const { store, chunk } = setup();
+    chunk([snapshot("current", "needle ".repeat(600)), snapshot("archived", "another Needle")]);
+    const transcript = vi.fn();
+    const result = await runSessionJob(store, { transcript }, "", rows, scan, signal, vi.fn());
+    expect(transcript).not.toHaveBeenCalled();
+    expect(result.state.partial).toBe(2);
+    expect(result.results[0].matches).toHaveLength(250);
+    expect(sessionNavigator(result.results)).toMatchObject({ shown: 251, total: 601 });
+    expect(result.results[1].matches?.[0].before).toBe("another ");
+  });
+
+  it("assembles one JSON array across recent and archive selections, reports skipped reads and excludes tooling", async () => {
+    const { store, setItem } = setup();
+    const progress = vi.fn();
+    const transcript = vi.fn(async (_env: string, threadId: string) => {
+      if (threadId === "error") throw new Error("private failure");
+      const cmd = visible(3, "private", "command_execution");
+      return {
+        title: threadId,
+        items:
+          threadId === "blank"
+            ? []
+            : [
+                visible(1, `${threadId} question`, "user_message"),
+                visible(2, "ok\nACCESS_TOKEN=private"),
+                { ...cmd, item: { ...cmd.item, input: "private", output: "private" } },
+                visible(4, "private", "reasoning"),
+              ],
+      };
+    });
+    const targets = [
+      rows[0],
+      { threadId: "error", title: "" },
+      rows[1],
+      rows[0],
+      { threadId: "blank", title: "" },
+    ];
+    const result = await runSessionJob(
+      store,
+      { transcript },
+      "env",
+      targets,
+      { kind: "export", format: "json" },
+      signal,
+      progress,
+    );
+    expect(transcript.mock.calls.map(([, id]) => id)).toEqual([
+      "current",
+      "error",
+      "archived",
+      "blank",
+    ]);
+    expect(progress.mock.calls.map(([state]) => state.done)).toEqual([1, 2, 3, 4]);
+    expect(result.state).toEqual({ done: 4, total: 4, failed: 1, partial: 0, empty: 1 });
+    expect(result.skipped).toEqual(["error", "blank"]);
+    const body = await new Blob(result.parts).text();
+    expect(body).not.toContain("private");
+    expect(JSON.parse(body)).toEqual(
+      rows.map(({ threadId }) => ({
+        threadId,
+        title: threadId,
+        partial: false,
+        messages: [
+          { role: "user", text: `${threadId} question` },
+          { role: "assistant", text: "ok\n[•••]" },
+        ],
+      })),
+    );
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("combines partial Markdown documents, marks local JSON and skips an empty download", async () => {
+    const { store, chunk } = setup();
+    const transcript = vi.fn();
+    const job = (format: "markdown" | "json") =>
+      runSessionJob(store, { transcript }, "", rows, { kind: "export", format }, signal, vi.fn());
+    expect((await job("json")).parts).toEqual([]);
+    chunk([snapshot("current", "first"), snapshot("archived", "second")]);
+    const md = await new Blob((await job("markdown")).parts).text();
+    expect(md).toContain("first\n\n---\n\n# Chat archived");
+    expect(md.match(/Partial transcript/g)).toHaveLength(2);
+    expect(JSON.parse(await new Blob((await job("json")).parts).text())).toMatchObject([
+      { partial: true },
+      { partial: true },
+    ]);
+    expect(transcript).not.toHaveBeenCalled();
+  });
+
+  it("cancels before further reads and ignores late replies, even after the last item", async () => {
+    const { store } = setup();
+    const transcript = vi.fn(async () => ({ title: "", items: [visible(1, "needle")] }));
+    const controller = new AbortController();
+    const pending = runSessionJob(
+      store,
+      { transcript },
+      "env",
+      rows,
+      scan,
+      controller.signal,
+      vi.fn(),
+    );
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(transcript).toHaveBeenCalledOnce();
+    for (const length of [1, 2]) {
+      transcript.mockClear();
+      const controller = new AbortController();
+      await expect(
+        runSessionJob(
+          store,
+          { transcript },
+          "env",
+          rows.slice(0, length),
+          { kind: "export", format: "json" },
+          controller.signal,
+          () => controller.abort(),
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(transcript).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("sanitizes the single JSON payload and releases its download URL even when clicking fails", async () => {
+    const { store, chunk } = setup();
+    chunk([
+      {
+        kind: "snapshot",
+        projection: {
+          thread: { id: "new" },
+          messages: [
+            { id: "bad", role: "assistant", type: "reasoning", text: "private" },
+            { id: "visible", role: "user", text: "test" },
+          ],
+        },
+      },
+    ]);
+    const doc = await readSession(store, { transcript: vi.fn() }, "", "new", signal);
+    const body = serializeSession(store, doc, "json")!;
+    expect(JSON.parse(body)).toEqual({
+      threadId: "new",
+      title: "new",
+      partial: true,
+      messages: [{ role: "user", text: "test" }],
+    });
+    const anchor = {
+      click: vi.fn(() => {
+        throw new Error("no downloads");
+      }),
+      download: "",
+    };
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.stubGlobal("document", { createElement: () => anchor });
+    vi.useFakeTimers();
+    try {
+      expect(downloadSessions("../new", [body], "json")).toBe(false);
+      expect(anchor.download).toBe("t3-___new.json");
+      expect((create.mock.calls[0][0] as Blob).type).toBe("application/json;charset=utf-8");
+      vi.runAllTimers();
+      expect(revoke).toHaveBeenCalledWith("blob:test");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("includes complete labels and interpolation slots across supported locales", () => {
+    expect(Object.keys(messages)).toEqual(Object.keys(LOCALE_OPTIONS));
+    const slots = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
+    for (const labels of Object.values(messages))
+      for (const [key, text] of Object.entries(labels)) {
+        expect(text?.trim()).toBeTruthy();
+        expect(slots(text)).toEqual(slots(messages.en[key as keyof typeof labels]));
+      }
   });
 });

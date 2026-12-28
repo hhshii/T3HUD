@@ -1,0 +1,127 @@
+.t3p-devices {
+  min-width: 0;
+  container-type: inline-size;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.t3p-devices :is(header, li, li > div) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.t3p-devices header strong,
+.t3p-devices li > div > span {
+  margin-inline-end: auto;
+}
+.t3p-devices header + header {
+  margin-top: 14px;
+}
+.t3p-devices :is(button, select, input[type="date"]) {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 4px 8px;
+  min-height: 28px;
+  max-width: 100%;
+  color: var(--foreground);
+  background: var(--background);
+  cursor: pointer;
+}
+.t3p-devices :is(button, select):enabled:hover {
+  color: var(--accent-foreground);
+  background: var(--accent);
+}
+.t3p-devices button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.t3p-devices :focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 1px;
+}
+.t3p-devices :is(p, small, header > span, thead) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.t3p-devices p {
+  margin: 8px 0 0;
+}
+.t3p-devices p[role] {
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--border);
+  color: var(--foreground);
+}
+.t3p-devices ul {
+  margin: 12px 0 0;
+  padding: 0;
+}
+.t3p-devices li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.t3p-devices label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.t3p-devices label input {
+  accent-color: var(--t3p-accent);
+  flex-shrink: 0;
+}
+.t3p-devices label:has(:enabled) {
+  cursor: pointer;
+}
+.t3p-devices small {
+  display: block;
+}
+.t3p-devices li > div {
+  flex-basis: 100%;
+}
+.t3p-device-table {
+  overflow: auto;
+  max-height: 380px;
+  margin-block: 12px;
+}
+.t3p-device-table table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.t3p-device-table :is(th, td) {
+  padding: 8px;
+  text-align: end;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.t3p-device-table th {
+  font-weight: 500;
+}
+.t3p-device-table th:first-child {
+  text-align: start;
+  position: sticky;
+  left: 0;
+  max-width: min(42cqi, 220px);
+  white-space: normal;
+  background: var(--background);
+}
+.t3p-device-table :is(thead, tfoot) {
+  background: var(--muted);
+}
+.t3p-device-table tfoot {
+  font-weight: 600;
+}
+@container (max-width: 440px) {
+  .t3p-devices li label,
+  .t3p-devices header strong {
+    flex-basis: 100%;
+  }
+  .t3p-devices li > span {
+    margin-inline-end: auto;
+  }
+}

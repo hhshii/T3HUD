@@ -6,6 +6,12 @@ export interface NativeThread {
   title: string;
   projectId: string;
   project: string;
+  workspaceRoot?: string;
+  worktreePath?: string;
+  branch?: string;
+  createdAt?: number | null;
+  completedAt?: number | null;
+  lastVisitedAt?: number | null;
   model: string;
   provider: string;
   updatedAt: number;
@@ -24,12 +30,21 @@ export interface NativeEnvironment {
   providers: RpcMessage[];
   sources: RpcMessage[];
 }
+export type LocalBranch = { name: string; current: boolean; worktreePath: string };
+export type BranchPage = { branches: LocalBranch[]; next: number | null };
 export interface NativeData {
   ready: boolean;
   unavailable?: boolean;
   environments: NativeEnvironment[];
   threads: NativeThread[];
   subscribe(listener: () => void): () => void;
+  branches?(
+    environmentId: string,
+    cwd: string,
+    query: string,
+    cursor: number,
+    signal: AbortSignal,
+  ): Promise<BranchPage>;
   usage(
     environmentId: string,
     sinceDay: string,

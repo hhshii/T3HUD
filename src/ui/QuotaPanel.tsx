@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { NativeData } from "../core/native-types.ts";
-import { quotaDetails, quotaFeed, type QuotaDetail, type QuotaWindow } from "../core/quota.ts";
+import {
+  quotaDetails,
+  quotaFeed,
+  quotaThread,
+  threadProvider,
+  type QuotaDetail,
+  type QuotaWindow,
+} from "../core/quota.ts";
+import { quotaPace, quotaTags, type QuotaSeries } from "../core/quota-history.ts";
+import { QuotaCurve, percent } from "./QuotaCurve.tsx";
 import type { PluginHost } from "../core/types.ts";
 import type { Hud } from "./App.tsx";
 import { translations } from "./i18n.ts";
@@ -13,6 +22,38 @@ const copy = {
   settings: "Provider settings|服务商设置|供應商設定|プロバイダー設定|제공업체 설정",
   empty:
     "No limits received. Check your providers in T3.|未收到额度数据，请检查 T3 服务商设置。|未收到額度資料，請檢查 T3 供應商設定。|上限データがありません。T3 のプロバイダー設定を確認してください。|한도 데이터가 없습니다. T3 제공업체 설정을 확인하세요.",
+  low: "Low quota|额度不足|額度不足|残りわずか|한도 부족",
+  details: "View quota details|查看额度详情|查看額度詳情|上限の詳細を表示|한도 세부 정보 보기",
+  pace: "Even pace · {value} {mode}|匀速参考 · {mode} {value}|均速參考 · {mode} {value}|均等ペース · {mode} {value}|균등 사용 기준 · {mode} {value}",
+  noPace: "Cycle timing unavailable|缺少有效周期时间|缺少有效週期時間|期間情報なし|주기 정보 없음",
+  estimate:
+    "Estimated to run out by {time}, before reset|预计 {time} 耗尽，早于重置|預計 {time} 用盡，早於重設|リセット前の {time} に使い切る見込み|초기화 전 {time} 소진 예상",
+  lasts:
+    "Estimated to last until reset|预计可用到重置|預計可用到重設|リセットまで持つ見込み|초기화까지 사용 가능 예상",
+  exhausted: "Limit reached|额度已耗尽|額度已用盡|上限に到達|한도 소진",
+  noRate:
+    "No reliable consumption rate yet|暂无可靠消耗速率|暫無可靠消耗速率|消費ペースを推定できません|소비 속도 추정 불가",
+  rateHelp:
+    "Estimates use the change between checks at least 5 min apart in this cycle.|按本周期内相隔至少 5 分钟的检查结果估算。|依本週期內相隔至少 5 分鐘的檢查結果估算。|今期の5分以上離れた確認結果から推定します。|이번 주기에서 5분 이상 간격으로 확인한 값을 사용합니다.",
+  localUsage:
+    "Local usage history|本地已用曲线|本機用量曲線|使用率の推移（ローカル）|로컬 사용률 추이",
+  noSeries:
+    "Local history unavailable for this reading|此读数无法生成本地记录|此讀數無法產生本機記錄|この値はローカル履歴に記録できません|이 값의 로컬 기록을 사용할 수 없음",
+  waiting:
+    "Waiting for a second check|等待下一次检查|等待下一次檢查|次の確認待ち|다음 확인 대기 중",
+  table: "Table|表格|表格|表|표",
+  chart: "Chart|曲线|曲線|グラフ|그래프",
+  sampleTime: "Check time|检查时间|檢查時間|確認時刻|확인 시간",
+  clear:
+    "Clear all samples and tags|清除全部样本和标签|清除全部樣本和標籤|すべての記録とタグを消去|모든 기록 및 태그 삭제",
+  cleared:
+    "Local history cleared|已清除本地记录|已清除本機記錄|ローカル履歴を消去しました|로컬 기록 삭제됨",
+  memory:
+    "Local storage unavailable. Changes last only until reload.|本地存储不可用，刷新后更改将丢失。|本機儲存不可用，重新載入後變更將遺失。|保存できません。再読み込みで変更が失われます。|저장할 수 없습니다. 새로고침하면 변경 사항이 사라집니다.",
+  untagged: "Local tag|本地标签|本機標籤|ローカルタグ|로컬 태그",
+  work: "Work|工作|工作|仕事|업무",
+  personal: "Personal|个人|個人|個人|개인",
+  backup: "Backup|备用|備用|予備|예비",
   weekly: "Weekly|每周|每週|週間|주간",
   monthly: "Monthly|每月|每月|月間|월간",
   other: "Other|其他|其他|その他|기타",
@@ -95,30 +136,41 @@ export async function refreshQuotas(native: NativeData, signal: AbortSignal) {
 }
 
 type Feedback = Awaited<ReturnType<typeof refreshQuotas>> | "refreshing" | null;
-export function QuotaPanel({ host, native }: Hud) {
+export function QuotaPanel({ host, native, focusThreadId }: Hud) {
   const { t, countdown } = useMemo(() => quotaLabels(host), [host]);
   const [locale, setLocale] = useState(host.getLocale);
   const [mode, setMode] = useState<"used" | "remaining">("remaining");
-  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [feedback, setFeedback] = useState<Feedback | "cleared">(null);
   const request = useRef<AbortController | null>(null);
   const [rows, setRows] = useState(() => quotaDetails(native, host));
+  const history = quotaFeed(host).history;
+  const [series, setSeries] = useState(new Map<QuotaWindow, QuotaSeries>());
   const [now, setNow] = useState(Date.now);
+  const revision = useRef(0);
+  const update = useCallback(() => {
+    const version = ++revision.current;
+    const next = quotaDetails(native, host);
+    // Keep an open table or keyboard selection mounted while the next snapshot resolves.
+    void history.observe(next).then((data) => {
+      if (version !== revision.current) return;
+      setRows(next);
+      setSeries(data);
+      setNow(Date.now());
+    });
+  }, [host, native, history]);
   useEffect(() => host.host.onLocaleChange(setLocale), [host]);
   useEffect(() => {
-    const update = () => {
-      setRows(quotaDetails(native, host));
-      setNow(Date.now());
-    };
     const stopNative = native.subscribe(update);
     const stopFeed = quotaFeed(host).changed.on(update);
     update();
     return () => {
+      revision.current++;
       stopNative();
       stopFeed();
       request.current?.abort();
       request.current = null;
     };
-  }, [host, native]);
+  }, [host, native, update]);
   useEffect(() => {
     let delay = Infinity;
     for (const row of rows)
@@ -151,8 +203,7 @@ export function QuotaPanel({ host, native }: Hud) {
     try {
       const result = await refreshQuotas(native, controller.signal);
       if (controller.signal.aborted) return;
-      setRows(quotaDetails(native, host));
-      setNow(Date.now());
+      update();
       setFeedback(result);
     } catch {
       if (!controller.signal.aborted) setFeedback("failed");
@@ -160,41 +211,96 @@ export function QuotaPanel({ host, native }: Hud) {
       if (controller === request.current) request.current = null;
     }
   }
-  function reading({ period, used, resetsAt, label }: QuotaWindow) {
+  function reading(w: QuotaWindow) {
+    const { period, used, resetsAt, label } = w;
+    const tracked = period === "weekly" || period === "fiveHours" || period === "session";
+    const samples = series.get(w)?.samples;
+    const pace = tracked && quotaPace(w, now, samples);
     const expired = resetsAt !== null && resetsAt <= now;
     const value = mode === "remaining" ? 100 - used : used;
-    const percent = (n: number) => `${Number(n.toFixed(1))}%`;
+    const reference = pace ? (mode === "remaining" ? 100 - pace.elapsed : pace.elapsed) : null;
     const title = label && period !== "other" ? `${t(period)} · ${label}` : label || t(period);
     const reset = countdown(resetsAt, now);
     const details = expired
       ? reset
       : `${t("used")} ${percent(used)} · ${t("remaining")} ${percent(100 - used)}`;
     return (
-      <div class="t3p-quota-reading" title={details}>
+      <div class="t3p-quota-reading" data-weekly={period === "weekly" || undefined}>
         <dt>{title}</dt>
-        <dd class="t3p-quota-value">
+        <dd class="t3p-quota-value" title={details}>
           {!expired && (
             <i
               aria-hidden="true"
               class="t3p-context-ring"
               style={{
                 "--used": `${value}%`,
-                "--tone": used >= 90 ? "#ef4444" : used >= 80 ? "#f59e0b" : "var(--t3p-accent)",
+                "--tone": "var(--quota-ink)",
               }}
             />
+          )}
+          {!expired && used >= 80 && (
+            <span class="t3p-quota-alert" title={t("low")} aria-label={t("low")}>
+              !
+            </span>
           )}
           {expired ? "—" : `${t(mode)} ${percent(value)}`}
         </dd>
         {!expired && (
           <dd aria-hidden="true" class="t3p-quota-track">
             <span style={{ width: `${value}%` }} />
+            {reference !== null && <i style={{ left: `${reference}%` }} />}
           </dd>
         )}
         <dd class="t3p-quota-reset">
           {reset}
           {resetsAt !== null && ` · ${date.format(resetsAt)}`}
         </dd>
+        {tracked && !expired && (
+          <>
+            <dd class="t3p-quota-pace">
+              {reference === null
+                ? t("noPace")
+                : t("pace", { value: percent(reference), mode: t(mode) })}
+            </dd>
+            {(used === 100 || pace) && (
+              <dd class="t3p-quota-estimate" title={t("rateHelp")}>
+                {used === 100
+                  ? t("exhausted")
+                  : !pace || pace.depletion === null
+                    ? t("noRate")
+                    : pace.depletion === resetsAt
+                      ? t("lasts")
+                      : t("estimate", { time: date.format(pace.depletion) })}
+              </dd>
+            )}
+            {samples && samples.length > 1 ? (
+              <QuotaCurve samples={samples} t={t} date={date} title={title} />
+            ) : (
+              <dd class="t3p-quota-pace">
+                {t(samples || feedback === "cleared" ? "waiting" : "noSeries")}
+              </dd>
+            )}
+          </>
+        )}
       </div>
+    );
+  }
+  function tag(row: QuotaDetail) {
+    const account = row.windows.map((w) => series.get(w)?.account).find(Boolean);
+    if (!account) return null;
+    return (
+      <select
+        aria-label={`${row.name} · ${t("untagged")}`}
+        value={history.tag(account)}
+        onChange={(event) => {
+          history.setTag(account, Number(event.currentTarget.value));
+          setSeries(new Map(series));
+        }}
+      >
+        {quotaTags.map((name, index) => (
+          <option value={index}>{t(name)}</option>
+        ))}
+      </select>
     );
   }
   const settings = (row?: QuotaDetail) => (
@@ -203,6 +309,8 @@ export function QuotaPanel({ host, native }: Hud) {
     </a>
   );
   const busy = feedback === "refreshing";
+  const focused = threadProvider(rows, quotaThread(native, focusThreadId));
+  const ordered = focused ? [focused, ...rows.filter((row) => row !== focused)] : rows;
   return (
     <section class="t3p-quota" aria-label={t("title")} aria-busy={busy}>
       <header>
@@ -227,10 +335,11 @@ export function QuotaPanel({ host, native }: Hud) {
       </header>
       <div role="status">{feedback && !busy && <p>{t(feedback)}</p>}</div>
       {rows.length ? (
-        rows.map((row) => (
+        ordered.map((row) => (
           <div class="t3p-quota-row">
             <header>
               <strong>{row.name}</strong>
+              {tag(row)}
               {row.checkedAt !== null && (
                 <span>{t("checked", { time: date.format(row.checkedAt) })}</span>
               )}
@@ -245,6 +354,21 @@ export function QuotaPanel({ host, native }: Hud) {
           {t("empty")} {settings()}
         </p>
       )}
+      <footer>
+        <span>{t("rateHelp")}</span>
+        <button
+          type="button"
+          onClick={() => {
+            revision.current++;
+            history.clear();
+            setSeries(new Map());
+            if (history.persistent && !busy) setFeedback("cleared");
+          }}
+        >
+          {t("clear")}
+        </button>
+        {!history.persistent && <span role="status">{t("memory")}</span>}
+      </footer>
     </section>
   );
 }

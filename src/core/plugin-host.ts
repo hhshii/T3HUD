@@ -1,5 +1,6 @@
 import { channel, isPlainObject, parseJsonMessages, safeCall, threadRequest } from "./rpc.ts";
 import type * as T from "./types.ts";
+import { createEnhancements, preferenceDefaults } from "./preferences.ts";
 
 const K_EN = "t3code-plugin:enabled:v1",
   K_LOC = "t3code-plugin:locale:v1",
@@ -90,7 +91,7 @@ export function createPluginHost({
   const initialMode =
     storedMode === "model-inline" || storedMode === "both" ? storedMode : "thread-details";
   const accentColor = (value?: string) =>
-    value && /^#[0-9a-f]{6}$/i.test(value) ? value : "#10b981";
+    value && /^#[0-9a-f]{6}$/i.test(value) ? value : preferenceDefaults.accent;
   const mode = setting<T.HudMode>(K_MODE, "mode", initialMode),
     stats = setting<boolean>(K_STATS, "turn-stats", !/^(false|0)$/i.test(read(K_STATS) ?? "")),
     compact = setting<boolean>(K_COMPACT, "appearance", read(K_COMPACT) === "true"),
@@ -203,6 +204,7 @@ export function createPluginHost({
     setCompact: compact.set,
     getGlow: glow.get,
     setGlow: glow.set,
+    ...createEnhancements(storage, () => hud.emit("options")),
     getShowChart: chart.get,
     setShowChart: chart.set,
     getShowLimits: limits.get,

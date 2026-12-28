@@ -1,4 +1,32 @@
+import { LOCALE_OPTIONS } from "../core/preferences.ts";
+import fr from "./locales/fr.json";
+import de from "./locales/de.json";
+import es from "./locales/es.json";
+import pt from "./locales/pt.json";
+import ru from "./locales/ru.json";
+import tr from "./locales/tr.json";
+import vi from "./locales/vi.json";
+import th from "./locales/th.json";
+
+const dictionaries: Record<string, Record<string, string>> = { fr, de, es, pt, ru, tr, vi, th };
+
 const ENTRIES = {
+  currency: "Display currency|显示币种|顯示幣別|表示通貨|표시 통화",
+  workingDirectory: "Working directory|工作目录|工作目錄|作業ディレクトリ|작업 디렉터리",
+  branches: "Local branches|本地分支|本機分支|ローカルブランチ|로컬 브랜치",
+  switchBranch:
+    "Switch branch in T3|在 T3 中切换分支|在 T3 切換分支|T3 でブランチを切り替える|T3에서 브랜치 전환",
+  branchSearch: "Search branches|搜索分支|搜尋分支|ブランチを検索|브랜치 검색",
+  branchError:
+    "Branches unavailable|无法读取分支|無法讀取分支|ブランチを取得できません|브랜치를 불러올 수 없습니다",
+  occupied: "In use|已占用|使用中|使用中|사용 중",
+  more: "Load more|加载更多|載入更多|さらに読み込む|더 보기",
+  noBranches: "No branches found|没有匹配分支|找不到分支|ブランチが見つかりません|브랜치 없음",
+  connectionStatus: "Connection status|连接状态|連線狀態|接続状態|연결 상태",
+  connections: "T3 connections|T3 连接|T3 連線|T3 接続|T3 연결",
+  diagnostics: "Diagnostics|诊断|診斷|診断|진단",
+  providerSettings: "Provider settings|服务商设置|供應商設定|プロバイダー設定|제공업체 설정",
+  quotaBorder: "Quota border|输入框额度边线|輸入框額度邊線|入力欄の使用枠バー|입력창 한도 라인",
   title: "TPS|TPS|TPS|TPS|TPS",
   settings: "Settings|设置|設定|設定|설정",
   preferences: "Preferences|偏好设置|偏好設定|環境設定|환경설정",
@@ -7,10 +35,68 @@ const ENTRIES = {
   usage: "Usage & limits|用量与额度|用量與額度|使用量と上限|사용량 및 한도",
   activity: "Agents|Agent 监控|Agent 監控|エージェント|에이전트",
   sessions: "Sessions|会话工具|對話工具|セッション|세션",
+  devices: "Devices|跨设备|跨裝置|デバイス|기기",
+  documents: "Documents|文档预览|文件預覽|ドキュメント|문서",
+  searchOptions: "Search preferences|搜索设置项|搜尋設定|設定を検索|설정 검색",
+  noOptions:
+    "No matching preferences|没有匹配的设置|找不到相關設定|該当する設定なし|일치하는 설정 없음",
+  layout: "Layout and appearance|布局与外观|版面與外觀|表示と外観|레이아웃 및 모양",
+  motion: "Composer and motion|输入框与动效|輸入框與動效|入力欄と動き|입력창 및 동작",
+  navigation: "Sidebar and navigation|侧栏与导航|側欄與導覽|サイドバーと移動|사이드바 및 탐색",
+  metrics: "Metrics and tasks|统计与任务|統計與任務|統計とタスク|통계 및 작업",
+  beamSpeed: "Glow speed|流光速度|流光速度|光の速度|발광 속도",
+  intensity: "Glow intensity|流光强度|流光強度|光の強さ|발광 강도",
+  sidebar: "Active thread highlight|运行中会话高亮|執行中對話高亮|実行中の強調|실행 중인 세션 강조",
+  dates: "Thread creation date|侧栏显示创建日期|側欄顯示建立日期|作成日を表示|생성 날짜 표시",
+  workingGroup:
+    "Group active threads at the top|侧栏顶部汇总运行中会话|側欄頂端彙整執行中對話|実行中を上にまとめる|실행 중인 세션 상단 그룹",
+  unread:
+    "Count background completions in window title|窗口标题显示后台完成数|視窗標題顯示背景完成數|背景で完了した件数をタイトルに表示|제목에 백그라운드 완료 건수 표시",
+  workspace:
+    "Show workspace and branch above input|输入框上方显示工作目录和分支|輸入框上方顯示工作目錄和分支|入力欄の上に作業場所とブランチを表示|입력창 위에 작업 경로와 브랜치 표시",
+  quick: "Header quick overview|顶栏快捷概览|頂欄快速概覽|ヘッダーの概要|상단 빠른 개요",
+  overview:
+    "Task progress in thread details|会话详情显示任务进度|對話詳情顯示任務進度|詳細に進捗を表示|세부 정보에 진행 상황 표시",
+  orb: "Animated task status|任务状态球|任務狀態球|タスク状態アニメーション|작업 상태 애니메이션",
+  quotaMode: "Composer quota rings|输入框额度环|輸入框額度環|入力欄の使用枠|입력창 한도 표시",
+  context: "Context indicator|上下文指示器|上下文指示器|コンテキスト表示|컨텍스트 표시",
+  speed: "Show composer speed|输入框显示速度|輸入框顯示速度|入力欄の速度表示|입력창 속도 표시",
+  trend:
+    "Recent speed and cache trends|近期速度与缓存趋势|近期速度與快取趨勢|最近の速度とキャッシュ|최근 속도 및 캐시 추이",
+  units: "HUD token units|HUD Token 单位|HUD Token 單位|HUD トークン単位|HUD 토큰 단위",
+  tint: "User message tint|用户气泡主题色强度|使用者氣泡主題色強度|ユーザーメッセージの色の濃さ|사용자 메시지 강조",
+  weight: "HUD font weight|HUD 字重|HUD 字重|HUD の文字の太さ|HUD 글꼴 굵기",
+  standard: "Standard|标准|標準|標準|기본",
+  muted: "Grayscale|灰阶|灰階|グレースケール|회색조",
+  icon: "Icon only|仅图标|僅圖示|アイコンのみ|아이콘만",
+  auto: "Automatic|自动|自動|自動|자동",
+  off: "Off|关闭|關閉|オフ|끄기",
+  short: "Short window|短周期|短週期|短期|단기",
+  weekly: "Weekly|周额度|週額度|週間|주간",
+  both: "Dual rings|双环|雙環|二重リング|이중 링",
+  sweep: "Sweep|底部扫光|底部掃光|スイープ|하단 스윕",
+  inner: "Inner pulse|内发光脉冲|內發光脈衝|内側の光|내부 맥동",
+  outer: "Outer pulse|外光晕脉冲|外光暈脈衝|外側の光|외부 맥동",
+  full: "Exact count|完整数字|完整數字|実数|전체 숫자",
+  chinese: "万 / 亿|万 / 亿|萬 / 億|万 / 億|만 / 억",
+  settingsExport: "Export preferences|导出设置|匯出設定|設定を書き出す|설정 내보내기",
+  settingsImport: "Import preferences|导入设置|匯入設定|設定を読み込む|설정 가져오기",
+  settingsError:
+    "Unable to read this settings file.|无法读取这份设置文件。|無法讀取這份設定檔。|この設定を読み込めません。|설정 파일을 읽을 수 없습니다.",
+  imported: "Preferences imported|设置已导入|設定已匯入|設定を読み込みました|설정을 가져왔습니다",
+  copied: "Copied|已复制|已複製|コピー済み|복사됨",
+  copyPath: "Copy workspace path|复制工作目录|複製工作目錄|作業パスをコピー|작업 경로 복사",
+  copyBranch: "Copy branch|复制分支名|複製分支名|ブランチ名をコピー|브랜치 이름 복사",
+  activeGroup: "Active threads|进行中|進行中|進行中|진행 중",
+  needsAction: "Needs attention|待处理|待處理|要対応|확인 필요",
+  openFailed:
+    "Could not open thread|无法打开会话|無法開啟對話|開けませんでした|세션을 열 수 없습니다",
+  currentWorkspace: "Workspace|工作区|工作區|ワークスペース|작업 공간",
+  quickTitle: "Quick overview|快捷概览|快速概覽|概要|빠른 개요",
+  beamTheme: "Follows T3 theme|跟随 T3 主题色|跟隨 T3 主題色|T3 テーマに連動|T3 테마 색상 사용",
   compact: "Compact HUD|紧凑布局|緊湊佈局|コンパクト表示|간결한 레이아웃",
   glow: "Composer glow while the session runs|会话运行时显示输入框流光|對話執行時顯示輸入框流光|セッション実行中に入力欄の枠を光らせる|세션 실행 중 입력창 테두리 발광",
-  accent:
-    "Chart and composer accent|曲线与输入框流光颜色|曲線與輸入框流光顏色|グラフと入力欄の光の色|그래프 및 입력창 발광 색상",
+  accent: "Chart accent|统计图表强调色|統計圖表強調色|グラフの強調色|차트 강조 색상",
   reset: "Reset|重置|重設|リセット|초기화",
   displayMode: "Display Mode|展示模式|顯示模式|表示モード|표시 모드",
   modeThreadDetails: "Thread Details|会话详情|對話詳情|スレッド詳細|스레드 세부정보",
@@ -106,13 +192,7 @@ const ENTRIES = {
 } as const;
 
 export type MessageKey = keyof typeof ENTRIES;
-export const LOCALE_OPTIONS = {
-  en: "English",
-  zh: "简体中文",
-  "zh-TW": "繁體中文",
-  ja: "日本語",
-  ko: "한국어",
-};
+export { LOCALE_OPTIONS };
 export function translations<K extends string>(entries: Record<K, string>) {
   const columns = Object.entries<string>(entries).map(
     ([key, values]) => [key, values.split("|")] as const,
@@ -120,7 +200,9 @@ export function translations<K extends string>(entries: Record<K, string>) {
   return Object.fromEntries(
     Object.keys(LOCALE_OPTIONS).map((loc, i) => [
       loc,
-      Object.fromEntries(columns.map(([key, text]) => [key, text[i]])),
+      Object.fromEntries(
+        columns.map(([key, text]) => [key, text[i] ?? dictionaries[loc]?.[text[0]] ?? text[0]]),
+      ),
     ]),
   ) as Record<string, Record<K, string>>;
 }

@@ -172,7 +172,7 @@ export function installMenus({ store, host, t, native: data }: Hud) {
     if (!(el instanceof Element) || e.defaultPrevented) return;
     const header = el.closest("[data-chat-header]");
     if (e.type === "click" && !header) return;
-    if (el.closest(".t3p-ctx-menu,[data-context-menu],a[href]")) return;
+    if (el.closest(".t3p-ctx-menu,[data-context-menu],[data-t3p-workspace],a[href]")) return;
     if (isEditableContextTarget(el) || window.getSelection()?.toString().trim()) return;
     const thread = resolveSurfaceThreadId(el, host.getActiveThreadId() || store.activeThreadId);
     if (e.eventPhase === Event.CAPTURING_PHASE) {
