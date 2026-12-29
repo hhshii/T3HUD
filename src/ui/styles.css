@@ -13,8 +13,19 @@
 :is(.t3p-sub, .t3p-chart, .t3p-popover footer) {
   font-size: 10px;
 }
-:is(.t3p-card, .t3p-digit, .t3p-chart, .t3p-session) {
+:is(.t3p-card, .t3p-chart, .t3p-session) {
   contain: layout paint style;
+}
+.t3p-digit {
+  contain: style;
+  vertical-align: baseline;
+}
+.t3p-roll > span {
+  align-items: baseline;
+  vertical-align: baseline;
+}
+.t3p-session .t3p-grid {
+  align-items: start;
 }
 .t3p-sub > span + span::before {
   content: " · ";
