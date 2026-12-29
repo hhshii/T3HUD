@@ -69,7 +69,8 @@ export function hasRunningAction(buttons: Iterable<Pick<Element, "ariaLabel">>) 
 }
 
 const workingIcon = ".lucide-circle-dashed,.lucide-circle-dot-dashed";
-const waitingSelector = "[data-pending-user-input-options],.text-warning-foreground";
+const waitingIconSelector =
+  '.text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])';
 
 function isWaiting(target: Element) {
   const container = target.closest(form) ?? target;
@@ -84,7 +85,7 @@ function isWaiting(target: Element) {
   const key = view?.dataset.threadFindKey;
   if (!key) return false;
   const item = document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]');
-  return !!item?.querySelector(waitingSelector);
+  return !!item?.querySelector(waitingIconSelector);
 }
 
 function running(target: Element) {

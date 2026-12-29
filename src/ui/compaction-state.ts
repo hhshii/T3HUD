@@ -1,13 +1,18 @@
 import { isPlainObject } from "../core/rpc.ts";
 import type { PluginContext, RpcMessage } from "../core/types.ts";
 
-const COMPACTING_TEXT_RE =
-  /\bcompacting\b|正在压缩|压缩上下文|压缩中|正在壓縮|壓縮上下文|壓縮中|圧縮中|コンテキストを圧縮|압축 중|컨텍스트 압축|compression du contexte|kontext wird komprimiert|compactando|сжатие контекста|sıkıştırılıyor|đang nén|กำลังย่อบริบท/i;
+const COMPACTION_TERMINAL_RE =
+  /→|\b(compacted|failed|stopped|cancelled|canceled|completed)\b|已压缩|自动压缩|已停止|失败|无法压缩|無法壓縮|壓縮已停止|圧縮済み|圧縮を停止|圧縮できません|압축됨|압축 중지|압축 실패|arrêtée|échoué|gestoppt|fehlgeschlagen|detenida|falló|остановлено|не удалось/i;
 
+const COMPACTING_TEXT_RE =
+  /\bcompacting\b|正在压缩|正在缓存过期前压缩|压缩中|正在壓縮|正在快取過期前壓縮|壓縮中|圧縮中|コンテキストを圧縮中|압축 중|컨텍스트 압축 중|compression du contexte en cours|komprimierung läuft|kontext wird komprimiert|compactando|сжатие контекста\.\.\.|выполняется сжатие|sıkıştırılıyor|đang nén|กำลังย่อบริบท/i;
+
+const ACTIVE_STATUSES = new Set(["running", "inProgress", "pending"]);
 const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled", "canceled"]);
 
 export function isCompactingText(text: string | null | undefined): boolean {
   if (!text) return false;
+  if (COMPACTION_TERMINAL_RE.test(text)) return false;
   return COMPACTING_TEXT_RE.test(text);
 }
 
@@ -15,24 +20,30 @@ export function isCompactingText(text: string | null | undefined): boolean {
  * Checks whether a chat column / pane DOM currently shows an active context compaction row.
  */
 export function isCompactingInDom(scope: ParentNode = document): boolean {
-  // 1. Active timeline context-compaction separator row (T3 renders an active shimmer duplicate
-  //    or an active label like "Compacting context" / localized equivalent).
+  // 1. Active timeline context-compaction separator row:
+  //    T3 renders the `.live-activity-focus` shimmer wrapper ONLY while `row.active === true`.
+  //    Completed rows (including `Context compacted 120k → 34k tokens` which contain 2 SVGs)
+  //    never render `.live-activity-focus`.
   const compactionRows = scope.querySelectorAll('[data-timeline-row-kind="context-compaction"]');
   for (const row of compactionRows) {
+    if (row.querySelector(".live-activity-focus")) return true;
     const sep = row.querySelector('[role="separator"]');
     const label = sep?.getAttribute("aria-label") ?? row.textContent ?? "";
     if (isCompactingText(label)) return true;
-    // Active shimmer row renders 2 sibling work-entry frames inside the separator wrapper.
-    if (sep && sep.querySelectorAll("svg").length >= 2 && !/\d+\s*→\s*\d+/.test(label)) {
-      return true;
-    }
   }
 
-  // 2. Working indicator row showing "Compacting for ..." / "Compacting…"
-  const workingRows = scope.querySelectorAll(
-    '[data-timeline-row-kind="working"], [data-thread-now-line]',
-  );
+  // 2. Active working indicator row while compacting:
+  //    T3 renders `.live-activity-focus` + the compaction `<svg>` icon inside `lv`
+  //    (even in locales like zh where "Compacting for 3s" translates to "已压缩 3s").
+  //    "Setting up worktree…" has `.live-activity-focus` with no icon, and normal "Working" has neither.
+  const workingRows = scope.querySelectorAll('[data-timeline-row-kind="working"]');
   for (const row of workingRows) {
+    if (row.querySelector(".live-activity-focus") && row.querySelector("svg")) return true;
+    if (isCompactingText(row.textContent)) return true;
+  }
+
+  const nowLines = scope.querySelectorAll("[data-thread-now-line]");
+  for (const row of nowLines) {
     if (isCompactingText(row.textContent)) return true;
   }
 
@@ -101,9 +112,21 @@ export function extractCompactionUpdates(messages: RpcMessage[] | null): Compact
           updates.push({
             threadId: tid,
             itemId,
-            running: status === "running" || status === "inProgress" || status === "pending",
+            running: ACTIVE_STATUSES.has(status),
           });
         }
+      }
+      return;
+    }
+    if (node.kind === "provider-turn.updated") {
+      const turn = isPlainObject(node.turn) ? node.turn : node;
+      const status = typeof turn.status === "string" ? turn.status : "";
+      const tid =
+        (typeof turn.threadId === "string" && turn.threadId) ||
+        (typeof node.threadId === "string" && node.threadId) ||
+        fallbackThreadId;
+      if (tid && TERMINAL_STATUSES.has(status)) {
+        updates.push({ threadId: tid, itemId: "", running: false, snapshotReset: true });
       }
       return;
     }
@@ -120,11 +143,7 @@ export function extractCompactionUpdates(messages: RpcMessage[] | null): Compact
       updates.push({
         threadId: tid,
         itemId,
-        running:
-          status === "running" ||
-          status === "inProgress" ||
-          status === "pending" ||
-          (!status && !TERMINAL_STATUSES.has(status)),
+        running: ACTIVE_STATUSES.has(status),
       });
     }
   };

@@ -789,7 +789,7 @@
   [data-sidebar-row]:has(
     .lucide-circle-dashed,
     .lucide-circle-dot-dashed,
-    .text-warning-foreground
+    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
   ),
 :root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row],
 .t3p-preview-row[data-running] {
@@ -801,7 +801,11 @@
   --t3p-state-c1: #a855f7;
   --t3p-state-c2: #e879f9;
 }
-:root[data-t3p-sidebar] [data-thread-item] [data-sidebar-row]:has(.text-warning-foreground),
+:root[data-t3p-sidebar]
+  [data-thread-item]
+  [data-sidebar-row]:has(
+    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
+  ),
 .t3p-preview-row[data-waiting] {
   --t3p-state-c1: #f59e0b;
   --t3p-state-c2: #fde68a;
@@ -811,7 +815,7 @@
   [data-sidebar-row]:has(
     .lucide-circle-dashed,
     .lucide-circle-dot-dashed,
-    .text-warning-foreground
+    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
   )::after,
 :root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row]::after,
 .t3p-preview-row[data-running]::after {
@@ -852,7 +856,7 @@
   [data-sidebar-row]:has(
     .lucide-circle-dashed,
     .lucide-circle-dot-dashed,
-    .text-warning-foreground
+    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
   )::after,
 :root[data-t3p-sidebar="border"] [data-thread-item][data-t3p-compacting] [data-sidebar-row]::after,
 .t3p-preview-row[data-running][data-style="border"]::after {
@@ -889,7 +893,7 @@
     [data-sidebar-row]:has(
       .lucide-circle-dashed,
       .lucide-circle-dot-dashed,
-      .text-warning-foreground
+      .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
     )::after,
   :root[data-t3p-sidebar="border"]
     [data-thread-item][data-t3p-compacting]

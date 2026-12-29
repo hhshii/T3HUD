@@ -198,7 +198,7 @@ export function detectOrbStage(
   const waiting =
     column.querySelector("[data-pending-user-input-options]") !== null ||
     document.querySelector(
-      '[data-thread-item] [data-sidebar-row][aria-current="page"] .text-warning-foreground',
+      '[data-thread-item] [data-sidebar-row][aria-current="page"] .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])',
     ) !== null;
 
   const form = column.querySelector('[data-chat-composer-form="true"]');
@@ -645,19 +645,27 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
     if (!disposed) frame ||= requestAnimationFrame(sync);
   }
 
+  const ORB_RELEVANT_SELECTOR = `${DETAILS_CARD_SELECTOR},[data-chat-composer-form],[data-work-entry-id],[data-thread-item],[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"],[data-thread-now-line]`;
+
   const observer = new MutationObserver((records) => {
     if (frame || disposed) return;
-    for (const { target } of records) {
+    for (const { target, addedNodes, removedNodes } of records) {
       if (!(target instanceof Element)) continue;
       if (target.closest("[data-t3p-mount]")) continue;
       if (
-        target.closest(
-          `${DETAILS_CARD_SELECTOR},[data-chat-composer-form],[data-work-entry-id],[data-thread-item],[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"],[data-thread-now-line]`,
-        ) ||
-        target.matches(DETAILS_CARD_SELECTOR) ||
+        target.closest(ORB_RELEVANT_SELECTOR) ||
+        target.matches(ORB_RELEVANT_SELECTOR) ||
         target.querySelector?.(DETAILS_CARD_SELECTOR)
       )
         return schedule();
+      for (const node of [...addedNodes, ...removedNodes]) {
+        if (
+          node instanceof Element &&
+          (node.matches(ORB_RELEVANT_SELECTOR) ||
+            (node.childElementCount > 0 && node.querySelector(ORB_RELEVANT_SELECTOR)))
+        )
+          return schedule();
+      }
     }
   });
 

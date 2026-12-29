@@ -242,8 +242,15 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>("all");
   const [notice, setNotice] = useState<MessageKey>();
   const [previewing, setPreviewing] = useState(false);
+  const previewTimerRef = useRef<number>(0);
   const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
+  useEffect(
+    () => () => {
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    },
+    [],
+  );
   const options = host.getOptions();
   const tokens = { mode: host.getHudMode(), stats: host.getShowTurnStats() };
   const tps = globalThis.__T3_TPS__;
@@ -329,6 +336,7 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
             disabled={disabled}
             value={current}
             onInput={(e) => change({ [key]: e.currentTarget.value })}
+            onChange={(e) => change({ [key]: e.currentTarget.value })}
           />
           <code>{current.toUpperCase()}</code>
         </label>
@@ -513,7 +521,11 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
               onClick={() => {
                 onPreviewGlow();
                 setPreviewing(true);
-                window.setTimeout(() => setPreviewing(false), 4000);
+                if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+                previewTimerRef.current = window.setTimeout(() => {
+                  previewTimerRef.current = 0;
+                  setPreviewing(false);
+                }, 4000);
               }}
             >
               {previewing ? t("previewingGlow") : t("previewGlow")}

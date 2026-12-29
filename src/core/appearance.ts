@@ -5,14 +5,31 @@ import {
   type Appearance,
 } from "./preferences.ts";
 
+function mixHex(hexA: string, hexB: string, ratioB: number): string {
+  const parse = (hex: string): [number, number, number] => {
+    const clean = hex.replace("#", "").trim();
+    const n = Number.parseInt(clean, 16);
+    if (clean.length !== 6 || !Number.isFinite(n)) return [99, 102, 241];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const [ar, ag, ab] = parse(hexA);
+  const [br, bg, bb] = parse(hexB);
+  const t = Math.max(0, Math.min(1, ratioB));
+  const ch = (a: number, b: number) =>
+    Math.round(a + (b - a) * t)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${ch(ar, br)}${ch(ag, bg)}${ch(ab, bb)}`;
+}
+
 export function resolveBeamColors(options: Appearance): [string, string, string] {
   if (options.beamPalette === "theme") {
     const c = options.accentColor;
-    return [c, `color-mix(in oklab, ${c} 72%, #ffffff)`, c];
+    return [c, mixHex(c, "#ffffff", 0.34), c];
   }
   if (options.beamPalette === "custom") {
     const c = options.beamColor;
-    return [c, `color-mix(in oklab, ${c} 72%, #ffffff)`, c];
+    return [c, mixHex(c, "#ffffff", 0.34), c];
   }
   const stops = BEAM_PALETTES[options.beamPalette];
   return [stops[0], stops[1], stops[2]];
@@ -34,11 +51,11 @@ export function resolveOrbColors(options: Appearance): [string, string, string] 
 export function resolveSidebarColors(options: Appearance): [string, string] {
   if (options.sidebarPalette === "theme") {
     const c = options.accentColor;
-    return [c, `color-mix(in oklab, ${c} 70%, #ffffff)`];
+    return [c, mixHex(c, "#ffffff", 0.32)];
   }
   if (options.sidebarPalette === "custom") {
     const c = options.sidebarColor;
-    return [c, `color-mix(in oklab, ${c} 70%, #ffffff)`];
+    return [c, mixHex(c, "#ffffff", 0.32)];
   }
   const stops = SIDEBAR_PALETTES[options.sidebarPalette];
   return [stops[0], stops[1]];

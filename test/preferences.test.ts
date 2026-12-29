@@ -35,6 +35,7 @@ import { ORB_STAGES, buildFormation } from "../src/ui/progress-orb.ts";
 import {
   createCompactionTracker,
   extractCompactionUpdates,
+  isCompactingInDom,
   isCompactingText,
 } from "../src/ui/compaction-state.ts";
 import {
@@ -215,21 +216,28 @@ describe("appearance settings", () => {
     expect(styles.get("--t3p-beam-c1")).toBe("#e11d48");
     expect(styles.get("--t3p-sidebar-c1")).toBe("#e11d48");
 
+    const beamTheme = resolveBeamColors(base);
+    expect(beamTheme[0]).toBe("#e11d48");
+    expect(beamTheme.every((stop) => /^#[0-9a-f]{6}$/i.test(stop))).toBe(true);
     expect(resolveBeamColors({ ...base, beamPalette: "aurora" })).toEqual([
       "#22d3ee",
       "#34d399",
       "#818cf8",
     ]);
-    expect(resolveBeamColors({ ...base, beamPalette: "custom", beamColor: "#ff6600" })[0]).toBe(
-      "#ff6600",
-    );
+    const beamCustom = resolveBeamColors({ ...base, beamPalette: "custom", beamColor: "#ff6600" });
+    expect(beamCustom[0]).toBe("#ff6600");
+    expect(beamCustom.every((stop) => /^#[0-9a-f]{6}$/i.test(stop))).toBe(true);
     expect(resolveSidebarColors({ ...base, sidebarPalette: "emerald" })).toEqual([
       "#10b981",
       "#34d399",
     ]);
-    expect(
-      resolveSidebarColors({ ...base, sidebarPalette: "custom", sidebarColor: "#14b8a6" })[0],
-    ).toBe("#14b8a6");
+    const sideCustom = resolveSidebarColors({
+      ...base,
+      sidebarPalette: "custom",
+      sidebarColor: "#14b8a6",
+    });
+    expect(sideCustom[0]).toBe("#14b8a6");
+    expect(sideCustom.every((stop) => /^#[0-9a-f]{6}$/i.test(stop))).toBe(true);
     expect(resolveBubbleColor({ ...base, bubblePalette: "warm" })).toBe("#d97706");
     expect(resolveBubbleColor({ ...base, bubblePalette: "custom", bubbleColor: "#7c3aed" })).toBe(
       "#7c3aed",
@@ -437,11 +445,94 @@ describe("sidebar enhancer helpers", () => {
     }
   });
 
-  it("tracks context compaction state across RPC turn-item updates and snapshots", () => {
+  it("tracks context compaction state without false-positives on completed rows or missing statuses", () => {
     expect(isCompactingText("Compacting context")).toBe(true);
     expect(isCompactingText("Compacting for 4s")).toBe(true);
-    expect(isCompactingText("正在压缩上下文")).toBe(true);
+    expect(isCompactingText("正在压缩…")).toBe(true);
+    expect(isCompactingText("正在缓存过期前压缩…")).toBe(true);
     expect(isCompactingText("Context compacted 120k → 34k tokens")).toBe(false);
+    expect(isCompactingText("Context compaction")).toBe(false);
+    expect(isCompactingText("Context compaction stopped")).toBe(false);
+    expect(isCompactingText("Context compaction failed")).toBe(false);
+    expect(isCompactingText("上下文压缩")).toBe(false);
+    expect(isCompactingText("上下文已压缩 120k → 34k token")).toBe(false);
+    expect(isCompactingText("上下文压缩已停止")).toBe(false);
+    expect(isCompactingText("无法压缩上下文。")).toBe(false);
+    expect(isCompactingText("已在缓存过期前自动压缩")).toBe(false);
+
+    const makeScope = (rows: {
+      compaction?: Array<{ label: string; shimmer?: boolean; svgs?: number }>;
+      working?: Array<{ text: string; shimmer?: boolean; hasSvg?: boolean }>;
+    }) =>
+      ({
+        querySelectorAll(sel: string) {
+          if (sel.includes("context-compaction")) {
+            return (rows.compaction ?? []).map((r) => ({
+              textContent: r.label,
+              querySelector: (s: string) => {
+                if (s === ".live-activity-focus") return r.shimmer ? {} : null;
+                if (s === '[role="separator"]')
+                  return {
+                    getAttribute: (a: string) => (a === "aria-label" ? r.label : null),
+                    querySelectorAll: () => Array.from({ length: r.svgs ?? 1 }),
+                  };
+                return null;
+              },
+            }));
+          }
+          if (sel.includes("working")) {
+            return (rows.working ?? []).map((r) => ({
+              textContent: r.text,
+              querySelector: (s: string) => {
+                if (s === ".live-activity-focus") return r.shimmer ? {} : null;
+                if (s === "svg") return r.hasSvg ? {} : null;
+                return null;
+              },
+            }));
+          }
+          return [];
+        },
+      }) as unknown as ParentNode;
+
+    // Completed compaction row with 2 SVGs (icon + arrow) and "120k → 34k" must NOT trigger compaction
+    expect(
+      isCompactingInDom(
+        makeScope({
+          compaction: [{ label: "Context compacted 120k → 34k tokens", shimmer: false, svgs: 2 }],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isCompactingInDom(
+        makeScope({
+          compaction: [{ label: "上下文已压缩 120k → 34k token", shimmer: false, svgs: 2 }],
+        }),
+      ),
+    ).toBe(false);
+    // Active shimmer row DOES trigger compaction
+    expect(
+      isCompactingInDom(
+        makeScope({
+          compaction: [{ label: "Compacting context", shimmer: true, svgs: 2 }],
+        }),
+      ),
+    ).toBe(true);
+    // Active working row with shimmer + svg (zh "已压缩 3s") DOES trigger compaction
+    expect(
+      isCompactingInDom(
+        makeScope({
+          working: [{ text: "已压缩 3s", shimmer: true, hasSvg: true }],
+        }),
+      ),
+    ).toBe(true);
+    // Worktree setup shimmer without svg must NOT trigger compaction
+    expect(
+      isCompactingInDom(
+        makeScope({
+          working: [{ text: "Setting up worktree…", shimmer: true, hasSvg: false }],
+        }),
+      ),
+    ).toBe(false);
 
     const parsed = extractCompactionUpdates([
       {
@@ -452,10 +543,18 @@ describe("sidebar enhancer helpers", () => {
             threadId: "t-bg",
             item: { id: "cmp-1", type: "compaction", status: "running" },
           },
+          {
+            kind: "turn-item.updated",
+            threadId: "t-nostatus",
+            item: { id: "cmp-2", type: "compaction" },
+          },
         ],
       },
     ]);
-    expect(parsed).toEqual([{ threadId: "t-bg", itemId: "cmp-1", running: true }]);
+    expect(parsed).toEqual([
+      { threadId: "t-bg", itemId: "cmp-1", running: true },
+      { threadId: "t-nostatus", itemId: "cmp-2", running: false },
+    ]);
 
     const host = fixture().make();
     let rpcHandler: ((raw: string, parsed: Record<string, unknown>[] | null) => void) | undefined;
@@ -490,7 +589,37 @@ describe("sidebar enhancer helpers", () => {
     expect(tracker.isThreadCompacting("local:t-1")).toBe(true);
     expect(notifications).toBe(1);
 
-    // Snapshot with completed compaction clears active state cleanly
+    // Terminal turn completion clears compaction cleanly even if item completed event was missed
+    rpcHandler?.("", [
+      {
+        _tag: "Chunk",
+        values: [
+          {
+            kind: "provider-turn.updated",
+            threadId: "t-1",
+            turn: { status: "completed" },
+          },
+        ],
+      },
+    ]);
+    expect(tracker.isThreadCompacting("t-1")).toBe(false);
+    expect(notifications).toBe(2);
+
+    // Re-enter running then verify snapshot with completed compaction clears active state cleanly
+    rpcHandler?.("", [
+      {
+        _tag: "Chunk",
+        values: [
+          {
+            kind: "turn-item.updated",
+            threadId: "t-1",
+            item: { id: "c-2", type: "compaction", status: "running" },
+          },
+        ],
+      },
+    ]);
+    expect(tracker.isThreadCompacting("t-1")).toBe(true);
+
     rpcHandler?.("", [
       {
         _tag: "Chunk",
@@ -499,14 +628,14 @@ describe("sidebar enhancer helpers", () => {
             kind: "snapshot",
             projection: {
               thread: { id: "t-1" },
-              turnItems: [{ id: "c-1", type: "compaction", status: "completed" }],
+              turnItems: [{ id: "c-2", type: "compaction", status: "completed" }],
             },
           },
         ],
       },
     ]);
     expect(tracker.isThreadCompacting("t-1")).toBe(false);
-    expect(notifications).toBe(2);
+    expect(notifications).toBe(4);
     tracker.dispose();
   });
 });

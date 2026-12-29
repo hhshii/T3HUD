@@ -48,9 +48,10 @@ const FOLDER_ITEM_SELECTOR = '[data-testid="sidebar-project-folder"]';
 const FOLDER_BUTTON_SELECTOR = "button[data-project-folder]";
 const MORE_BUTTON_SELECTOR = 'button[data-sidebar-row$=":more"]';
 const RUNNING_SELECTOR = ".lucide-circle-dashed,.lucide-circle-dot-dashed,[aria-busy='true']";
-const WAITING_SELECTOR = ".text-warning-foreground,.text-indigo-600";
-const ATTENTION_SELECTOR =
-  ".text-warning-foreground,.text-success-foreground,.text-error-foreground,.text-indigo-600";
+const WARNING_STATUS_SELECTOR =
+  '.text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])';
+const WAITING_SELECTOR = `${WARNING_STATUS_SELECTOR},.text-indigo-600`;
+const ATTENTION_SELECTOR = `${WARNING_STATUS_SELECTOR},.text-success-foreground,.text-error-foreground,.text-indigo-600`;
 const TITLE_PREFIX_RE = /^\(\d+\)\s+/;
 
 const LOCAL_MACHINE_LABELS = new Set([

@@ -110,14 +110,18 @@ export function installAppearance(host: PluginContext) {
     for (const [name, previous] of applied) {
       if (styles.has(name)) continue;
       if (name.startsWith("--")) {
-        if (root.style.getPropertyValue(name) === previous) root.style.removeProperty(name);
+        if (root.style.getPropertyValue(name).trim() === previous) root.style.removeProperty(name);
       } else if (root.getAttribute(name) === previous) root.removeAttribute(name);
       applied.delete(name);
     }
     for (const [name, value] of styles) {
-      if (applied.get(name) === value) continue;
-      if (name.startsWith("--")) root.style.setProperty(name, value);
-      else root.setAttribute(name, value);
+      if (name.startsWith("--")) {
+        if (applied.get(name) !== value || root.style.getPropertyValue(name).trim() !== value) {
+          root.style.setProperty(name, value);
+        }
+      } else if (applied.get(name) !== value || root.getAttribute(name) !== value) {
+        root.setAttribute(name, value);
+      }
       applied.set(name, value);
     }
     glow.setEnabled(options.enabled && options.glow);
