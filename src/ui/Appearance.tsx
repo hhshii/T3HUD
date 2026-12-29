@@ -5,6 +5,7 @@ import { installSettingsNavigation, openSettings } from "./settings-navigation.t
 import { Preferences } from "./Preferences.tsx";
 import { paneIds, panes, settingsMatch, type Pane } from "./settings-model.ts";
 import { safeCall } from "../core/rpc.ts";
+import { createLookLibrary, looksStorage } from "../core/saved-looks.ts";
 import { installComposerGlow, type GlowPreviewState } from "./composer-glow.ts";
 import { installSidebarEnhancer } from "./sidebar-enhancer.ts";
 import { installLayoutEnhancer } from "./layout-enhancer.ts";
@@ -76,12 +77,21 @@ export function installAppearance(host: PluginContext) {
   const preview = (duration: number, state?: GlowPreviewState) => glow.preview(duration, state);
   let setPaneTitle: ((label: string) => void) | undefined;
   const updateTitle = (label: string) => setPaneTitle?.(label);
+  const library = createLookLibrary(host.storage, schedulePage);
+  window.addEventListener(
+    "storage",
+    (event) => {
+      if (event.key === looksStorage || event.key === null) safeCall(library.refresh);
+    },
+    { signal },
+  );
 
   const renderPage = () => {
     if (settings) {
       render(
         <Preferences
           host={host}
+          library={library}
           t={t}
           initialPane={pane}
           routeSearch={search}
@@ -116,7 +126,7 @@ export function installAppearance(host: PluginContext) {
       settings = undefined;
     },
     signal,
-    (query) => settingsMatch(query, t, host.getOptions()),
+    (query) => settingsMatch(query, t, host.getOptions(), library.looks),
   );
   setPaneTitle(t(panes[pane]));
 

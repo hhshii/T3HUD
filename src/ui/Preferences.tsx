@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { defaults, preferences, importPreferences, LOCALE_OPTIONS } from "../core/preferences.ts";
 import type { PluginContext } from "../core/types.ts";
+import type { LookLibrary, LookList } from "../core/saved-looks.ts";
 import type { GlowPreviewState } from "./composer-glow.ts";
 import type { MessageKey } from "./i18n.ts";
 import { Control, Picker, Toggle, type Controls } from "./PreferenceControls.tsx";
@@ -21,6 +22,7 @@ import {
   matchesGeneral,
   matchesTokens,
   matchesPresets,
+  isGradientStop,
   visibleControls,
   parentControl,
   resetChanges,
@@ -33,6 +35,7 @@ import icon from "../../assets/icon.svg";
 
 type Props = {
   host: PluginContext;
+  library: LookLibrary;
   t: Translate;
   initialPane: Pane;
   routeSearch?: { query: string };
@@ -172,7 +175,10 @@ function SettingsGroup({
           const title = t(setting);
           const isCustom = options[setting] !== defaults[setting];
           return (
-            <div class="t3p-setting" key={setting}>
+            <div
+              class={isGradientStop(setting) ? "t3p-setting t3p-stop" : "t3p-setting"}
+              key={setting}
+            >
               <div
                 class="t3p-row"
                 data-stacked={stacked}
@@ -372,6 +378,7 @@ function TokenPreferences({
 
 export function Preferences({
   host,
+  library,
   t,
   initialPane,
   onPane,
@@ -383,7 +390,7 @@ export function Preferences({
   const [search, setSearch] = useState(routeSearch?.query ?? "");
   const [modified, setModified] = useState(false);
   const [notice, setNotice] = useState<{
-    action: "imported" | "settingsError" | "undo" | "redo";
+    action: "imported" | "settingsError" | "undo" | "redo" | "lookError";
     label?: MessageKey;
   }>();
   const [previewState, setPreviewState] = useState<GlowPreviewState | null>(null);
@@ -399,6 +406,7 @@ export function Preferences({
   const query = search.trim();
   const filtering = !!query || modified;
   const options = host.getOptions();
+  const looks = library.looks;
   const title = t(query ? "searchOptions" : modified ? "modified" : panes[pane]);
   useLayoutEffect(() => onTitle(title), [title, onTitle]);
 
@@ -420,11 +428,28 @@ export function Preferences({
     change: (patch, label, continuous) => record(label, () => host.setOptions(patch), continuous),
     end: history.end,
   };
+  function editLooks(label: MessageKey, next: LookList) {
+    try {
+      history.editLooks(label, library, looks, next);
+      if (label === "deleteLook" || (query && label === "renameLook")) {
+        body.current?.focus({ preventScroll: true });
+      }
+      setNotice(undefined);
+      return true;
+    } catch {
+      setNotice({ action: "lookError" });
+      return false;
+    }
+  }
   function travel(redo = false) {
-    const label = redo ? history.redo() : history.undo();
-    if (label) {
-      generation.current++;
-      setNotice({ action: redo ? "redo" : "undo", label });
+    try {
+      const label = redo ? history.redo() : history.undo();
+      if (label) {
+        generation.current++;
+        setNotice({ action: redo ? "redo" : "undo", label });
+      }
+    } catch {
+      setNotice({ action: "lookError" });
     }
   }
   function select(id: Pane) {
@@ -468,8 +493,11 @@ export function Preferences({
       else if (peeking) return;
       else if (command && key === "f") {
         menu.current?.hidePopover();
+        body.current?.querySelector<HTMLElement>(":popover-open")?.hidePopover();
         filter.current?.focus();
         filter.current?.select();
+      } else if (key === "escape" && body.current?.querySelector(":popover-open")) {
+        body.current.querySelector<HTMLElement>(":popover-open")?.hidePopover();
       } else if (key === "escape" && menu.current?.matches(":popover-open")) {
         menu.current.hidePopover();
       } else if (key === "escape" && target instanceof HTMLInputElement && target.type === "text") {
@@ -528,7 +556,9 @@ export function Preferences({
   }
 
   const showPresets =
-    !modified && (filtering || pane === "colors" || pane === "all") && matchesPresets(query, t);
+    !modified &&
+    (filtering || pane === "colors" || pane === "all") &&
+    matchesPresets(query, t, looks);
   const canPreview =
     (pane === "motion" || pane === "all" || !!query) &&
     !modified &&
@@ -745,7 +775,9 @@ export function Preferences({
               )}
             </div>
           )}
-          {showPresets && <Presets {...controls} />}
+          {showPresets && (
+            <Presets {...controls} query={query} looks={looks} editLooks={editLooks} />
+          )}
           {sections}
           {showTokens && <TokenPreferences host={host} t={t} record={record} modified={modified} />}
           {noResults && (
@@ -767,7 +799,11 @@ export function Preferences({
       </div>
       {notice && (
         <div class="t3p-notice" role="status">
-          <SettingsIcon name={notice.action === "settingsError" ? "error" : "check"} />
+          <SettingsIcon
+            name={
+              notice.action === "settingsError" || notice.action === "lookError" ? "error" : "check"
+            }
+          />
           {t(notice.action)}
           {notice.label && " · " + t(notice.label)}
         </div>

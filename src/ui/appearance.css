@@ -126,6 +126,9 @@
     var(--phase, 0px) 0 / var(--lap) 100% repeat-x;
   animation: t3p-composer-orbit var(--t3p-lap-duration, 3s) linear -0.2s infinite;
 }
+:root[data-t3p-reverse-beam] .t3p-beam > span::before {
+  animation-direction: reverse;
+}
 .t3p-composer-glow[data-running] .t3p-beam > span::before {
   will-change: transform;
 }

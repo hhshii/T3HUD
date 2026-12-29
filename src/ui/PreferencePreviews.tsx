@@ -13,8 +13,9 @@ import {
   type OrbCanvasHandle,
   type OrbStage,
 } from "./progress-orb.ts";
-import { presetNames, type Translate } from "./settings-model.ts";
-import { Picker, type Controls } from "./PreferenceControls.tsx";
+import { matchesPresets, presetNames, type Translate } from "./settings-model.ts";
+import { Picker } from "./PreferenceControls.tsx";
+import { SavedLooks, type SavedLookProps } from "./SavedLooks.tsx";
 import { SettingsIcon } from "./SettingsIcon.tsx";
 import type { MessageKey } from "./i18n.ts";
 
@@ -44,6 +45,7 @@ export function LayoutPreview({
         "--ink": o.accentColor,
         "--bubble": resolveBubbleColor(o),
         "--first": beam[0],
+        "--middle": beam[1],
         "--last": beam[2],
         "--row-gap":
           o.sidebarDensity === "ultra" ? "4px" : o.sidebarDensity === "compact" ? "6px" : "8px",
@@ -84,33 +86,36 @@ export function LayoutPreview({
   );
 }
 
-export function Presets({ options, t, change }: Controls) {
+export function Presets(props: SavedLookProps) {
+  const { options, t, change, query } = props;
   const selected = selectedPreset(options);
   return (
     <section class="t3p-presets" aria-label={t("presets")}>
-      <h2>{t("presets")}</h2>
-      <div class="t3p-preset-list" role="radiogroup" aria-label={t("presets")}>
-        {presetNames.map((name) => (
-          <label key={name}>
-            <input
-              type="radio"
-              aria-label={t(name)}
-              name="t3p-preset"
-              checked={selected === name}
-              disabled={!options.enabled}
-              value={name}
-              onChange={() => change(presetChanges(name), name)}
-            />
-            <LayoutPreview options={presets[name]} small />
-            <span class="t3p-preset-name">{t(name)}</span>
-            {selected === name && (
-              <span class="t3p-preset-check">
-                <SettingsIcon name="check" size={12} />
-              </span>
-            )}
-          </label>
-        ))}
-      </div>
+      <SavedLooks {...props} />
+      {matchesPresets(query, t) && (
+        <div class="t3p-preset-list" role="radiogroup" aria-label={t("presets")}>
+          {presetNames.map((name) => (
+            <label key={name}>
+              <input
+                type="radio"
+                aria-label={t(name)}
+                name="t3p-preset"
+                checked={selected === name}
+                disabled={!options.enabled}
+                value={name}
+                onChange={() => change(presetChanges(name), name)}
+              />
+              <LayoutPreview options={presets[name]} small />
+              <span class="t3p-preset-name">{t(name)}</span>
+              {selected === name && (
+                <span class="t3p-preset-check">
+                  <SettingsIcon name="check" size={12} />
+                </span>
+              )}
+            </label>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

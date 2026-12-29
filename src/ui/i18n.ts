@@ -308,6 +308,23 @@ const ENTRIES = {
   followT3:
     "Follow T3 ({locale})|跟随 T3 ({locale})|跟隨 T3 ({locale})|T3 に合わせる ({locale})|T3 설정 따름 ({locale})",
   enabled: "Appearance enhancements|外观增强|外觀增強|外観のカスタマイズ|화면 꾸미기",
+  saveLook: "Save as preset|存为方案|存為方案|プリセットに保存|프리셋으로 저장",
+  lookName: "Preset name|方案名称|方案名稱|プリセット名|프리셋 이름",
+  save: "Save|保存|儲存|保存|저장",
+  renameLook: "Rename preset|重命名方案|重新命名方案|名前を変更|프리셋 이름 변경",
+  updateLook:
+    "Update with current appearance|用当前外观更新|以目前外觀更新|現在の外観で更新|현재 모양으로 업데이트",
+  deleteLook: "Delete preset|删除方案|刪除方案|プリセットを削除|프리셋 삭제",
+  moreLookActions: "Manage {name}|管理「{name}」|管理「{name}」|「{name}」を管理|{name} 관리",
+  lookExists:
+    "A preset already has this name.|已有同名方案，请换个名称。|已有同名方案，請換個名稱。|同じ名前のプリセットがあります。|같은 이름의 프리셋이 있습니다.",
+  lookError:
+    "Couldn’t save presets. Try again.|方案保存失败，请重试。|方案儲存失敗，請再試一次。|プリセットを保存できませんでした。もう一度お試しください。|프리셋을 저장하지 못했습니다. 다시 시도하세요.",
+  gradient: "Gradient|三色渐变|三色漸層|グラデーション|그라데이션",
+  beamStartColor: "Start color|起始色|起始色|開始色|시작 색상",
+  beamMiddleColor: "Middle color|中间色|中間色|中間色|중간 색상",
+  beamEndColor: "End color|结束色|結束色|終了色|끝 색상",
+  beamReverse: "Reverse glow direction|反向流光|反向流光|光の向きを反転|발광 방향 반전",
   presets: "Presets|外观预设|外觀預設|プリセット|프리셋",
   soft: "Vivid|默认主题|預設主題|標準テーマ|기본 테마",
   compact: "Compact|紧凑高效|緊湊高效|コンパクト|컴팩트",

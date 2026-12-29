@@ -1,4 +1,5 @@
 import { optionKeys } from "../core/preferences.ts";
+import type { LookLibrary, LookList } from "../core/saved-looks.ts";
 import type { PluginHost } from "../core/types.ts";
 import type { MessageKey } from "./i18n.ts";
 
@@ -11,7 +12,10 @@ function snapshot(host: PluginHost) {
   };
 }
 type Snapshot = ReturnType<typeof snapshot>;
-type Entry = { label: MessageKey; values: Snapshot };
+type SettingsEntry = { label: MessageKey; values: Snapshot };
+type Entry =
+  | SettingsEntry
+  | { label: MessageKey; library: LookLibrary; before: LookList; after: LookList };
 
 function equal(a: Snapshot, b: Snapshot) {
   return (
@@ -27,28 +31,54 @@ function equal(a: Snapshot, b: Snapshot) {
 export function settingsHistory(host: PluginHost) {
   const past: Entry[] = [];
   const future: Entry[] = [];
-  let drag: Entry | undefined;
+  let drag: SettingsEntry | undefined;
+  function push(entry: Entry) {
+    past.push(entry);
+    if (past.length > 50) past.shift();
+    future.length = 0;
+  }
+  // A second window may have replaced the library. Keep unrelated settings
+  // edits undoable without replaying stale copies of another window's looks.
+  function latest(entries: Entry[]) {
+    let entry = entries.at(-1);
+    while (entry && "library" in entry && entry.library.looks !== entry.after) {
+      entries.pop();
+      entry = entries.at(-1);
+    }
+    return entry;
+  }
   function restore(from: Entry[], to: Entry[]) {
-    const entry = from.pop();
+    const entry = latest(from);
     if (!entry) return;
     drag = undefined;
-    to.push({ label: entry.label, values: snapshot(host) });
-    const { options, mode, stats, locale } = entry.values;
-    host.setOptions(options);
-    host.setHudMode(mode);
-    host.setShowTurnStats(stats);
-    host.setLocalePreference(locale);
+    if ("library" in entry) {
+      entry.library.replace(entry.after, entry.before);
+      to.push({ ...entry, before: entry.after, after: entry.before });
+    } else {
+      to.push({ label: entry.label, values: snapshot(host) });
+      const { options, mode, stats, locale } = entry.values;
+      host.setOptions(options);
+      host.setHudMode(mode);
+      host.setShowTurnStats(stats);
+      host.setLocalePreference(locale);
+    }
+    from.pop();
     return entry.label;
   }
   return {
     get undoLabel() {
-      return past.at(-1)?.label;
+      return latest(past)?.label;
     },
     get redoLabel() {
-      return future.at(-1)?.label;
+      return latest(future)?.label;
     },
     end() {
       drag = undefined;
+    },
+    editLooks(label: MessageKey, library: LookLibrary, before: LookList, after: LookList) {
+      library.replace(before, after);
+      drag = undefined;
+      push({ label, library, before, after });
     },
     record(label: MessageKey, action: () => void, continuous = false) {
       const before = snapshot(host);
@@ -62,11 +92,9 @@ export function settingsHistory(host: PluginHost) {
         }
       } else {
         const entry = { label, values: before };
-        past.push(entry);
-        if (past.length > 50) past.shift();
+        push(entry);
         drag = continuous ? entry : undefined;
       }
-      future.length = 0;
     },
     undo: () => restore(past, future),
     redo: () => restore(future, past),

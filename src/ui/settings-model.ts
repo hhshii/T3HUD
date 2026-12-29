@@ -1,12 +1,14 @@
 import {
   choices,
   defaults,
+  gradientStops,
   presets,
   ranges,
   type Appearance,
   type ColorKey,
   type PresetName,
 } from "../core/preferences.ts";
+import type { LookList, SavedLook } from "../core/saved-looks.ts";
 import type { TranslatorFn } from "../core/types.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
 
@@ -34,7 +36,12 @@ export const customColors = {
 } as const;
 export type Palette = keyof typeof customColors;
 
+export function isGradientStop(key: Setting) {
+  return gradientStops.some((stop) => stop === key);
+}
+
 export function colorChanges(color: ColorKey, value: string): Partial<Appearance> {
+  if (isGradientStop(color)) return { beamPalette: "gradient", [color]: value };
   const palette = (Object.keys(customColors) as Palette[]).find(
     (key) => customColors[key] === color,
   );
@@ -51,7 +58,17 @@ export const groups = [
   {
     pane: "motion",
     title: "modeModelInline",
-    keys: ["glow", "beamPalette", "beamColor", "beamSpeed", "intensity", "thickness", "halo"],
+    keys: [
+      "glow",
+      "beamPalette",
+      "beamColor",
+      ...gradientStops,
+      "beamSpeed",
+      "beamReverse",
+      "intensity",
+      "thickness",
+      "halo",
+    ],
   },
   { pane: "motion", title: "progressOrbTitle", keys: ["progressOrb", "orbPalette", "orbColor"] },
   { pane: "motion", title: "paneMotion", keys: ["animationFps"] },
@@ -128,6 +145,7 @@ function settingLabels(key: Setting, t: Translate) {
   const terms = labels(t, key);
   const custom = customColors[key as Palette];
   if (custom) terms.push(...labels(t, custom), "HEX");
+  if (key === "beamPalette") terms.push(...gradientStops.flatMap((stop) => labels(t, stop)));
   if (key === "accentColor") terms.push("HEX");
   if (key === "glow")
     terms.push(
@@ -180,7 +198,9 @@ export function visibleControls(
     if (key !== "accentColor" && key.endsWith("Color")) continue;
     const custom = customColors[key as Palette];
     const savedColor = custom && options[custom] !== defaults[custom];
-    if (modified && options[key] === defaults[key] && !savedColor) continue;
+    const savedGradient =
+      key === "beamPalette" && gradientStops.some((stop) => options[stop] !== defaults[stop]);
+    if (modified && options[key] === defaults[key] && !savedColor && !savedGradient) continue;
     if (!whole && !matchesQuery(query, ...context, ...settingLabels(key, t))) continue;
     visible.push(key);
     if (
@@ -190,16 +210,37 @@ export function visibleControls(
         (!whole && matchesQuery(query, ...labels(t, custom), "HEX")))
     )
       visible.push(custom);
+    if (
+      key === "beamPalette" &&
+      (options.beamPalette === "gradient" ||
+        (modified && savedGradient) ||
+        (!whole &&
+          matchesQuery(
+            query,
+            ...labels(t, "gradient"),
+            ...gradientStops.flatMap((stop) => labels(t, stop)),
+          )))
+    ) {
+      visible.push(...gradientStops);
+    }
   }
   if (visible.length && parent && !visible.includes(parent)) visible.unshift(parent);
   return visible;
 }
 
-export function matchesPresets(query: string, t: Translate) {
-  return matchesQuery(
-    query,
-    ...labels(t, "presets"),
-    ...presetNames.flatMap((name) => [...labels(t, name), presets[name].accentColor]),
+export function matchesSavedLook(query: string, t: Translate, look: SavedLook) {
+  return matchesQuery(query, ...labels(t, "presets"), ...labels(t, "saveLook"), look.name);
+}
+
+export function matchesPresets(query: string, t: Translate, looks: LookList = []) {
+  if (!query) return true;
+  return (
+    matchesQuery(
+      query,
+      ...labels(t, "presets"),
+      ...labels(t, "saveLook"),
+      ...presetNames.flatMap((name) => [...labels(t, name), presets[name].accentColor]),
+    ) || looks.some((look) => matchesSavedLook(query, t, look))
   );
 }
 
@@ -234,7 +275,12 @@ export function matchesGeneral(
   );
 }
 
-export function settingsMatch(query: string, t: Translate, options: Appearance) {
+export function settingsMatch(
+  query: string,
+  t: Translate,
+  options: Appearance,
+  looks: LookList = [],
+) {
   if (!query.trim()) return null;
   for (const group of groups) {
     const keys = visibleControls(group, options, t, query);
@@ -244,7 +290,7 @@ export function settingsMatch(query: string, t: Translate, options: Appearance) 
     }
   }
   if (matchesTokens(query, t)) return t("tokenStats");
-  if (matchesPresets(query, t)) return t("presets");
+  if (matchesPresets(query, t, looks)) return t("presets");
   for (const key of ["enabled", "language", "settingsImport", "settingsExport"] as const) {
     if (matchesGeneral(key, query, t)) return t(key);
   }

@@ -70,7 +70,7 @@ export const BUBBLE_PALETTES = {
 } as const;
 
 export const choices = {
-  beamPalette: ["theme", "aurora", "prism", "neon", "sunset", "ocean", "custom"],
+  beamPalette: ["theme", "aurora", "prism", "neon", "sunset", "ocean", "gradient", "custom"],
   orbPalette: ["theme", "aurora", "prism", "neon", "sunset", "ocean", "custom"],
   animationFps: ["auto", "60", "45", "30", "24", "15"],
   sidebar: ["off", "sweep", "inner", "outer", "border"],
@@ -104,9 +104,11 @@ export const ranges = {
   sidebarFontSize: { min: 11, max: 15, step: 1, unit: "px", native: true },
 } as const;
 
+export const gradientStops = ["beamStartColor", "beamMiddleColor", "beamEndColor"] as const;
 export const colorKeys = [
   "accentColor",
   "beamColor",
+  ...gradientStops,
   "orbColor",
   "sidebarColor",
   "bubbleColor",
@@ -120,6 +122,7 @@ export type Appearance = Selects &
   Record<ColorKey, string> & {
     enabled: boolean;
     glow: boolean;
+    beamReverse: boolean;
     progressOrb: boolean;
     focusRing: boolean;
     replyRule: boolean;
@@ -140,6 +143,9 @@ export const defaults: Appearance = {
   accentColor: "#6366f1",
   beamPalette: "theme",
   beamColor: "#0ea5e9",
+  beamStartColor: "#14b8a6",
+  beamMiddleColor: "#8b5cf6",
+  beamEndColor: "#f43f5e",
   orbPalette: "theme",
   orbColor: "#8b5cf6",
   sidebarPalette: "theme",
@@ -147,6 +153,7 @@ export const defaults: Appearance = {
   bubblePalette: "theme",
   bubbleColor: "#6366f1",
   glow: true,
+  beamReverse: false,
   progressOrb: true,
   animationFps: "auto",
   beamSpeed: 1,
@@ -334,7 +341,7 @@ function valid(name: keyof Appearance, value: unknown) {
   return value >= range.min && value <= range.max;
 }
 
-function parseAppearance(data: unknown, strict: boolean) {
+export function parseAppearance(data: unknown, strict: boolean) {
   if (!isPlainObject(data)) throw new Error("Invalid appearance settings");
   const patch: Partial<Appearance> = {};
   for (const name of optionKeys) {

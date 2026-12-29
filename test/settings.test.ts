@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import { createPluginHost } from "../src/core/plugin-host.ts";
+import { appearanceStyles, resolveBeamColors } from "../src/core/appearance.ts";
+import {
+  captureLook,
+  createLookLibrary,
+  lookNameTaken,
+  looksStorage,
+  matchesLook,
+} from "../src/core/saved-looks.ts";
 import {
   choices,
   defaults,
+  gradientStops,
   importPreferences,
   optionKeys,
   presetChanges,
@@ -38,6 +47,52 @@ describe("settings navigation", () => {
     expect(fields.sort()).toEqual(optionKeys.filter((key) => key !== "enabled").sort());
     for (let count = 1; count <= 10; count++)
       expect(choices.projectThreadLimit).toContain(String(count));
+  });
+
+  it("exposes all three gradient colors on selection, direct search and modified-only review", () => {
+    const options = { ...defaults, beamMiddleColor: "#aa00ff" };
+    const controls = ["glow", "beamPalette", ...gradientStops];
+    expect(visibleControls(composer, options, t, "")).not.toContain("beamMiddleColor");
+    expect(visibleControls(composer, options, t, "中间色")).toEqual(controls);
+    expect(visibleControls(composer, options, t, "", true)).toEqual(controls);
+    expect(visibleControls(composer, { ...options, beamPalette: "gradient" }, t, "")).toEqual(
+      expect.arrayContaining(controls),
+    );
+    expect(colorChanges("beamEndColor", "#ff0000")).toEqual({
+      beamPalette: "gradient",
+      beamEndColor: "#ff0000",
+    });
+  });
+
+  it("restores gradient stops and direction from JSON and still supports a single custom color", () => {
+    const host = createHost();
+    const gradient = {
+      beamPalette: "gradient",
+      beamReverse: true,
+      beamStartColor: "#FFAA33",
+      beamMiddleColor: "#11c48e",
+      beamEndColor: "#5588ef",
+    };
+    importPreferences(host, JSON.stringify({ t3hud: 2, preferences: gradient }));
+    const options = host.getOptions();
+    const styles = appearanceStyles(options);
+    expect(resolveBeamColors(options)).toEqual(["#ffaa33", "#11c48e", "#5588ef"]);
+    expect(styles.has("data-t3p-reverse-beam")).toBe(true);
+    expect(appearanceStyles({ ...options, glow: false }).has("data-t3p-reverse-beam")).toBe(false);
+    expect(() =>
+      importPreferences(
+        host,
+        JSON.stringify({ t3hud: 2, preferences: { beamReverse: false, beamStartColor: "bad" } }),
+      ),
+    ).toThrow();
+    expect(host.getOptions()).toBe(options);
+    host.setOptions(resetChanges(composer));
+    importPreferences(
+      host,
+      JSON.stringify({ t3hud: 1, preferences: { beamPalette: "custom", beamColor: "#ff3344" } }),
+    );
+    expect(resolveBeamColors(host.getOptions())[0]).toBe("#ff3344");
+    expect(appearanceStyles(host.getOptions()).has("data-t3p-reverse-beam")).toBe(false);
   });
 
   it("finds a disabled glow's controls in the active language, Chinese and English", () => {
@@ -97,6 +152,99 @@ describe("settings navigation", () => {
     }
     host.setOptions({ accentColor: "#123456" });
     expect(selectedPreset(host.getOptions())).toBeUndefined();
+  });
+});
+
+describe("saved appearance presets", () => {
+  const setup = () => {
+    const data = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        data.set(key, value);
+      },
+    };
+    const open = () => createLookLibrary(storage, () => {});
+    return { open, data, storage };
+  };
+  it("loads named looks and preserves unrelated preferences when switching", () => {
+    const { open } = setup();
+    const host = createHost();
+    const library = open();
+    const look = captureLook("  Warm  ", {
+      ...presets.reading,
+      beamPalette: "gradient",
+      beamReverse: true,
+    });
+    library.replace(library.looks, [look]);
+    const saved = open().looks;
+    expect(saved[0].name).toBe("Warm");
+    expect(lookNameTaken(saved, " ＷＡＲＭ ")).toBe(true);
+    expect(lookNameTaken(saved, "Warm", saved[0])).toBe(false);
+    const t = host.createTranslator(MESSAGES);
+    expect(settingsMatch("方案 warm", t, defaults, saved)).toBe(t("presets"));
+    host.setOptions({ sidebarFilter: false, projectThreadLimit: "9", expandThinking: true });
+    host.setHudMode("model-inline");
+    host.setLocalePreference("fr");
+    host.setOptions(saved[0].values);
+    expect(host.getOptions()).toMatchObject({
+      bubbleWidth: 88,
+      beamReverse: true,
+      beamPalette: "gradient",
+      sidebarFilter: false,
+      projectThreadLimit: "9",
+      expandThinking: true,
+    });
+    expect(matchesLook(look, host.getOptions())).toBe(true);
+    expect(host.getHudMode()).toBe("model-inline");
+    expect(host.getLocalePreference()).toBe("fr");
+  });
+
+  it("undoes updates and deletions in order without overwriting a concurrent edit", () => {
+    const { open } = setup();
+    const library = open();
+    const host = createHost();
+    const history = settingsHistory(host);
+    const look = captureLook("Night", presets.neon);
+    history.record("glow", () => host.setOptions({ glow: false }));
+    history.editLooks("saveLook", library, library.looks, [look]);
+    history.editLooks("renameLook", library, library.looks, [{ ...look, name: "Evening" }]);
+    history.editLooks("deleteLook", library, library.looks, []);
+    history.undo();
+    expect(open().looks[0].name).toBe("Evening");
+    history.undo();
+    expect(open().looks).toEqual([look]);
+    history.redo();
+    expect(open().looks[0].name).toBe("Evening");
+    const second = open();
+    second.replace(second.looks, [look]);
+    expect(() => history.undo()).toThrow();
+    expect(open().looks).toEqual([look]);
+    expect(history.undo()).toBe("glow");
+    expect(host.getOptions().glow).toBe(true);
+  });
+
+  it("skips malformed saved looks and preserves history when a write fails", () => {
+    const { data, open, storage } = setup();
+    const look = captureLook("Paper", presets.reading);
+    data.set(
+      looksStorage,
+      JSON.stringify([null, { name: "x", values: { beamColor: "invalid" } }, look, look]),
+    );
+    const library = open();
+    expect(library.looks).toEqual([look]);
+    const history = settingsHistory(createHost());
+    history.editLooks("deleteLook", library, library.looks, []);
+    const write = storage.setItem;
+    storage.setItem = () => {
+      throw new Error("quota");
+    };
+    expect(() => history.undo()).toThrow();
+    expect(history.undoLabel).toBe("deleteLook");
+    expect(library.looks).toEqual([]);
+    storage.setItem = write;
+    history.undo();
+    expect(open().looks).toEqual([look]);
   });
 });
 

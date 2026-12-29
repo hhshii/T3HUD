@@ -31,6 +31,9 @@ function mixHex(hexA: string, hexB: string, ratioB: number): string {
 }
 
 export function resolveBeamColors(options: Appearance): [string, string, string] {
+  if (options.beamPalette === "gradient") {
+    return [options.beamStartColor, options.beamMiddleColor, options.beamEndColor];
+  }
   if (options.beamPalette === "theme") {
     const c = options.accentColor;
     return [c, mixHex(c, "#ffffff", 0.34), c];
@@ -108,6 +111,7 @@ export function appearanceStyles(options: Appearance) {
   }
 
   if (options.glow) {
+    if (options.beamReverse) styles.set("data-t3p-reverse-beam", "");
     styles.set("--t3p-lap-duration", `${3 / options.beamSpeed}s`);
     styles.set("data-t3p-lap-duration", "");
     styles.set("--t3p-beam-intensity", String(options.intensity));

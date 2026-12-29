@@ -1,5 +1,6 @@
 // Consistent line weight and optical size with the native T3 settings sidebar.
 const paths = {
+  plus: "M5 12h14M12 5v14",
   all: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   colors:
     "M12 3a9 9 0 1 0 0 18h1a2.2 2.2 0 0 0 1.8-3.5 2.1 2.1 0 0 1 1.7-3.4H18c2 0 3-1.2 3-3.1 0-4.4-4-8-9-8ZM7 12h.1M10 8h.1M15 8.5h.1M8.5 16h.1",

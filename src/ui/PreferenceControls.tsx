@@ -7,6 +7,7 @@ import {
   BUBBLE_PALETTES,
   choices,
   colorKeys,
+  gradientStops,
   ranges,
   type Appearance,
   type ColorKey,
@@ -15,6 +16,7 @@ import {
   choiceLabel,
   colorChanges,
   customColors,
+  isGradientStop,
   rangeValue,
   readColorInput,
   readRangeInput,
@@ -219,24 +221,26 @@ function ColorControl({
   const id = "t3p-" + setting;
   return (
     <div class="t3p-color-control">
-      <div class="t3p-swatches" role="radiogroup" aria-label={t(setting)}>
-        {ACCENT_SWATCHES.map((hex) => (
-          <label key={hex} class="t3p-swatch" title={hex.toUpperCase()}>
-            <input
-              type="radio"
-              name={id}
-              aria-label={hex}
-              value={hex}
-              checked={current === hex}
-              disabled={disabled}
-              onChange={() => change(colorChanges(setting, hex), setting)}
-            />
-            <span style={{ background: hex }}>
-              {current === hex && <SettingsIcon name="check" size={14} />}
-            </span>
-          </label>
-        ))}
-      </div>
+      {!isGradientStop(setting) && (
+        <div class="t3p-swatches" role="radiogroup" aria-label={t(setting)}>
+          {ACCENT_SWATCHES.map((hex) => (
+            <label key={hex} class="t3p-swatch" title={hex.toUpperCase()}>
+              <input
+                type="radio"
+                name={id}
+                aria-label={hex}
+                value={hex}
+                checked={current === hex}
+                disabled={disabled}
+                onChange={() => change(colorChanges(setting, hex), setting)}
+              />
+              <span style={{ background: hex }}>
+                {current === hex && <SettingsIcon name="check" size={14} />}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       <div class="t3p-color-picker">
         <input
           type="color"
@@ -268,6 +272,8 @@ function ColorControl({
 }
 
 function paletteFill(key: Palette, item: string, options: Appearance) {
+  if (item === "gradient")
+    return "linear-gradient(120deg, " + gradientStops.map((stop) => options[stop]).join(", ") + ")";
   if (item === "theme") return options.accentColor;
   if (item === "custom") return options[customColors[key]];
   if (key === "bubblePalette")
