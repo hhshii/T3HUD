@@ -31,6 +31,7 @@
   border-radius: inherit;
   pointer-events: none;
   container-type: size;
+  contain: strict;
   opacity: 0;
   transition: opacity 560ms var(--t3p-ease-out);
 }
@@ -56,11 +57,15 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  contain: strict;
 }
 .t3p-beam-halo {
   --beam-width: calc(var(--t3p-beam-width, 2px) + 3.5px);
-  filter: blur(7px);
+  filter: blur(5px);
   opacity: var(--t3p-halo, 0.55);
+}
+:root[data-t3p-no-halo] .t3p-beam-halo {
+  display: none;
 }
 .t3p-beam {
   /* The four strips meet on the diagonals, about 5px in from each rounded corner. */
@@ -121,9 +126,16 @@
     var(--phase, 0px) 0 / var(--lap) 100% repeat-x;
   animation: t3p-composer-orbit var(--t3p-lap-duration, 3s) linear -0.2s infinite;
 }
+.t3p-composer-glow[data-running] .t3p-beam > span::before {
+  will-change: transform;
+}
+.t3p-composer-glow[data-offscreen] .t3p-beam > span::before,
+:root[data-t3p-paused] .t3p-beam > span::before {
+  animation-play-state: paused !important;
+}
 @keyframes t3p-composer-orbit {
   to {
-    transform: translateX(var(--lap));
+    transform: translate3d(var(--lap), 0, 0);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -382,12 +394,12 @@
 }
 :root[data-t3p-sidebar-folders="enhanced"]
   [data-app-sidebar]
-  [data-thread-item]:has([data-testid="sidebar-row-folder"]) {
+  [data-thread-item][data-t3p-in-folder] {
   position: relative;
 }
 :root[data-t3p-sidebar-folders="enhanced"]
   [data-app-sidebar]
-  [data-thread-item]:has([data-testid="sidebar-row-folder"])::before {
+  [data-thread-item][data-t3p-in-folder]::before {
   content: "";
   position: absolute;
   inset-inline-start: 15px;
@@ -404,7 +416,7 @@
 }
 :root[data-t3p-sidebar-folders="card"]
   [data-app-sidebar]
-  [data-thread-item]:has([data-testid="sidebar-row-folder"])::before {
+  [data-thread-item][data-t3p-in-folder]::before {
   content: "";
   position: absolute;
   inset-inline-start: 14px;
@@ -483,11 +495,10 @@
   justify-content: space-between;
   gap: 3px;
   padding: 5px 4px 6px;
-  background: color-mix(in oklab, var(--sidebar, var(--background)) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--sidebar, var(--background));
   border-bottom: 1px solid
     color-mix(in oklab, var(--sidebar-border, var(--border)) 48%, transparent);
+  contain: layout style paint;
 }
 .t3p-sidebar-pills {
   display: flex;
@@ -582,43 +593,28 @@
 }
 
 /* ----------------------------------------------------------------------------
- * 7. Sidebar Running Thread Animations (Independent Color + Approval Amber)
+ * 7. Sidebar Running Thread Animations (100% GPU-Composited, Zero :has())
  * ---------------------------------------------------------------------------- */
 
-:root[data-t3p-sidebar]
-  [data-thread-item]
-  [data-sidebar-row]:has(
-    .lucide-circle-dashed,
-    .lucide-circle-dot-dashed,
-    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
-  ),
-:root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row],
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-state] [data-sidebar-row],
 .t3p-preview-row[data-running] {
   --t3p-state-c1: var(--t3p-sidebar-c1);
   --t3p-state-c2: var(--t3p-sidebar-c2);
   position: relative;
 }
-:root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row] {
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-state="compacting"] [data-sidebar-row] {
   --t3p-state-c1: #a855f7;
   --t3p-state-c2: #e879f9;
 }
-:root[data-t3p-sidebar]
-  [data-thread-item]
-  [data-sidebar-row]:has(
-    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
-  ),
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-state="waiting"] [data-sidebar-row],
 .t3p-preview-row[data-waiting] {
   --t3p-state-c1: #f59e0b;
   --t3p-state-c2: #fde68a;
 }
-:root[data-t3p-sidebar]
-  [data-thread-item]
-  [data-sidebar-row]:has(
-    .lucide-circle-dashed,
-    .lucide-circle-dot-dashed,
-    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
-  )::after,
-:root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row]::after,
+:root[data-t3p-sidebar="sweep"] [data-thread-item][data-t3p-state] [data-sidebar-row] {
+  overflow: clip;
+}
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-state] [data-sidebar-row]::after,
 .t3p-preview-row[data-running]::after {
   content: "";
   position: absolute;
@@ -630,85 +626,73 @@
   box-shadow: var(--t3p-row-shadow, none);
 }
 
-:root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row],
-.t3p-preview-row[data-style="sweep"] {
-  --t3p-row-effect: linear-gradient(
-      90deg,
-      transparent,
-      var(--t3p-state-c1),
-      var(--t3p-state-c2),
-      var(--t3p-state-c1),
-      transparent
-    )
-    bottom center / 58% 2px no-repeat;
+/* Compositor-only transform sweep (zero repaint per frame). */
+:root[data-t3p-sidebar="sweep"] [data-thread-item][data-t3p-state] [data-sidebar-row]::after,
+.t3p-preview-row[data-running][data-style="sweep"]::after {
+  inset: auto 0 0 0;
+  width: 56%;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--t3p-state-c1),
+    var(--t3p-state-c2),
+    var(--t3p-state-c1),
+    transparent
+  );
+  will-change: transform;
 }
-:root[data-t3p-sidebar="inner"] [data-thread-item] [data-sidebar-row],
+:root[data-t3p-sidebar="inner"] [data-thread-item][data-t3p-state] [data-sidebar-row],
 .t3p-preview-row[data-style="inner"] {
   --t3p-row-shadow: inset 0 0 11px color-mix(in oklab, var(--t3p-state-c1) 42%, transparent);
 }
-:root[data-t3p-sidebar="outer"] [data-thread-item] [data-sidebar-row],
+:root[data-t3p-sidebar="outer"] [data-thread-item][data-t3p-state] [data-sidebar-row],
 .t3p-preview-row[data-style="outer"] {
   --t3p-row-shadow:
     0 0 0 1px color-mix(in oklab, var(--t3p-state-c1) 70%, transparent),
     0 0 9px color-mix(in oklab, var(--t3p-state-c1) 38%, transparent);
 }
-:root[data-t3p-sidebar="border"]
-  [data-thread-item]
-  [data-sidebar-row]:has(
-    .lucide-circle-dashed,
-    .lucide-circle-dot-dashed,
-    .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
-  )::after,
-:root[data-t3p-sidebar="border"] [data-thread-item][data-t3p-compacting] [data-sidebar-row]::after,
+:root[data-t3p-sidebar="border"] [data-thread-item][data-t3p-state] [data-sidebar-row]::after,
 .t3p-preview-row[data-running][data-style="border"]::after {
   inset: 0;
   padding: 1.5px;
   background: linear-gradient(
-      90deg,
-      color-mix(in oklab, var(--t3p-state-c1) 25%, transparent),
-      var(--t3p-state-c1) 30%,
-      var(--t3p-state-c2) 50%,
-      var(--t3p-state-c1) 70%,
-      color-mix(in oklab, var(--t3p-state-c1) 25%, transparent)
-    )
-    0 0 / 220% 100%;
+    115deg,
+    var(--t3p-state-c1),
+    var(--t3p-state-c2) 50%,
+    var(--t3p-state-c1)
+  );
   mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   mask-composite: exclude;
+  will-change: opacity;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-t3p-sidebar="sweep"] [data-thread-item] [data-sidebar-row]::after,
+  :root[data-t3p-sidebar="sweep"] [data-thread-item][data-t3p-state] [data-sidebar-row]::after,
   .t3p-preview-row[data-running][data-style="sweep"]::after {
-    animation: t3p-sweep 2.4s linear infinite;
+    animation: t3p-sweep 2.2s linear infinite;
   }
-  :root:is([data-t3p-sidebar="inner"], [data-t3p-sidebar="outer"])
-    [data-thread-item]
+  :root:is([data-t3p-sidebar="inner"], [data-t3p-sidebar="outer"], [data-t3p-sidebar="border"])
+    [data-thread-item][data-t3p-state]
     [data-sidebar-row]::after,
-  .t3p-preview-row[data-running]:is([data-style="inner"], [data-style="outer"])::after {
+  .t3p-preview-row[data-running]:is(
+      [data-style="inner"],
+      [data-style="outer"],
+      [data-style="border"]
+    )::after {
+    will-change: opacity;
     animation: t3p-soft-pulse 1.5s ease-in-out infinite alternate;
-  }
-  :root[data-t3p-sidebar="border"]
-    [data-thread-item]
-    [data-sidebar-row]:has(
-      .lucide-circle-dashed,
-      .lucide-circle-dot-dashed,
-      .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])
-    )::after,
-  :root[data-t3p-sidebar="border"]
-    [data-thread-item][data-t3p-compacting]
-    [data-sidebar-row]::after,
-  .t3p-preview-row[data-running][data-style="border"]::after {
-    animation: t3p-border-flow 2.2s linear infinite;
   }
 }
 @keyframes t3p-sweep {
   from {
-    background-position: -120% bottom;
+    transform: translate3d(-115%, 0, 0);
   }
   to {
-    background-position: 220% bottom;
+    transform: translate3d(285%, 0, 0);
   }
 }
 @keyframes t3p-soft-pulse {
@@ -716,24 +700,23 @@
     opacity: 0.36;
   }
   to {
-    opacity: 0.92;
+    opacity: 0.96;
   }
 }
-@keyframes t3p-border-flow {
-  from {
-    background-position: 0% 50%;
-  }
-  to {
-    background-position: 220% 50%;
-  }
+
+/* Pause all decorative CSS animations when document is hidden. */
+:root[data-t3p-paused] [data-thread-item][data-t3p-state] [data-sidebar-row]::after,
+:root[data-t3p-paused] .t3p-preview-row::after,
+:root[data-t3p-paused] .t3p-orb-dots > span[data-pulse] {
+  animation-play-state: paused !important;
 }
 
 /* Animation FPS cap stepping for GPU / battery savings */
 :root[data-t3p-fps] .t3p-beam > span::before {
   animation-timing-function: steps(var(--t3p-fps-steps, 90), end);
 }
-:root[data-t3p-fps="15"] [data-thread-item] [data-sidebar-row]::after,
-:root[data-t3p-fps="24"] [data-thread-item] [data-sidebar-row]::after {
+:root[data-t3p-fps="15"] [data-thread-item][data-t3p-state] [data-sidebar-row]::after,
+:root[data-t3p-fps="24"] [data-thread-item][data-t3p-state] [data-sidebar-row]::after {
   animation-timing-function: steps(36, end);
 }
 
@@ -771,7 +754,7 @@
 }
 :root[data-t3p-project-colors]
   [data-app-sidebar]
-  [data-thread-item][data-t3p-proj]:has([data-testid="sidebar-row-folder"])::before {
+  [data-thread-item][data-t3p-proj][data-t3p-in-folder]::before {
   background: linear-gradient(
     180deg,
     color-mix(in oklab, var(--t3p-proj-c1) 52%, transparent),
@@ -814,6 +797,7 @@
   width: 100%;
   padding: 10px 12px;
   border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  contain: layout style paint;
 }
 .t3p-orb-card {
   display: flex;

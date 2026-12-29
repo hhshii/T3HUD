@@ -8,6 +8,7 @@ import { installSidebarEnhancer } from "./sidebar-enhancer.ts";
 import { installLayoutEnhancer } from "./layout-enhancer.ts";
 import { installProgressOrb } from "./progress-orb.ts";
 import { createCompactionTracker } from "./compaction-state.ts";
+import { createDomObserverHub } from "./dom-observer.ts";
 import { appearanceStyles, resolveAnimationFps, resolveOrbColors } from "../core/appearance.ts";
 import "./appearance.css";
 import "./settings.css";
@@ -17,8 +18,9 @@ export function installAppearance(host: PluginContext) {
   const { signal } = controller;
   const root = document.documentElement;
   const t = host.createTranslator(MESSAGES);
+  const domHub = createDomObserverHub();
   const compaction = createCompactionTracker(host);
-  const glow = installComposerGlow(compaction);
+  const glow = installComposerGlow(compaction, domHub);
   const sidebar = installSidebarEnhancer(
     () => ({
       all: t("filterAll"),
@@ -34,8 +36,9 @@ export function installAppearance(host: PluginContext) {
       folderShowLess: t("folderShowLess"),
     }),
     compaction,
+    domHub,
   );
-  const layout = installLayoutEnhancer();
+  const layout = installLayoutEnhancer(domHub);
   const orb = installProgressOrb(
     () => ({
       title: t("progressOrbTitle"),
@@ -52,7 +55,13 @@ export function installAppearance(host: PluginContext) {
       steps: (completed, total) => t("orbSteps", { completed, total }),
     }),
     compaction,
+    domHub,
   );
+
+  // Pause all CSS decorative animations whenever the document is hidden/minimized.
+  const syncPaused = () => root.toggleAttribute("data-t3p-paused", document.hidden);
+  document.addEventListener("visibilitychange", syncPaused, { signal });
+  syncPaused();
 
   let settings: HTMLElement | undefined;
 
@@ -146,6 +155,8 @@ export function installAppearance(host: PluginContext) {
     layout.dispose();
     orb.dispose();
     compaction.dispose();
+    domHub.dispose();
+    root.removeAttribute("data-t3p-paused");
     for (const name of applied.keys()) {
       if (name.startsWith("--")) root.style.removeProperty(name);
       else root.removeAttribute(name);

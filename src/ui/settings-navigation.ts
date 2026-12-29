@@ -157,6 +157,26 @@ export function installSettingsNavigation(
     }
   }
 
+  let observing = false;
+
+  function isOnSettingsRoute() {
+    const path =
+      router()?.state.location.pathname ??
+      (location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname);
+    return path.startsWith("/settings") || !!document.querySelector(navSelector);
+  }
+
+  function syncObserverState() {
+    const shouldObserve = isOnSettingsRoute() || Boolean(item?.isConnected || page.parentElement);
+    if (shouldObserve && !observing && document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+      observing = true;
+    } else if (!shouldObserve && observing) {
+      observer.disconnect();
+      observing = false;
+    }
+  }
+
   function sync() {
     frame = 0;
     const app = router();
@@ -186,6 +206,7 @@ export function installSettingsNavigation(
     }
     if (!active || !content || !header) {
       close();
+      syncObserverState();
       return;
     }
     if (template?.getAttribute("aria-current") === "page") {
@@ -203,6 +224,7 @@ export function installSettingsNavigation(
       show(page);
       button?.scrollIntoView({ block: "nearest" });
     }
+    syncObserverState();
   }
   function schedule() {
     frame ||= requestAnimationFrame(sync);
@@ -210,24 +232,35 @@ export function installSettingsNavigation(
   const observer = new MutationObserver((records) => {
     if ((item && !item.isConnected) || (page.parentElement && !page.isConnected)) return schedule();
     if (item) return;
-    const path =
-      router()?.state.location.pathname ??
-      (location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname);
-    if (!path.startsWith("/settings")) return;
-    for (const { target, addedNodes } of records) {
+    if (!isOnSettingsRoute()) {
+      syncObserverState();
+      return;
+    }
+    for (let i = 0; i < records.length; i++) {
+      const { target, addedNodes } = records[i];
       if (target instanceof Element && target.closest(navSelector)) return schedule();
-      for (const node of addedNodes) {
+      for (let j = 0; j < addedNodes.length; j++) {
+        const node = addedNodes[j];
         if (node instanceof Element && (node.matches(navSelector) || node.querySelector(section)))
           return schedule();
       }
     }
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  // Keep settings navigation reactive when opened via clicks or history transitions without
+  // observing document.body during normal chat streaming.
+  document.addEventListener(
+    "click",
+    () => {
+      if (!observing) schedule();
+    },
+    { signal, capture: true, passive: true },
+  );
   window.addEventListener("hashchange", schedule, { signal });
   window.addEventListener("popstate", schedule, { signal });
   signal.addEventListener("abort", () => {
     unsubscribe?.();
     observer.disconnect();
+    observing = false;
     cancelAnimationFrame(frame);
     item?.remove();
     result.remove();

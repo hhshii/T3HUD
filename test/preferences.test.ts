@@ -289,6 +289,8 @@ describe("appearance settings", () => {
     expect(styles.get("--t3p-lap-duration")).toBe("12s");
     expect(styles.get("--t3p-beam-intensity")).toBe("0.2");
     expect(styles.get("--t3p-halo")).toBe("0");
+    expect(styles.has("data-t3p-no-halo")).toBe(true);
+    expect(appearanceStyles({ ...defaults, halo: 55 }).has("data-t3p-no-halo")).toBe(false);
     expect(styles.get("--t3p-beam-width")).toBe("1.5px");
     expect(styles.get("--t3p-sidebar-font-size")).toBe("13px");
     expect(styles.has("data-t3p-hide-voice")).toBe(true);

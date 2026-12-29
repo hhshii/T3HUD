@@ -1,14 +1,11 @@
 import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
+import type { DomObserverHub } from "./dom-observer.ts";
 
 const surface = '[data-chat-composer-main-surface="true"]';
 const form = '[data-chat-composer-form="true"]';
 const sidePane = "[data-side-chat-pane]";
-const row = "[data-thread-item]";
 const timeline = "[data-thread-find-key]";
 const indicator = "[data-thread-now-line]";
-const compactionRow =
-  '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]';
-const relevant = [surface, form, sidePane, row, timeline, indicator, compactionRow].join(",");
 
 // T3 replaces Stop with Queue or Steer while a follow-up is being typed.
 // Only native action labels are checked, never the editor's contents.
@@ -72,17 +69,21 @@ const workingIcon = ".lucide-circle-dashed,.lucide-circle-dot-dashed";
 const waitingIconSelector =
   '.text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])';
 
+function findScopedTimeline(scope: Element | null, pane: Element | null): HTMLElement | undefined {
+  if (!scope) return undefined;
+  const views = scope.querySelectorAll<HTMLElement>(timeline);
+  for (let i = 0; i < views.length; i++) {
+    if (views[i].closest(sidePane) === pane) return views[i];
+  }
+  return undefined;
+}
+
 function isWaiting(target: Element) {
   const container = target.closest(form) ?? target;
   if (container.querySelector("[data-pending-user-input-options]")) return true;
   const pane = target.closest(sidePane);
   const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
-  const view = scope
-    ? Array.from(scope.querySelectorAll<HTMLElement>(timeline)).find(
-        (el) => el.closest(sidePane) === pane,
-      )
-    : undefined;
-  const key = view?.dataset.threadFindKey;
+  const key = findScopedTimeline(scope, pane)?.dataset.threadFindKey;
   if (!key) return false;
   const item = document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]');
   return !!item?.querySelector(waitingIconSelector);
@@ -102,15 +103,13 @@ function running(target: Element) {
   const pane = target.closest(sidePane);
   const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
   if (!scope) return false;
-  for (const line of scope.querySelectorAll(indicator)) {
-    if (line.closest(sidePane) === pane && line.querySelector(workingIcon)) return true;
+  const lines = scope.querySelectorAll(indicator);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].closest(sidePane) === pane && lines[i].querySelector(workingIcon)) return true;
   }
   // A background task can outlive the stop button. Use the matching visible
   // sidebar icon, keeping environment and pane identifiers together.
-  const view = Array.from(scope.querySelectorAll<HTMLElement>(timeline)).find(
-    (el) => el.closest(sidePane) === pane,
-  );
-  const key = view?.dataset.threadFindKey;
+  const key = findScopedTimeline(scope, pane)?.dataset.threadFindKey;
   if (!key) return false;
   const item = document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]');
   return !!item?.querySelector(workingIcon);
@@ -138,31 +137,80 @@ function isCompactingTarget(target: Element, compaction?: CompactionTracker) {
   return isCompactingInDom(scope);
 }
 
-export function installComposerGlow(compaction?: CompactionTracker) {
+interface MountedGlow {
+  el: HTMLElement;
+  active: boolean;
+  waiting: boolean;
+  compacting: boolean;
+}
+
+export function installComposerGlow(compaction?: CompactionTracker, domHub?: DomObserverHub) {
   let frame = 0;
   let enabled = false;
   let previewTimer = 0;
   let previewActive = false;
-  const mounted = new Map<Element, HTMLElement>();
+  let unsubDom: (() => void) | null = null;
+  const mounted = new Map<Element, MountedGlow>();
+
+  // Pause offscreen composer beams (e.g. when Settings covers the workspace) to burn 0% GPU.
+  const visibilityObserver =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (entry.target instanceof HTMLElement) {
+              entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting);
+            }
+          }
+        })
+      : null;
+
+  function unmount(target: Element, rec: MountedGlow) {
+    visibilityObserver?.unobserve(rec.el);
+    rec.el.remove();
+    mounted.delete(target);
+  }
+
   function paint(target: Element, active: boolean, waiting: boolean, compacting: boolean) {
-    const current = mounted.get(target);
+    const rec = mounted.get(target);
+    const showCompacting = !waiting && compacting;
     if (active) {
-      const glow = current ?? createBeam();
-      if (!current) mounted.set(target, glow);
+      if (
+        rec &&
+        rec.el.parentElement === target &&
+        rec.active &&
+        rec.waiting === waiting &&
+        rec.compacting === showCompacting
+      ) {
+        return;
+      }
+      const glow = rec?.el ?? createBeam();
+      if (!rec) {
+        mounted.set(target, { el: glow, active: true, waiting, compacting: showCompacting });
+        visibilityObserver?.observe(glow);
+      } else {
+        rec.active = true;
+        rec.waiting = waiting;
+        rec.compacting = showCompacting;
+      }
       if (glow.parentElement !== target) target.append(glow);
       glow.toggleAttribute("data-waiting", waiting);
-      glow.toggleAttribute("data-compacting", !waiting && compacting);
+      glow.toggleAttribute("data-compacting", showCompacting);
       glow.toggleAttribute("data-running", true);
       return;
     }
-    if (!current?.hasAttribute("data-running")) return;
+    if (!rec || !rec.active) return;
+    rec.active = false;
+    rec.waiting = false;
+    rec.compacting = false;
+    const current = rec.el;
     current.removeAttribute("data-running");
     current.removeAttribute("data-waiting");
     current.removeAttribute("data-compacting");
     const remove = () => {
-      if (current.hasAttribute("data-running") || mounted.get(target) !== current) return;
-      mounted.delete(target);
-      current.remove();
+      const latest = mounted.get(target);
+      if (!latest || latest.el !== current || latest.active) return;
+      unmount(target, latest);
     };
     const fade = current
       .getAnimations()
@@ -173,69 +221,68 @@ export function installComposerGlow(compaction?: CompactionTracker) {
     if (fade) void fade.finished.then(remove, remove);
     else remove();
   }
+
   function sync() {
     frame = 0;
-    for (const [target, glow] of mounted) {
+    for (const [target, rec] of mounted) {
       if (!target.isConnected || !target.matches(surface)) {
-        glow.remove();
-        mounted.delete(target);
+        unmount(target, rec);
       }
     }
     if (enabled) {
-      document.querySelectorAll(surface).forEach((el) => {
+      const targets = document.querySelectorAll(surface);
+      for (let i = 0; i < targets.length; i++) {
+        const el = targets[i];
         const compacting = !previewActive && isCompactingTarget(el, compaction);
         const isRunning = previewActive || compacting || running(el);
         const waiting = !previewActive && isRunning && isWaiting(el);
         paint(el, isRunning, waiting, compacting);
-      });
+      }
     } else {
-      mounted.forEach((_, target) => paint(target, false, false, false));
+      for (const target of mounted.keys()) paint(target, false, false, false);
     }
   }
+
   function schedule() {
     frame ||= requestAnimationFrame(sync);
   }
+
   const unsubCompaction = compaction?.subscribe(() => {
     if (enabled) schedule();
   });
-  const observer = new MutationObserver((records) => {
-    if (frame) return;
-    for (const { target, type, addedNodes, removedNodes, attributeName } of records) {
-      if (!(target instanceof Element)) continue;
-      if (type === "attributes") {
-        if (attributeName !== "aria-label" || target.closest(form)) return schedule();
-        continue;
-      }
-      if (target.closest(form + "," + row + "," + indicator + "," + compactionRow))
-        return schedule();
-      for (const node of [...addedNodes, ...removedNodes]) {
-        if (
-          node instanceof Element &&
-          (node.matches(relevant) || (node.childElementCount && node.querySelector(relevant)))
-        )
-          return schedule();
-      }
-    }
-  });
+
+  // Fallback local observer only when invoked standalone without a shared DomObserverHub.
+  const fallbackObserver = domHub
+    ? null
+    : new MutationObserver(() => {
+        if (!frame) schedule();
+      });
+
   return {
     setEnabled(next: boolean) {
       if (enabled === next) return;
       enabled = next;
-      if (enabled)
-        observer.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributeFilter: [
-            "aria-label",
-            "aria-busy",
-            "data-chat-composer-main-surface",
-            "data-side-chat-pane",
-            "data-thread-find-key",
-            "data-thread-item",
-          ],
-        });
-      else {
-        observer.disconnect();
+      if (enabled) {
+        if (domHub) {
+          unsubDom = domHub.subscribe("composer", schedule);
+        } else {
+          fallbackObserver?.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributeFilter: [
+              "aria-label",
+              "aria-busy",
+              "data-chat-composer-main-surface",
+              "data-side-chat-pane",
+              "data-thread-find-key",
+              "data-thread-item",
+            ],
+          });
+        }
+      } else {
+        unsubDom?.();
+        unsubDom = null;
+        fallbackObserver?.disconnect();
         if (previewTimer) {
           clearTimeout(previewTimer);
           previewTimer = 0;
@@ -257,10 +304,13 @@ export function installComposerGlow(compaction?: CompactionTracker) {
     },
     dispose() {
       unsubCompaction?.();
-      observer.disconnect();
+      unsubDom?.();
+      unsubDom = null;
+      fallbackObserver?.disconnect();
+      visibilityObserver?.disconnect();
       cancelAnimationFrame(frame);
       if (previewTimer) clearTimeout(previewTimer);
-      mounted.forEach((glow) => glow.remove());
+      for (const rec of mounted.values()) rec.el.remove();
       mounted.clear();
     },
   };

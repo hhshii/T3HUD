@@ -1,5 +1,6 @@
 import { hasRunningAction } from "./composer-glow.ts";
 import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
+import type { DomObserverHub } from "./dom-observer.ts";
 
 export type OrbStage =
   | "solving"
@@ -44,13 +45,15 @@ type Vec3 = [number, number, number];
 
 const PARTICLE_COUNT = 84;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const TAU = Math.PI * 2;
+const IDLE_FPS = 12;
 const DETAILS_CARD_SELECTOR = "[data-thread-details-card]";
 const WORKING_ICON_SELECTOR = '.lucide-circle-dashed,.lucide-circle-dot-dashed,[aria-busy="true"]';
 const AMBER_COLORS: [string, string, string] = ["#f59e0b", "#fde68a", "#d97706"];
 const COMPACT_COLORS: [string, string, string] = ["#a855f7", "#e879f9", "#6366f1"];
 
 function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace("#", "").trim();
+  const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex.trim();
   if (clean.length !== 6) return [99, 102, 241];
   const n = Number.parseInt(clean, 16);
   if (!Number.isFinite(n)) return [99, 102, 241];
@@ -65,7 +68,7 @@ export function buildFormation(stage: OrbStage, count = PARTICLE_COUNT): Vec3[] 
     if (stage === "solving") {
       // Three interlocking tilted gyro rings
       const ring = i % 3;
-      const angle = ((i - ring) / 3 / (count / 3)) * Math.PI * 2;
+      const angle = ((i - ring) / 3 / (count / 3)) * TAU;
       const r = 0.88 + (i % 2) * 0.08;
       let x = Math.cos(angle) * r;
       let y = Math.sin(angle) * r;
@@ -87,7 +90,7 @@ export function buildFormation(stage: OrbStage, count = PARTICLE_COUNT): Vec3[] 
       const band = i % 5;
       const lat = ((band - 2) / 2.6) * (Math.PI * 0.44);
       const radius = Math.cos(lat) * 0.96;
-      const theta = (i / 5 / (count / 5)) * Math.PI * 2 + band * 0.5;
+      const theta = (i / 5 / (count / 5)) * TAU + band * 0.5;
       points.push([Math.cos(theta) * radius, Math.sin(lat) * 0.92, Math.sin(theta) * radius]);
     } else if (stage === "working") {
       // Octahedron wireframe + inner crystal core
@@ -159,7 +162,7 @@ export function buildFormation(stage: OrbStage, count = PARTICLE_COUNT): Vec3[] 
     } else if (stage === "compacting") {
       // Inward-spiraling dual vortex compressing toward a compact dense core
       const arm = i % 2;
-      const u = (i / count) * 1.0;
+      const u = i / count;
       const angle = u * Math.PI * 6 + arm * Math.PI;
       const r = 0.22 + (1 - u) * 0.72;
       const y = (u - 0.5) * 1.18 * (0.45 + 0.55 * (1 - u));
@@ -175,15 +178,32 @@ export function buildFormation(stage: OrbStage, count = PARTICLE_COUNT): Vec3[] 
   return points;
 }
 
+// Cache formation coordinates across all orb instances.
+const formationCache = new Map<OrbStage, Float32Array>();
+function formationBuffer(stage: OrbStage): Float32Array {
+  let buf = formationCache.get(stage);
+  if (buf) return buf;
+  const pts = buildFormation(stage, PARTICLE_COUNT);
+  buf = new Float32Array(PARTICLE_COUNT * 3);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    buf[i * 3] = pts[i][0];
+    buf[i * 3 + 1] = pts[i][1];
+    buf[i * 3 + 2] = pts[i][2];
+  }
+  formationCache.set(stage, buf);
+  return buf;
+}
+
 export function detectOrbStage(
   root: ParentNode = document,
   compaction?: CompactionTracker,
 ): OrbStateSnapshot {
   const column = root.querySelector("[data-chat-column]") ?? root;
-  const entries = Array.from(column.querySelectorAll("[data-work-entry-id][data-v2-item-type]"));
+  const entries = column.querySelectorAll("[data-work-entry-id][data-v2-item-type]");
   let completedSteps = 0;
   let activeType: string | null = null;
-  for (const entry of entries) {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
     if (entry.querySelector(WORKING_ICON_SELECTOR)) {
       activeType = entry.getAttribute("data-v2-item-type");
     } else {
@@ -230,6 +250,8 @@ export interface OrbCanvasHandle {
   dispose(): void;
 }
 
+const DEPTH_BANDS = 3; // back, mid, front alpha buckets -> 9 batched particle fills max
+
 export function createOrbCanvas(
   canvas: HTMLCanvasElement,
   size: number,
@@ -241,20 +263,69 @@ export function createOrbCanvas(
     fps: number;
   },
 ): OrbCanvasHandle {
-  const ctx = canvas.getContext("2d");
+  const ctx =
+    canvas.getContext("2d", { alpha: true, desynchronized: true }) ?? canvas.getContext("2d");
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(size * dpr);
   canvas.height = Math.round(size * dpr);
   canvas.style.width = `${size}px`;
   canvas.style.height = `${size}px`;
+  ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   let stage = initial.stage;
   let active = initial.active;
   let waiting = initial.waiting;
-  let colors = initial.colors;
+  let colors: [string, string, string] = [initial.colors[0], initial.colors[1], initial.colors[2]];
   let fps = initial.fps;
-  let targets = buildFormation(stage);
-  const current: Vec3[] = targets.map((p) => [p[0], p[1], p[2]]);
+  let targets = formationBuffer(stage);
+
+  // Pre-allocated zero-GC buffers (no per-frame objects, arrays, or string formatting).
+  const cur = new Float32Array(targets);
+  const projX = new Float32Array(PARTICLE_COUNT);
+  const projY = new Float32Array(PARTICLE_COUNT);
+  const projZ = new Float32Array(PARTICLE_COUNT);
+  const projR = new Float32Array(PARTICLE_COUNT);
+  // Single-pass O(N) scatter buckets: 3 depth bands * 3 color channels = 9 flat buckets.
+  const BUCKET_COUNT = DEPTH_BANDS * 3;
+  const buckets = new Uint8Array(BUCKET_COUNT * PARTICLE_COUNT);
+  const bucketLen = new Uint8Array(BUCKET_COUNT);
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = size * 0.35;
+  const radiusScale = size / 64;
+  const maxDistSq = (radius * 0.44) ** 2;
+
+  // Pre-cached palette styles rebuilt ONLY when palette/active changes.
+  let paletteKey = "";
+  let auraGradient: CanvasGradient | null = null;
+  const strokeStyles: string[] = ["", "", ""];
+  // 3 color channels * 3 depth bands = 9 batched fill styles.
+  const fillStyles: string[] = Array.from({ length: 3 * DEPTH_BANDS }, () => "");
+
+  function syncPaletteCache() {
+    const pal = waiting ? AMBER_COLORS : stage === "compacting" ? COMPACT_COLORS : colors;
+    const nextKey = `${pal[0]}|${pal[1]}|${pal[2]}|${active ? 1 : 0}`;
+    if (nextKey === paletteKey) return;
+    paletteKey = nextKey;
+
+    const rgb = [hexToRgb(pal[0]), hexToRgb(pal[1]), hexToRgb(pal[2])];
+    if (ctx) {
+      const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, radius * 1.15);
+      grad.addColorStop(0, `rgba(${rgb[0][0]},${rgb[0][1]},${rgb[0][2]},${active ? 0.28 : 0.14})`);
+      grad.addColorStop(1, `rgba(${rgb[0][0]},${rgb[0][1]},${rgb[0][2]},0)`);
+      auraGradient = grad;
+    }
+    const lineAlpha = active ? 0.16 : 0.09;
+    const bandAlphas = active ? [0.34, 0.66, 0.96] : [0.24, 0.48, 0.72];
+    for (let c = 0; c < 3; c++) {
+      const [r, g, b] = rgb[c];
+      strokeStyles[c] = `rgba(${r},${g},${b},${lineAlpha})`;
+      for (let band = 0; band < DEPTH_BANDS; band++) {
+        fillStyles[c * DEPTH_BANDS + band] = `rgba(${r},${g},${b},${bandAlphas[band]})`;
+      }
+    }
+  }
 
   let rotY = 0;
   let rotX = 0.28;
@@ -272,6 +343,8 @@ export function createOrbCanvas(
 
   function renderFrame(now: number) {
     if (!ctx) return;
+    syncPaletteCache();
+
     const dt = lastStepMs ? Math.min(0.05, (now - lastStepMs) / 1000) : 0.016;
     lastStepMs = now;
 
@@ -289,60 +362,36 @@ export function createOrbCanvas(
     phase += dt * (active ? 2.4 : 0.9);
 
     const morph = Math.min(1, dt * 6.5);
-    for (let i = 0; i < current.length; i++) {
-      current[i][0] += (targets[i][0] - current[i][0]) * morph;
-      current[i][1] += (targets[i][1] - current[i][1]) * morph;
-      current[i][2] += (targets[i][2] - current[i][2]) * morph;
-    }
-
-    const palette = waiting ? AMBER_COLORS : stage === "compacting" ? COMPACT_COLORS : colors;
-    const rgb = palette.map(hexToRgb);
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, size, size);
-
-    const cx = size / 2;
-    const cy = size / 2;
-    const radius = size * 0.35;
-
-    // Soft core aura
-    const core = ctx.createRadialGradient(cx, cy, 1, cx, cy, radius * 1.15);
-    const [cr, cg, cb] = rgb[0];
-    core.addColorStop(0, `rgba(${cr},${cg},${cb},${active ? 0.28 : 0.14})`);
-    core.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 1.15, 0, Math.PI * 2);
-    ctx.fill();
-
     const cosY = Math.cos(rotY);
     const sinY = Math.sin(rotY);
     const cosX = Math.cos(rotX);
     const sinX = Math.sin(rotX);
+    const isComposing = stage === "composing" && active;
+    const isSearching = stage === "searching" && active;
+    const isCompacting = stage === "compacting" && active;
 
-    const projected: Array<{
-      x: number;
-      y: number;
-      z: number;
-      scale: number;
-      colorIdx: number;
-    }> = [];
+    bucketLen.fill(0);
 
-    for (let i = 0; i < current.length; i++) {
-      let [px, py, pz] = current[i];
-      if (stage === "composing" && active) {
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const o = i * 3;
+      const x = (cur[o] += (targets[o] - cur[o]) * morph);
+      const y = (cur[o + 1] += (targets[o + 1] - cur[o + 1]) * morph);
+      const z = (cur[o + 2] += (targets[o + 2] - cur[o + 2]) * morph);
+      let px = x;
+      let py = y;
+      let pz = z;
+      if (isComposing) {
         const wave = 1 + 0.08 * Math.sin(phase * 2 + i * 0.35);
         px *= wave;
         py *= wave;
         pz *= wave;
-      } else if (stage === "searching" && active) {
+      } else if (isSearching) {
         const scan = 1 + 0.1 * Math.sin(phase * 2.5 - py * 3.2);
         px *= scan;
         pz *= scan;
-      } else if (stage === "compacting" && active) {
+      } else if (isCompacting) {
         const squeeze =
-          0.66 + 0.32 * (0.5 + 0.5 * Math.cos(phase * 2.1 - (i / current.length) * Math.PI * 2));
+          0.66 + 0.32 * (0.5 + 0.5 * Math.cos(phase * 2.1 - (i / PARTICLE_COUNT) * TAU));
         px *= squeeze;
         py *= squeeze;
         pz *= squeeze;
@@ -352,60 +401,93 @@ export function createOrbCanvas(
       const ry = py * cosX - rz1 * sinX;
       const rz = py * sinX + rz1 * cosX;
       const depth = 2.6 / (2.6 - rz);
-      projected.push({
-        x: cx + rx * radius * depth,
-        y: cy + ry * radius * depth,
-        z: rz,
-        scale: depth,
-        colorIdx: i % 3,
-      });
+      projX[i] = cx + rx * radius * depth;
+      projY[i] = cy + ry * radius * depth;
+      projZ[i] = rz;
+      const normZ = Math.max(0, Math.min(1, (rz + 1.1) / 2.2));
+      const r = (1.1 + normZ * 1.45) * depth * radiusScale;
+      projR[i] = r > 0.85 ? r : 0.85;
+
+      // Single-pass O(N) bucket scatter by (depthBand, colorChannel) — eliminates O(N log N) sort.
+      const band = rz < -0.32 ? 0 : rz < 0.32 ? 1 : 2;
+      const bucket = band * 3 + (i % 3);
+      buckets[bucket * PARTICLE_COUNT + bucketLen[bucket]++] = i;
     }
 
-    // Subtle constellation links on sparse nearby points
+    ctx.clearRect(0, 0, size, size);
+
+    // 1 draw call: soft core aura
+    if (auraGradient) {
+      ctx.fillStyle = auraGradient;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * 1.15, 0, TAU);
+      ctx.fill();
+    }
+
+    // <= 3 batched draw calls for ALL constellation links (stepping by 6 hits i%2===0 && i%3===c directly).
     ctx.lineWidth = 0.65;
-    const maxDistSq = (radius * 0.44) ** 2;
-    for (let i = 0; i < projected.length; i += 2) {
-      const a = projected[i];
-      if (a.z < -0.2) continue;
-      for (let j = i + 1; j < projected.length; j += 3) {
-        const b = projected[j];
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < maxDistSq) {
-          const alpha = (1 - d2 / maxDistSq) * (active ? 0.24 : 0.13);
-          const [lr, lg, lb] = rgb[a.colorIdx];
-          ctx.strokeStyle = `rgba(${lr},${lg},${lb},${alpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.stroke();
+    for (let c = 0; c < 3; c++) {
+      let hasLine = false;
+      const start = c === 0 ? 0 : c === 1 ? 4 : 2;
+      for (let i = start; i < PARTICLE_COUNT; i += 6) {
+        if (projZ[i] < -0.2) continue;
+        const ax = projX[i];
+        const ay = projY[i];
+        for (let j = i + 1; j < PARTICLE_COUNT; j += 3) {
+          const dx = ax - projX[j];
+          const dy = ay - projY[j];
+          if (dx * dx + dy * dy < maxDistSq) {
+            if (!hasLine) {
+              ctx.beginPath();
+              hasLine = true;
+            }
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(projX[j], projY[j]);
+          }
         }
+      }
+      if (hasLine) {
+        ctx.strokeStyle = strokeStyles[c];
+        ctx.stroke();
       }
     }
 
-    projected.sort((a, b) => a.z - b.z);
-    for (const p of projected) {
-      const normZ = Math.max(0, Math.min(1, (p.z + 1.1) / 2.2));
-      const alpha = (0.22 + normZ * 0.78) * (active ? 1 : 0.72);
-      const r = Math.max(0.85, (1.1 + normZ * 1.45) * p.scale * (size / 64));
-      const [pr, pg, pb] = rgb[p.colorIdx];
-      ctx.fillStyle = `rgba(${pr},${pg},${pb},${alpha.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fill();
+    // <= 9 batched draw calls for ALL 84 particles (back-to-front by depth band & color).
+    for (let band = 0; band < DEPTH_BANDS; band++) {
+      for (let c = 0; c < 3; c++) {
+        const bucket = band * 3 + c;
+        const len = bucketLen[bucket];
+        if (len === 0) continue;
+        const base = bucket * PARTICLE_COUNT;
+        ctx.beginPath();
+        for (let k = 0; k < len; k++) {
+          const idx = buckets[base + k];
+          const x = projX[idx];
+          const y = projY[idx];
+          const r = projR[idx];
+          ctx.moveTo(x + r, y);
+          ctx.arc(x, y, r, 0, TAU);
+        }
+        ctx.fillStyle = fillStyles[c * DEPTH_BANDS + band];
+        ctx.fill();
+      }
     }
-    ctx.restore();
   }
 
   function shouldRun() {
     return !disposed && !reducedMotion && visible && !document.hidden && focused;
   }
 
+  function effectiveFps() {
+    if (!active) return fps > 0 ? Math.min(fps, IDLE_FPS) : IDLE_FPS;
+    return fps;
+  }
+
   function tick(now: number) {
     frame = 0;
     if (!shouldRun()) return;
-    const minInterval = fps > 0 ? 1000 / fps : 0;
+    const cap = effectiveFps();
+    const minInterval = cap > 0 ? 1000 / cap : 0;
     if (!lastDrawMs || now - lastDrawMs >= minInterval - 1) {
       lastDrawMs = now;
       renderFrame(now);
@@ -459,9 +541,10 @@ export function createOrbCanvas(
 
   return {
     setState(nextStage, nextActive, nextWaiting) {
+      if (stage === nextStage && active === nextActive && waiting === nextWaiting) return;
       if (stage !== nextStage) {
         stage = nextStage;
-        targets = buildFormation(stage);
+        targets = formationBuffer(stage);
       }
       active = nextActive;
       waiting = nextWaiting;
@@ -469,7 +552,14 @@ export function createOrbCanvas(
       if (!reducedMotion) kick();
     },
     setStyle(nextColors, nextFps) {
-      colors = nextColors;
+      if (
+        colors[0] === nextColors[0] &&
+        colors[1] === nextColors[1] &&
+        colors[2] === nextColors[2] &&
+        fps === nextFps
+      )
+        return;
+      colors = [nextColors[0], nextColors[1], nextColors[2]];
       fps = nextFps;
       renderFrame(performance.now());
       if (!reducedMotion) kick();
@@ -495,7 +585,21 @@ function detailsContentContainer(card: Element) {
   return kids.length === 1 && kids[0].tagName === "DIV" ? kids[0] : box;
 }
 
-export function installProgressOrb(getLabels: () => OrbLabels, compaction?: CompactionTracker) {
+interface MountedOrbEntry {
+  host: HTMLElement;
+  orb: OrbCanvasHandle;
+  stageEl: HTMLElement;
+  metaEl: HTMLElement;
+  dotsEl: HTMLElement;
+  lastFilled: number;
+  lastPulse: number;
+}
+
+export function installProgressOrb(
+  getLabels: () => OrbLabels,
+  compaction?: CompactionTracker,
+  domHub?: DomObserverHub,
+) {
   let opts: OrbOptions = {
     enabled: false,
     colors: ["#6366f1", "#6366f1", "#6366f1"],
@@ -503,16 +607,8 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
   };
   let frame = 0;
   let disposed = false;
-  const mounted = new Map<
-    Element,
-    {
-      host: HTMLElement;
-      orb: OrbCanvasHandle;
-      stageEl: HTMLElement;
-      metaEl: HTMLElement;
-      dotsEl: HTMLElement;
-    }
-  >();
+  let unsubDom: (() => void) | null = null;
+  const mounted = new Map<Element, MountedOrbEntry>();
 
   function unmountAll() {
     for (const entry of mounted.values()) {
@@ -522,16 +618,7 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
     mounted.clear();
   }
 
-  function updateEntry(
-    entry: {
-      host: HTMLElement;
-      orb: OrbCanvasHandle;
-      stageEl: HTMLElement;
-      metaEl: HTMLElement;
-      dotsEl: HTMLElement;
-    },
-    snap: OrbStateSnapshot,
-  ) {
+  function updateEntry(entry: MountedOrbEntry, snap: OrbStateSnapshot) {
     const labels = getLabels();
     entry.orb.setState(snap.stage, snap.active, snap.waiting);
     entry.orb.setStyle(opts.colors, opts.fps);
@@ -567,10 +654,15 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
           : snap.active
             ? 5
             : 0;
-    const dots = entry.dotsEl.children;
-    for (let i = 0; i < dots.length; i++) {
-      dots[i].toggleAttribute("data-filled", i < filled);
-      dots[i].toggleAttribute("data-pulse", snap.active && i === Math.min(11, filled));
+    const pulseIdx = snap.active ? Math.min(11, filled) : -1;
+    if (entry.lastFilled !== filled || entry.lastPulse !== pulseIdx) {
+      entry.lastFilled = filled;
+      entry.lastPulse = pulseIdx;
+      const dots = entry.dotsEl.children;
+      for (let i = 0; i < dots.length; i++) {
+        dots[i].toggleAttribute("data-filled", i < filled);
+        dots[i].toggleAttribute("data-pulse", i === pulseIdx);
+      }
     }
   }
 
@@ -613,7 +705,15 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
       colors: opts.colors,
       fps: opts.fps,
     });
-    const entry = { host, orb, stageEl, metaEl, dotsEl };
+    const entry: MountedOrbEntry = {
+      host,
+      orb,
+      stageEl,
+      metaEl,
+      dotsEl,
+      lastFilled: -1,
+      lastPulse: -2,
+    };
     mounted.set(card, entry);
     updateEntry(entry, snap);
   }
@@ -625,16 +725,18 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
       unmountAll();
       return;
     }
-    const snap = detectOrbStage(document, compaction);
-    const cards = Array.from(document.querySelectorAll(DETAILS_CARD_SELECTOR));
+    const cards = document.querySelectorAll(DETAILS_CARD_SELECTOR);
     for (const [card, entry] of mounted) {
-      if (!card.isConnected || !cards.includes(card)) {
+      if (!card.isConnected) {
         entry.orb.dispose();
         entry.host.remove();
         mounted.delete(card);
       }
     }
-    for (const card of cards) {
+    if (cards.length === 0) return;
+    const snap = detectOrbStage(document, compaction);
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
       const existing = mounted.get(card);
       if (existing) updateEntry(existing, snap);
       else mountCard(card, snap);
@@ -645,29 +747,11 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
     if (!disposed) frame ||= requestAnimationFrame(sync);
   }
 
-  const ORB_RELEVANT_SELECTOR = `${DETAILS_CARD_SELECTOR},[data-chat-composer-form],[data-work-entry-id],[data-thread-item],[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"],[data-thread-now-line]`;
-
-  const observer = new MutationObserver((records) => {
-    if (frame || disposed) return;
-    for (const { target, addedNodes, removedNodes } of records) {
-      if (!(target instanceof Element)) continue;
-      if (target.closest("[data-t3p-mount]")) continue;
-      if (
-        target.closest(ORB_RELEVANT_SELECTOR) ||
-        target.matches(ORB_RELEVANT_SELECTOR) ||
-        target.querySelector?.(DETAILS_CARD_SELECTOR)
-      )
-        return schedule();
-      for (const node of [...addedNodes, ...removedNodes]) {
-        if (
-          node instanceof Element &&
-          (node.matches(ORB_RELEVANT_SELECTOR) ||
-            (node.childElementCount > 0 && node.querySelector(ORB_RELEVANT_SELECTOR)))
-        )
-          return schedule();
-      }
-    }
-  });
+  const fallbackObserver = domHub
+    ? null
+    : new MutationObserver(() => {
+        if (!frame && !disposed) schedule();
+      });
 
   const unsubCompaction = compaction?.subscribe(() => {
     if (opts.enabled) schedule();
@@ -678,14 +762,20 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
       const wasEnabled = opts.enabled;
       opts = { ...next };
       if (opts.enabled && !wasEnabled) {
-        observer.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["aria-label", "aria-busy", "aria-current", "data-v2-item-type"],
-        });
+        if (domHub) {
+          unsubDom = domHub.subscribe("orb", schedule);
+        } else {
+          fallbackObserver?.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["aria-label", "aria-busy", "aria-current", "data-v2-item-type"],
+          });
+        }
       } else if (!opts.enabled && wasEnabled) {
-        observer.disconnect();
+        unsubDom?.();
+        unsubDom = null;
+        fallbackObserver?.disconnect();
       }
       schedule();
     },
@@ -695,7 +785,9 @@ export function installProgressOrb(getLabels: () => OrbLabels, compaction?: Comp
     dispose() {
       disposed = true;
       unsubCompaction?.();
-      observer.disconnect();
+      unsubDom?.();
+      unsubDom = null;
+      fallbackObserver?.disconnect();
       cancelAnimationFrame(frame);
       unmountAll();
     },

@@ -1,9 +1,11 @@
+import type { DomObserverHub } from "./dom-observer.ts";
+
 export interface LayoutEnhancerOptions {
   enabled: boolean;
   expandThinking: boolean;
 }
 
-const WORK_ENTRY_SELECTOR = "[data-work-entry-id][data-v2-item-type]";
+const REASONING_ENTRY_SELECTOR = '[data-work-entry-id][data-v2-item-type="reasoning"]';
 
 export function shouldAutoExpandThinking(entry: Element, seen: ReadonlySet<string>): string | null {
   if (entry.getAttribute("data-v2-item-type") !== "reasoning") return null;
@@ -13,20 +15,22 @@ export function shouldAutoExpandThinking(entry: Element, seen: ReadonlySet<strin
   return toggle ? id : null;
 }
 
-export function installLayoutEnhancer() {
+export function installLayoutEnhancer(domHub?: DomObserverHub) {
   let opts: LayoutEnhancerOptions = {
     enabled: false,
     expandThinking: false,
   };
   let frame = 0;
   let disposed = false;
+  let unsubDom: (() => void) | null = null;
   const expandedReasoningIds = new Set<string>();
 
   function sync() {
     frame = 0;
     if (disposed || !opts.enabled || !opts.expandThinking) return;
-    const entries = document.querySelectorAll(WORK_ENTRY_SELECTOR);
-    for (const entry of entries) {
+    const entries = document.querySelectorAll(REASONING_ENTRY_SELECTOR);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
       const id = shouldAutoExpandThinking(entry, expandedReasoningIds);
       if (!id) continue;
       expandedReasoningIds.add(id);
@@ -38,19 +42,11 @@ export function installLayoutEnhancer() {
     if (!disposed) frame ||= requestAnimationFrame(sync);
   }
 
-  const observer = new MutationObserver((records) => {
-    if (frame || disposed) return;
-    for (const { target } of records) {
-      if (!(target instanceof Element)) continue;
-      if (target.closest("[data-t3p-mount]")) continue;
-      if (
-        target.closest("[data-chat-canvas]") ||
-        target.matches("[data-chat-canvas]") ||
-        target.querySelector?.("[data-chat-canvas]")
-      )
-        return schedule();
-    }
-  });
+  const fallbackObserver = domHub
+    ? null
+    : new MutationObserver(() => {
+        if (!frame && !disposed) schedule();
+      });
 
   return {
     configure(next: LayoutEnhancerOptions) {
@@ -59,20 +55,28 @@ export function installLayoutEnhancer() {
       opts = { ...next };
       const isActive = opts.enabled && opts.expandThinking;
       if (isActive && !wasActive) {
-        observer.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["aria-expanded", "data-v2-item-type"],
-        });
+        if (domHub) {
+          unsubDom = domHub.subscribe("thinking", schedule);
+        } else {
+          fallbackObserver?.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["aria-expanded", "data-v2-item-type"],
+          });
+        }
       } else if (!isActive && wasActive) {
-        observer.disconnect();
+        unsubDom?.();
+        unsubDom = null;
+        fallbackObserver?.disconnect();
       }
       schedule();
     },
     dispose() {
       disposed = true;
-      observer.disconnect();
+      unsubDom?.();
+      unsubDom = null;
+      fallbackObserver?.disconnect();
       cancelAnimationFrame(frame);
     },
   };

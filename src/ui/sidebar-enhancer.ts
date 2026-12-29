@@ -1,6 +1,7 @@
 import { PROJECT_PALETTES, projectPaletteFor, type Appearance } from "../core/preferences.ts";
 import { isPlainObject, safeCall, type PlainObject } from "../core/rpc.ts";
 import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
+import type { DomObserverHub } from "./dom-observer.ts";
 
 export type SidebarFilterMode = "all" | "running" | "pinned" | "attention";
 
@@ -64,7 +65,15 @@ export function extractEpochMs(value: unknown): number | null {
   return null;
 }
 
-export function classifySidebarThread(item: Element) {
+export interface ThreadClassification {
+  isRunning: boolean;
+  isWaiting: boolean;
+  isPinned: boolean;
+  isAttention: boolean;
+  isCurrent: boolean;
+}
+
+export function classifySidebarThread(item: Element): ThreadClassification {
   const section = item.getAttribute("data-sidebar-section") ?? "";
   const isRunning = section === "working" || item.querySelector(RUNNING_SELECTOR) !== null;
   const isWaiting = item.querySelector(WAITING_SELECTOR) !== null;
@@ -126,7 +135,8 @@ async function loadThreadShellReader(): Promise<ThreadShellReader | null> {
       : rawList instanceof Map
         ? Array.from(rawList.values())
         : [];
-    for (const entry of list) {
+    for (let i = 0; i < list.length; i++) {
+      const entry = list[i];
       if (!isPlainObject(entry) || typeof entry.id !== "string") continue;
       const ms = extractEpochMs(entry.createdAt) ?? extractEpochMs(entry.updatedAt);
       if (!ms) continue;
@@ -146,6 +156,7 @@ async function loadThreadShellReader(): Promise<ThreadShellReader | null> {
 export function installSidebarEnhancer(
   getLabels: () => SidebarLabels,
   compaction?: CompactionTracker,
+  domHub?: DomObserverHub,
 ) {
   let opts: SidebarEnhancerOptions = {
     enabled: false,
@@ -164,6 +175,8 @@ export function installSidebarEnhancer(
   let readerUnsub: (() => void) | null = null;
   let readerLoaded = false;
   let badgeApplied = false;
+  let unsubDom: (() => void) | null = null;
+  let lastToolbarSig = "";
 
   const expandedFolders = new Set<string>();
   const userExpandedTrimmed = new Set<string>();
@@ -172,7 +185,12 @@ export function installSidebarEnhancer(
   const datedNodes = new Set<HTMLElement>();
   const matchedNodes = new Set<HTMLElement>();
   const coloredNodes = new Set<HTMLElement>();
-  const compactingNodes = new Set<HTMLElement>();
+  const stateNodes = new Map<HTMLElement, string>();
+  const inFolderNodes = new Set<HTMLElement>();
+
+  // Dirty-check caches to avoid redundant CSS property/attribute writes & style recalcs.
+  const appliedColorSig = new WeakMap<HTMLElement, string>();
+  const appliedDateMs = new WeakMap<HTMLElement, number>();
 
   function ensureReader() {
     if (readerLoaded || disposed) return;
@@ -196,6 +214,7 @@ export function installSidebarEnhancer(
     for (const el of datedNodes) {
       el.removeAttribute("data-t3p-date");
       el.classList.remove("t3p-date-host");
+      appliedDateMs.delete(el);
     }
     datedNodes.clear();
   }
@@ -205,15 +224,20 @@ export function installSidebarEnhancer(
       el.style.removeProperty("--t3p-proj-c1");
       el.style.removeProperty("--t3p-proj-c2");
       el.removeAttribute("data-t3p-proj");
+      appliedColorSig.delete(el);
     }
     coloredNodes.clear();
   }
 
-  function clearCompactingMarks() {
-    for (const el of compactingNodes) {
-      el.removeAttribute("data-t3p-compacting");
+  function clearStateMarks() {
+    for (const el of stateNodes.keys()) {
+      el.removeAttribute("data-t3p-state");
     }
-    compactingNodes.clear();
+    stateNodes.clear();
+    for (const el of inFolderNodes) {
+      el.removeAttribute("data-t3p-in-folder");
+    }
+    inFolderNodes.clear();
   }
 
   function clearTrimmed() {
@@ -245,6 +269,7 @@ export function installSidebarEnhancer(
     toolbar = null;
     emptyBanner?.remove();
     emptyBanner = null;
+    lastToolbarSig = "";
     activeFilter = "all";
     clearFilterMarks();
   }
@@ -276,14 +301,18 @@ export function installSidebarEnhancer(
     foldBtn.onclick = () => {
       const sidebar = document.querySelector(SIDEBAR_SELECTOR);
       if (!sidebar) return;
-      const folders = Array.from(
-        sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR),
-      );
+      const folders = sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR);
       if (!folders.length) return;
-      const anyExpanded = folders.some((f) => f.getAttribute("aria-expanded") === "true");
-      for (const folder of folders) {
-        const expanded = folder.getAttribute("aria-expanded") === "true";
-        if (anyExpanded ? expanded : !expanded) folder.click();
+      let anyExpanded = false;
+      for (let i = 0; i < folders.length; i++) {
+        if (folders[i].getAttribute("aria-expanded") === "true") {
+          anyExpanded = true;
+          break;
+        }
+      }
+      for (let i = 0; i < folders.length; i++) {
+        const expanded = folders[i].getAttribute("aria-expanded") === "true";
+        if (anyExpanded ? expanded : !expanded) folders[i].click();
       }
       schedule();
     };
@@ -315,11 +344,28 @@ export function installSidebarEnhancer(
     if (!content) return;
     const labels = getLabels();
     if (!toolbar) toolbar = buildToolbar();
-    if (toolbar.parentElement !== content) content.prepend(toolbar);
+    if (toolbar.parentElement !== content) {
+      content.prepend(toolbar);
+      lastToolbarSig = "";
+    }
+
+    const folders = sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR);
+    let anyExpanded = false;
+    for (let i = 0; i < folders.length; i++) {
+      if (folders[i].getAttribute("aria-expanded") === "true") {
+        anyExpanded = true;
+        break;
+      }
+    }
+    const sig = `${activeFilter}|${counts.all}|${counts.running}|${counts.pinned}|${counts.attention}|${matchedCount}|${folders.length > 0 ? (anyExpanded ? 2 : 1) : 0}|${labels.all}`;
+    if (sig === lastToolbarSig) return;
+    lastToolbarSig = sig;
+
     toolbar.setAttribute("aria-label", labels.filterAria);
 
     const pills = toolbar.querySelectorAll<HTMLButtonElement>(".t3p-sidebar-pill");
-    for (const pill of pills) {
+    for (let i = 0; i < pills.length; i++) {
+      const pill = pills[i];
       const mode = pill.dataset.filter as SidebarFilterMode;
       const count = counts[mode];
       const active = activeFilter === mode;
@@ -332,12 +378,8 @@ export function installSidebarEnhancer(
 
     const foldBtn = toolbar.querySelector<HTMLButtonElement>("[data-t3p-fold-toggle]");
     if (foldBtn) {
-      const folders = Array.from(
-        sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR),
-      );
       foldBtn.hidden = folders.length === 0;
       if (folders.length > 0) {
-        const anyExpanded = folders.some((f) => f.getAttribute("aria-expanded") === "true");
         const title = anyExpanded ? labels.collapseFolders : labels.expandFolders;
         foldBtn.title = title;
         foldBtn.setAttribute("aria-label", title);
@@ -356,16 +398,16 @@ export function installSidebarEnhancer(
     }
   }
 
-  function isItemCompacting(key: string | null, isCurrent: boolean): boolean {
-    if (key && compaction?.isThreadCompacting(key)) return true;
-    if (isCurrent) {
-      const col = document.querySelector("[data-chat-column]");
-      if (col && (compaction?.isScopeCompacting(col) || isCompactingInDom(col))) return true;
-    }
-    return false;
+  function applyPalette(el: HTMLElement, key: string, palette: readonly [string, string]) {
+    const sig = `${key}|${palette[0]}|${palette[1]}`;
+    if (appliedColorSig.get(el) === sig) return;
+    appliedColorSig.set(el, sig);
+    el.style.setProperty("--t3p-proj-c1", palette[0]);
+    el.style.setProperty("--t3p-proj-c2", palette[1]);
+    el.setAttribute("data-t3p-proj", key);
   }
 
-  function syncProjectColors(sidebar: Element) {
+  function syncProjectColors(sidebar: Element, items: NodeListOf<HTMLElement>) {
     if (!opts.projectColors) {
       clearProjectColors();
       return;
@@ -374,7 +416,9 @@ export function installSidebarEnhancer(
     const folderColorMap = new Map<string, readonly [string, string]>();
     const usedSlots = new Set<number>();
 
-    for (const folderLi of sidebar.querySelectorAll<HTMLElement>(FOLDER_ITEM_SELECTOR)) {
+    const folders = sidebar.querySelectorAll<HTMLElement>(FOLDER_ITEM_SELECTOR);
+    for (let i = 0; i < folders.length; i++) {
+      const folderLi = folders[i];
       const btn = folderLi.querySelector<HTMLElement>(FOLDER_BUTTON_SELECTOR);
       const key = btn?.dataset.projectFolder;
       if (!key) continue;
@@ -386,21 +430,18 @@ export function installSidebarEnhancer(
       }
       const palette = PROJECT_PALETTES[slot];
       folderColorMap.set(`folder:${key}`, palette);
-      folderLi.style.setProperty("--t3p-proj-c1", palette[0]);
-      folderLi.style.setProperty("--t3p-proj-c2", palette[1]);
-      folderLi.setAttribute("data-t3p-proj", key);
+      applyPalette(folderLi, key, palette);
       coloredNodes.add(folderLi);
       seen.add(folderLi);
     }
 
-    for (const item of sidebar.querySelectorAll<HTMLElement>(ITEM_SELECTOR)) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const row = item.querySelector<HTMLElement>("[data-sidebar-parent]");
       const parent = row?.dataset.sidebarParent;
       const palette = parent ? folderColorMap.get(parent) : undefined;
       if (!palette) continue;
-      item.style.setProperty("--t3p-proj-c1", palette[0]);
-      item.style.setProperty("--t3p-proj-c2", palette[1]);
-      item.setAttribute("data-t3p-proj", parent ?? "");
+      applyPalette(item, parent ?? "", palette);
       coloredNodes.add(item);
       seen.add(item);
     }
@@ -410,47 +451,56 @@ export function installSidebarEnhancer(
         el.style.removeProperty("--t3p-proj-c1");
         el.style.removeProperty("--t3p-proj-c2");
         el.removeAttribute("data-t3p-proj");
+        appliedColorSig.delete(el);
         coloredNodes.delete(el);
       }
     }
   }
 
-  function syncDates(items: Element[]) {
+  function syncDates(items: NodeListOf<HTMLElement>) {
     if (!opts.dates) {
       clearDates();
       return;
     }
     ensureReader();
+    if (dateMap.size === 0) return;
     const seen = new Set<HTMLElement>();
     const now = Date.now();
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const key = item.getAttribute("data-thread-item");
       if (!key) continue;
-      const tail = key.includes(":") ? key.slice(key.indexOf(":") + 1) : key;
+      const colon = key.indexOf(":");
+      const tail = colon >= 0 ? key.slice(colon + 1) : key;
       const ms = dateMap.get(key) ?? dateMap.get(tail);
       if (!ms) continue;
       const row = item.querySelector("[data-sidebar-row]");
       const titleEl = row?.querySelector<HTMLElement>(".truncate");
       if (!titleEl) continue;
+      seen.add(titleEl);
+      if (appliedDateMs.get(titleEl) === ms) continue;
       const formatted = formatShortDate(ms, now);
       if (!formatted) continue;
-      if (titleEl.getAttribute("data-t3p-date") !== formatted) {
-        titleEl.setAttribute("data-t3p-date", formatted);
-      }
+      appliedDateMs.set(titleEl, ms);
+      titleEl.setAttribute("data-t3p-date", formatted);
       titleEl.classList.add("t3p-date-host");
       datedNodes.add(titleEl);
-      seen.add(titleEl);
     }
     for (const el of datedNodes) {
       if (!el.isConnected || !seen.has(el)) {
         el.removeAttribute("data-t3p-date");
         el.classList.remove("t3p-date-host");
+        appliedDateMs.delete(el);
         datedNodes.delete(el);
       }
     }
   }
 
-  function syncProjectThreadLimit(sidebar: Element) {
+  function syncProjectThreadLimit(
+    sidebar: Element,
+    items: NodeListOf<HTMLElement>,
+    classifications: Map<HTMLElement, ThreadClassification>,
+  ) {
     const mode = opts.projectThreadLimit;
     if (mode === "native") {
       clearTrimmed();
@@ -459,7 +509,9 @@ export function installSidebarEnhancer(
 
     if (mode === "all") {
       clearTrimmed();
-      for (const btn of sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR)) {
+      const moreButtons = sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR);
+      for (let i = 0; i < moreButtons.length; i++) {
+        const btn = moreButtons[i];
         const key = btn.dataset.sidebarRow;
         if (!key || expandedFolders.has(key)) continue;
         if (btn.querySelector(".rotate-180")) continue;
@@ -475,9 +527,9 @@ export function installSidebarEnhancer(
       return;
     }
 
-    // Group folder child items by data-sidebar-parent="folder:<key>"
     const groups = new Map<string, HTMLElement[]>();
-    for (const item of sidebar.querySelectorAll<HTMLElement>(ITEM_SELECTOR)) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const parent =
         item.querySelector<HTMLElement>("[data-sidebar-parent]")?.dataset.sidebarParent;
       if (!parent?.startsWith("folder:")) continue;
@@ -489,8 +541,9 @@ export function installSidebarEnhancer(
       list.push(item);
     }
 
-    // If a folder shows fewer than `limit` items and T3 has a ":more" button, expand it once.
-    for (const btn of sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR)) {
+    const moreButtons = sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR);
+    for (let i = 0; i < moreButtons.length; i++) {
+      const btn = moreButtons[i];
       const rowKey = btn.dataset.sidebarRow;
       const parent = btn.dataset.sidebarParent;
       if (!rowKey || !parent || expandedFolders.has(rowKey)) continue;
@@ -513,12 +566,16 @@ export function installSidebarEnhancer(
       let anchor: HTMLElement = list[limit - 1];
       for (let i = limit; i < list.length; i++) {
         const item = list[i];
-        const info = classifySidebarThread(item);
+        const info = classifications.get(item) ?? classifySidebarThread(item);
         if (isExpanded || info.isCurrent || info.isRunning) {
-          item.removeAttribute("data-t3p-folder-trimmed");
+          if (item.hasAttribute("data-t3p-folder-trimmed")) {
+            item.removeAttribute("data-t3p-folder-trimmed");
+          }
           anchor = item;
         } else {
-          item.setAttribute("data-t3p-folder-trimmed", "");
+          if (!item.hasAttribute("data-t3p-folder-trimmed")) {
+            item.setAttribute("data-t3p-folder-trimmed", "");
+          }
           nextTrimmed.add(item);
           hiddenCount++;
         }
@@ -543,7 +600,8 @@ export function installSidebarEnhancer(
         }
         const btn = li.firstElementChild as HTMLButtonElement | null;
         if (btn) {
-          btn.textContent = isExpanded ? labels.folderShowLess : labels.folderShowMore(hiddenCount);
+          const text = isExpanded ? labels.folderShowLess : labels.folderShowMore(hiddenCount);
+          if (btn.textContent !== text) btn.textContent = text;
         }
         const insertAfter = isExpanded ? list[list.length - 1] : anchor;
         if (li.previousElementSibling !== insertAfter) insertAfter.after(li);
@@ -571,7 +629,7 @@ export function installSidebarEnhancer(
       removeToolbar();
       clearDates();
       clearProjectColors();
-      clearCompactingMarks();
+      clearStateMarks();
       clearTrimmed();
       clearTitleBadge();
       return;
@@ -582,7 +640,7 @@ export function installSidebarEnhancer(
       return;
     }
 
-    const items = Array.from(sidebar.querySelectorAll(ITEM_SELECTOR));
+    const items = sidebar.querySelectorAll<HTMLElement>(ITEM_SELECTOR);
     const counts: Record<SidebarFilterMode, number> = {
       all: items.length,
       running: 0,
@@ -592,16 +650,46 @@ export function installSidebarEnhancer(
     let unreadOthers = 0;
     let matchedCount = 0;
     const nextMatched = new Set<HTMLElement>();
-    const nextCompacting = new Set<HTMLElement>();
+    const nextStates = new Map<HTMLElement, string>();
+    const nextInFolder = new Set<HTMLElement>();
+    const classifications = new Map<HTMLElement, ThreadClassification>();
 
-    for (const item of items) {
+    // Check active column compaction once per sync instead of inside the item loop.
+    const activeCol = document.querySelector("[data-chat-column]");
+    const activeColCompacting = activeCol
+      ? Boolean(compaction?.isScopeCompacting(activeCol) || isCompactingInDom(activeCol))
+      : false;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const key = item.getAttribute("data-thread-item");
       const info = classifySidebarThread(item);
-      const compacting = isItemCompacting(key, info.isCurrent);
-      if (compacting && item instanceof HTMLElement) {
-        item.setAttribute("data-t3p-compacting", "");
-        nextCompacting.add(item);
+      classifications.set(item, info);
+
+      const compacting =
+        Boolean(key && compaction?.isThreadCompacting(key)) ||
+        (info.isCurrent && activeColCompacting);
+
+      // Compute single O(1) CSS attribute state to replace expensive `:has(...)` selectors.
+      const state = info.isWaiting
+        ? "waiting"
+        : compacting
+          ? "compacting"
+          : info.isRunning
+            ? "running"
+            : "";
+      if (state) {
+        nextStates.set(item, state);
+        if (stateNodes.get(item) !== state) {
+          item.setAttribute("data-t3p-state", state);
+        }
       }
+
+      if (item.querySelector('[data-testid="sidebar-row-folder"]') !== null) {
+        nextInFolder.add(item);
+        if (!inFolderNodes.has(item)) item.setAttribute("data-t3p-in-folder", "");
+      }
+
       if (info.isRunning || compacting) counts.running++;
       if (info.isPinned) counts.pinned++;
       if (info.isAttention) {
@@ -613,19 +701,25 @@ export function installSidebarEnhancer(
           (activeFilter === "running" && (info.isRunning || compacting)) ||
           (activeFilter === "pinned" && info.isPinned) ||
           (activeFilter === "attention" && info.isAttention);
-        if (hit && item instanceof HTMLElement) {
-          item.setAttribute("data-t3p-filter-hit", "");
+        if (hit) {
           nextMatched.add(item);
+          if (!matchedNodes.has(item)) item.setAttribute("data-t3p-filter-hit", "");
           matchedCount++;
         }
       }
     }
 
-    for (const prev of compactingNodes) {
-      if (!nextCompacting.has(prev)) prev.removeAttribute("data-t3p-compacting");
+    for (const prev of stateNodes.keys()) {
+      if (!nextStates.has(prev)) prev.removeAttribute("data-t3p-state");
     }
-    compactingNodes.clear();
-    nextCompacting.forEach((el) => compactingNodes.add(el));
+    stateNodes.clear();
+    for (const [el, state] of nextStates) stateNodes.set(el, state);
+
+    for (const prev of inFolderNodes) {
+      if (!nextInFolder.has(prev)) prev.removeAttribute("data-t3p-in-folder");
+    }
+    inFolderNodes.clear();
+    for (const el of nextInFolder) inFolderNodes.add(el);
 
     if (opts.filter) {
       for (const prev of matchedNodes) {
@@ -633,16 +727,20 @@ export function installSidebarEnhancer(
       }
       matchedNodes.clear();
       nextMatched.forEach((el) => matchedNodes.add(el));
-      if (activeFilter === "all") sidebar.removeAttribute("data-t3p-sidebar-filter");
-      else sidebar.setAttribute("data-t3p-sidebar-filter", activeFilter);
+      if (activeFilter === "all") {
+        if (sidebar.hasAttribute("data-t3p-sidebar-filter"))
+          sidebar.removeAttribute("data-t3p-sidebar-filter");
+      } else if (sidebar.getAttribute("data-t3p-sidebar-filter") !== activeFilter) {
+        sidebar.setAttribute("data-t3p-sidebar-filter", activeFilter);
+      }
       syncToolbar(sidebar, counts, matchedCount);
     } else {
       removeToolbar();
     }
 
-    syncProjectColors(sidebar);
+    syncProjectColors(sidebar, items);
     syncDates(items);
-    syncProjectThreadLimit(sidebar);
+    syncProjectThreadLimit(sidebar, items, classifications);
 
     if (opts.unreadBadge) {
       const nextTitle = applyTitleBadge(document.title, unreadOthers);
@@ -657,31 +755,11 @@ export function installSidebarEnhancer(
     if (!disposed) frame ||= requestAnimationFrame(sync);
   }
 
-  const observer = new MutationObserver((records) => {
-    if (frame || disposed) return;
-    for (const { target, addedNodes, removedNodes } of records) {
-      if (!(target instanceof Element)) continue;
-      if (target.closest("[data-t3p-mount]")) continue;
-      if (
-        target.closest(SIDEBAR_SELECTOR) ||
-        target.closest(
-          '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]',
-        )
-      )
-        return schedule();
-      for (const node of [...addedNodes, ...removedNodes]) {
-        if (
-          node instanceof Element &&
-          (node.matches(SIDEBAR_SELECTOR) ||
-            node.matches(
-              '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]',
-            ) ||
-            node.querySelector(SIDEBAR_SELECTOR))
-        )
-          return schedule();
-      }
-    }
-  });
+  const fallbackObserver = domHub
+    ? null
+    : new MutationObserver(() => {
+        if (!frame && !disposed) schedule();
+      });
 
   const unsubCompaction = compaction?.subscribe(() => {
     if (opts.enabled) schedule();
@@ -697,30 +775,39 @@ export function installSidebarEnhancer(
       opts = { ...next };
       const isActive = opts.enabled;
       if (isActive && !wasActive) {
-        observer.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["aria-current", "aria-busy", "aria-expanded", "data-sidebar-section"],
-        });
+        if (domHub) {
+          unsubDom = domHub.subscribe("sidebar", schedule);
+        } else {
+          fallbackObserver?.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["aria-current", "aria-busy", "aria-expanded", "data-sidebar-section"],
+          });
+        }
       } else if (!isActive && wasActive) {
-        observer.disconnect();
+        unsubDom?.();
+        unsubDom = null;
+        fallbackObserver?.disconnect();
       }
       schedule();
     },
     refreshLabels() {
+      lastToolbarSig = "";
       if (opts.enabled) schedule();
     },
     dispose() {
       disposed = true;
       unsubCompaction?.();
-      observer.disconnect();
+      unsubDom?.();
+      unsubDom = null;
+      fallbackObserver?.disconnect();
       cancelAnimationFrame(frame);
       readerUnsub?.();
       removeToolbar();
       clearDates();
       clearProjectColors();
-      clearCompactingMarks();
+      clearStateMarks();
       clearTrimmed();
       clearTitleBadge();
     },
