@@ -373,19 +373,6 @@
   gap: 8px;
 }
 
-/* Custom CSS editor */
-.t3p-css-editor {
-  width: 100%;
-  min-height: 108px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--background);
-  color: var(--foreground);
-  font: 12px/1.5 var(--font-mono, monospace);
-  resize: vertical;
-}
-
 .t3p-slider {
   display: flex;
   align-items: center;

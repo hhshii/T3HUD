@@ -12,8 +12,6 @@ import { appearanceStyles, resolveAnimationFps, resolveOrbColors } from "../core
 import "./appearance.css";
 import "./settings.css";
 
-const CUSTOM_CSS_ID = "t3p-custom-css";
-
 export function installAppearance(host: PluginContext) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -32,25 +30,12 @@ export function installAppearance(host: PluginContext) {
       emptyFilter: t("filterEmpty"),
       showAll: t("filterShowAll"),
       filterAria: t("sidebarFilter"),
-      monitorTitle: t("monitorTitle"),
-      monitorRunning: t("monitorRunning"),
-      monitorWaiting: t("monitorWaiting"),
-      monitorCompacting: t("monitorCompacting"),
-      monitorDone: t("monitorDone"),
-      monitorClearDone: t("monitorClearDone"),
       folderShowMore: (count) => t("folderShowMore", { count }),
       folderShowLess: t("folderShowLess"),
-      confirmArchiveTitle: t("confirmArchiveTitle"),
-      confirmArchiveBody: (name) => t("confirmArchiveBody", { name }),
-      confirmArchiveCancel: t("confirmArchiveCancel"),
-      confirmArchiveOk: t("confirmArchiveOk"),
     }),
     compaction,
   );
-  const layout = installLayoutEnhancer(() => ({
-    outlineTitle: t("outlineTitle"),
-    turnLabel: (index) => t("outlineTurn", { index }),
-  }));
+  const layout = installLayoutEnhancer();
   const orb = installProgressOrb(
     () => ({
       title: t("progressOrbTitle"),
@@ -69,23 +54,7 @@ export function installAppearance(host: PluginContext) {
     compaction,
   );
 
-  let customStyleEl: HTMLStyleElement | null = null;
   let settings: HTMLElement | undefined;
-
-  const syncCustomCss = (enabled: boolean, css: string) => {
-    const text = enabled ? css.trim() : "";
-    if (!text) {
-      customStyleEl?.remove();
-      customStyleEl = null;
-      return;
-    }
-    if (!customStyleEl) {
-      customStyleEl = document.createElement("style");
-      customStyleEl.id = CUSTOM_CSS_ID;
-      document.head.append(customStyleEl);
-    }
-    if (customStyleEl.textContent !== text) customStyleEl.textContent = text;
-  };
 
   const renderPage = () => {
     if (settings)
@@ -130,31 +99,23 @@ export function installAppearance(host: PluginContext) {
       filter: options.sidebarFilter,
       dates: options.sidebarDates,
       projectColors: options.projectColors,
-      monitor: options.sidebarMonitor,
-      monitorKeepDone: options.sidebarMonitorKeepDone,
       projectThreadLimit: options.projectThreadLimit,
-      confirmArchive: options.confirmArchive,
-      hideLocalBadge: options.hideLocalBadge,
       unreadBadge: options.titleUnreadBadge,
     });
     layout.configure({
       enabled: options.enabled,
-      turnOutline: options.turnOutline,
       expandThinking: options.expandThinking,
-      collapseTools: options.collapseTools,
     });
     orb.configure({
       enabled: options.enabled && options.progressOrb,
       colors: resolveOrbColors(options),
       fps: resolveAnimationFps(options.animationFps),
     });
-    syncCustomCss(options.enabled && options.customCssEnabled, options.customCss);
     renderPage();
   }
   host.subscribeHud(paint);
   host.onLocaleChange(() => {
     sidebar.refreshLabels();
-    layout.refreshLabels();
     orb.refreshLabels();
     renderPage();
   });
@@ -185,7 +146,6 @@ export function installAppearance(host: PluginContext) {
     layout.dispose();
     orb.dispose();
     compaction.dispose();
-    syncCustomCss(false, "");
     for (const name of applied.keys()) {
       if (name.startsWith("--")) root.style.removeProperty(name);
       else root.removeAttribute(name);

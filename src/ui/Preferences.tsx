@@ -59,8 +59,6 @@ const groups: readonly (readonly [
       "sidebar",
       "sidebarPalette",
       "sidebarColor",
-      "sidebarMonitor",
-      "sidebarMonitorKeepDone",
       "projectColors",
       "selection",
       "sidebarDensity",
@@ -68,13 +66,10 @@ const groups: readonly (readonly [
       "projectThreadLimit",
       "sidebarFilter",
       "sidebarDates",
-      "confirmArchive",
-      "hideLocalBadge",
       "sidebarDividers",
       "titleUnreadBadge",
       "rowRadius",
       "sidebarFontSize",
-      "sidebarWidth",
     ],
   ],
   [
@@ -82,19 +77,14 @@ const groups: readonly (readonly [
     "layoutSection",
     [
       "compactLayout",
-      "width",
       "headerStyle",
       "composerStyle",
       "composerRadius",
       "hideVoiceButton",
       "messageLayout",
-      "turnOutline",
-      "detailsWidth",
       "bubbleRadius",
       "bubbleWidth",
       "replyRule",
-      "typeface",
-      "textSize",
       "lineHeight",
       "weight",
     ],
@@ -102,18 +92,7 @@ const groups: readonly (readonly [
   [
     "code",
     "codeAndTools",
-    [
-      "expandThinking",
-      "collapseTools",
-      "codeSize",
-      "codeRadius",
-      "codeMaxHeight",
-      "codeWrap",
-      "lineNumbers",
-      "inlineCode",
-      "customCssEnabled",
-      "customCss",
-    ],
+    ["expandThinking", "codeRadius", "codeMaxHeight", "lineNumbers", "inlineCode"],
   ],
 ] as const;
 
@@ -270,8 +249,6 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
     if (key === "orbColor" && options.orbPalette !== "custom") return true;
     if (key === "sidebarColor" && options.sidebarPalette !== "custom") return true;
     if (key === "bubbleColor" && options.bubblePalette !== "custom") return true;
-    if (key === "sidebarMonitorKeepDone" && !options.sidebarMonitor) return true;
-    if (key === "customCss" && !options.customCssEnabled) return true;
     return false;
   }
 
@@ -392,20 +369,6 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
       key === "bubblePalette"
     ) {
       return renderPaletteChips(key, disabled);
-    }
-    if (key === "customCss") {
-      return (
-        <textarea
-          id={id}
-          class="t3p-css-editor"
-          rows={5}
-          spellcheck={false}
-          disabled={disabled}
-          placeholder={t("customCssPlaceholder")}
-          value={options.customCss}
-          onInput={(e) => change({ customCss: e.currentTarget.value })}
-        />
-      );
     }
     if (typeof value === "boolean") {
       return (
@@ -586,8 +549,7 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
             key === "beamColor" ||
             key === "orbColor" ||
             key === "sidebarColor" ||
-            key === "bubbleColor" ||
-            key === "customCss";
+            key === "bubbleColor";
           return (
             <div key={key} class={stacked ? "t3p-row t3p-row-stacked" : "t3p-row"}>
               <label for={"t3p-" + key}>

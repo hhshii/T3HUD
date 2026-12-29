@@ -81,14 +81,10 @@ export const choices = {
   selection: ["native", "stripe", "tinted", "both", "pill"],
   bubblePalette: ["theme", "warm", "ocean", "emerald", "violet", "custom"],
   compactLayout: ["native", "compact", "ultra"],
-  width: ["native", "narrow", "balanced", "wide", "full"],
   headerStyle: ["native", "compact", "glass"],
   composerStyle: ["native", "floating", "minimal", "glass"],
   messageLayout: ["native", "cards", "editorial"],
-  detailsWidth: ["native", "compact", "wide"],
-  typeface: ["native", "sans", "serif", "mono"],
   weight: ["auto", "400", "500", "600"],
-  codeWrap: ["native", "wrap", "scroll"],
 } as const;
 
 // Zero keeps T3's own value for controls with a native option.
@@ -101,14 +97,11 @@ export const ranges = {
   tint: { min: 0, max: 40, step: 1, unit: "%" },
   bubbleRadius: { min: 2, max: 24, step: 1, unit: "px", native: true },
   bubbleWidth: { min: 50, max: 100, step: 5, unit: "%", native: true },
-  textSize: { min: 12, max: 22, step: 1, unit: "px", native: true },
   lineHeight: { min: 1.3, max: 2, step: 0.05, unit: "×", native: true },
-  codeSize: { min: 11, max: 20, step: 1, unit: "px", native: true },
   codeRadius: { min: 2, max: 18, step: 1, unit: "px", native: true },
   codeMaxHeight: { min: 280, max: 720, step: 40, unit: "px", native: true },
   rowRadius: { min: 2, max: 16, step: 1, unit: "px", native: true },
   sidebarFontSize: { min: 11, max: 15, step: 1, unit: "px", native: true },
-  sidebarWidth: { min: 220, max: 380, step: 10, unit: "px", native: true },
 } as const;
 
 export const colorKeys = [
@@ -120,7 +113,6 @@ export const colorKeys = [
 ] as const;
 export type ColorKey = (typeof colorKeys)[number];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const MAX_CUSTOM_CSS = 32768;
 
 type Selects = { [K in keyof typeof choices]: (typeof choices)[K][number] };
 export type Appearance = Selects &
@@ -134,20 +126,12 @@ export type Appearance = Selects &
     inlineCode: boolean;
     lineNumbers: boolean;
     projectColors: boolean;
-    sidebarMonitor: boolean;
-    sidebarMonitorKeepDone: boolean;
     sidebarFilter: boolean;
     sidebarDates: boolean;
     sidebarDividers: boolean;
-    confirmArchive: boolean;
-    hideLocalBadge: boolean;
     titleUnreadBadge: boolean;
-    turnOutline: boolean;
     hideVoiceButton: boolean;
     expandThinking: boolean;
-    collapseTools: boolean;
-    customCssEnabled: boolean;
-    customCss: string;
   };
 export type Preferences = Appearance & { locale: string };
 
@@ -179,41 +163,26 @@ export const defaults: Appearance = {
   replyRule: false,
   messageLayout: "native",
   compactLayout: "compact",
-  width: "native",
   headerStyle: "native",
-  detailsWidth: "native",
-  turnOutline: true,
-  typeface: "native",
-  textSize: 0,
   lineHeight: 0,
   weight: "auto",
-  codeSize: 0,
   codeRadius: 0,
-  codeWrap: "native",
   codeMaxHeight: 0,
   inlineCode: true,
   lineNumbers: false,
   expandThinking: false,
-  collapseTools: false,
   selection: "both",
   sidebar: "sweep",
   sidebarDensity: "compact",
   sidebarFolders: "enhanced",
   projectColors: true,
-  sidebarMonitor: true,
-  sidebarMonitorKeepDone: true,
   sidebarFilter: true,
   sidebarDates: true,
   projectThreadLimit: "native",
   sidebarDividers: false,
-  confirmArchive: true,
-  hideLocalBadge: false,
   sidebarFontSize: 0,
-  sidebarWidth: 0,
   rowRadius: 0,
   titleUnreadBadge: true,
-  customCssEnabled: false,
-  customCss: "",
 };
 
 export const presets = {
@@ -225,12 +194,9 @@ export const presets = {
     orbPalette: "ocean",
     sidebarPalette: "sky",
     compactLayout: "ultra",
-    width: "wide",
     headerStyle: "compact",
     composerStyle: "minimal",
-    textSize: 13,
     lineHeight: 1.45,
-    codeSize: 12,
     codeMaxHeight: 440,
     bubbleRadius: 8,
     composerRadius: 12,
@@ -244,9 +210,7 @@ export const presets = {
     sidebarFolders: "card",
     projectColors: true,
     sidebarDividers: true,
-    hideLocalBadge: true,
     sidebarFontSize: 12,
-    detailsWidth: "compact",
     tint: 12,
   },
   reading: {
@@ -257,12 +221,9 @@ export const presets = {
     sidebarPalette: "amber",
     bubblePalette: "warm",
     compactLayout: "native",
-    width: "narrow",
     headerStyle: "glass",
     composerStyle: "floating",
     messageLayout: "editorial",
-    typeface: "serif",
-    textSize: 16,
     lineHeight: 1.8,
     tint: 9,
     bubbleWidth: 88,
@@ -270,8 +231,6 @@ export const presets = {
     intensity: 0.8,
     beamSpeed: 0.75,
     halo: 35,
-    codeSize: 14,
-    codeWrap: "wrap",
     selection: "tinted",
     sidebar: "inner",
     sidebarDensity: "native",
@@ -285,7 +244,6 @@ export const presets = {
     sidebarPalette: "emerald",
     bubblePalette: "emerald",
     compactLayout: "compact",
-    width: "balanced",
     headerStyle: "glass",
     composerStyle: "floating",
     messageLayout: "cards",
@@ -308,7 +266,6 @@ export const presets = {
     sidebarPalette: "aurora",
     bubblePalette: "violet",
     compactLayout: "compact",
-    width: "wide",
     headerStyle: "glass",
     composerStyle: "glass",
     messageLayout: "cards",
@@ -349,7 +306,6 @@ export function projectPaletteFor(key: string): readonly [string, string] {
 
 function valid(name: keyof Appearance, value: unknown) {
   if (typeof defaults[name] === "boolean") return typeof value === "boolean";
-  if (name === "customCss") return typeof value === "string" && value.length <= MAX_CUSTOM_CSS;
   if ((colorKeys as readonly string[]).includes(name)) return normalizeHexColor(value) !== null;
   if (Object.hasOwn(choices, name)) {
     const values: readonly string[] = choices[name as keyof typeof choices];

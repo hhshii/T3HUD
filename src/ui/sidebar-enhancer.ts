@@ -9,11 +9,7 @@ export interface SidebarEnhancerOptions {
   filter: boolean;
   dates: boolean;
   projectColors: boolean;
-  monitor: boolean;
-  monitorKeepDone: boolean;
   projectThreadLimit: Appearance["projectThreadLimit"];
-  confirmArchive: boolean;
-  hideLocalBadge: boolean;
   unreadBadge: boolean;
 }
 
@@ -27,18 +23,8 @@ export interface SidebarLabels {
   emptyFilter: string;
   showAll: string;
   filterAria: string;
-  monitorTitle: string;
-  monitorRunning: string;
-  monitorWaiting: string;
-  monitorCompacting: string;
-  monitorDone: string;
-  monitorClearDone: string;
   folderShowMore: (count: number) => string;
   folderShowLess: string;
-  confirmArchiveTitle: string;
-  confirmArchiveBody: (name: string) => string;
-  confirmArchiveCancel: string;
-  confirmArchiveOk: string;
 }
 
 const SIDEBAR_SELECTOR = "[data-app-sidebar]";
@@ -53,58 +39,6 @@ const WARNING_STATUS_SELECTOR =
 const WAITING_SELECTOR = `${WARNING_STATUS_SELECTOR},.text-indigo-600`;
 const ATTENTION_SELECTOR = `${WARNING_STATUS_SELECTOR},.text-success-foreground,.text-error-foreground,.text-indigo-600`;
 const TITLE_PREFIX_RE = /^\(\d+\)\s+/;
-
-const LOCAL_MACHINE_LABELS = new Set([
-  "this computer",
-  "local",
-  "本机",
-  "此计算机",
-  "这台电脑",
-  "這台電腦",
-  "本機",
-  "このコンピュータ",
-  "このコンピューター",
-  "이 컴퓨터",
-  "cet ordinateur",
-  "dieser computer",
-  "este equipo",
-  "este computador",
-  "этот компьютер",
-  "bu bilgisayar",
-  "máy tính này",
-  "คอมพิวเตอร์เครื่องนี้",
-]);
-
-const ARCHIVE_ACTION_RE =
-  /\b(archive\s+(thread|project|chat|conversation)?|archiver|archivieren|archivar|arquivar|arşivle)\b|(归档|歸檔|封存|アーカイブ|보관|архивировать|lưu trữ|เก็บถาวร)/i;
-
-export function isLocalMachineLabel(text: string | null | undefined): boolean {
-  if (!text) return false;
-  return LOCAL_MACHINE_LABELS.has(text.trim().toLowerCase());
-}
-
-export function isArchiveTrigger(el: Element | null): HTMLElement | null {
-  if (!el) return null;
-  const trigger = el.closest<HTMLElement>('button,[role="menuitem"],[role="button"]');
-  if (!trigger || trigger.closest("[data-t3p-mount]")) return null;
-  const aria = trigger.getAttribute("aria-label") ?? "";
-  const title = trigger.getAttribute("title") ?? "";
-  const role = trigger.getAttribute("role") ?? "";
-  const text =
-    role === "menuitem" || trigger.tagName === "BUTTON" ? (trigger.textContent ?? "") : "";
-  // Never intercept unarchive buttons
-  if (/unarchive|取消归档|取消歸檔|復原|復元|보관 해제/i.test(`${aria} ${title} ${text}`)) {
-    return null;
-  }
-  if (
-    ARCHIVE_ACTION_RE.test(aria) ||
-    ARCHIVE_ACTION_RE.test(title) ||
-    (role === "menuitem" && ARCHIVE_ACTION_RE.test(text.trim()))
-  ) {
-    return trigger;
-  }
-  return null;
-}
 
 export function formatShortDate(ms: number, nowMs = Date.now()): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -209,12 +143,6 @@ async function loadThreadShellReader(): Promise<ThreadShellReader | null> {
   };
 }
 
-function readThreadTitle(item: Element): string {
-  const row = item.querySelector("[data-sidebar-row]");
-  const titleEl = row?.querySelector(".truncate");
-  return (titleEl?.textContent ?? row?.getAttribute("aria-label") ?? "").trim() || "Thread";
-}
-
 export function installSidebarEnhancer(
   getLabels: () => SidebarLabels,
   compaction?: CompactionTracker,
@@ -224,27 +152,18 @@ export function installSidebarEnhancer(
     filter: false,
     dates: false,
     projectColors: false,
-    monitor: false,
-    monitorKeepDone: true,
     projectThreadLimit: "native",
-    confirmArchive: false,
-    hideLocalBadge: false,
     unreadBadge: false,
   };
   let activeFilter: SidebarFilterMode = "all";
-  let monitorCollapsed = false;
   let frame = 0;
   let disposed = false;
   let toolbar: HTMLElement | null = null;
-  let monitorBox: HTMLElement | null = null;
   let emptyBanner: HTMLElement | null = null;
-  let confirmBackdrop: HTMLElement | null = null;
-  let bypassArchiveTarget: HTMLElement | null = null;
   let dateMap = new Map<string, number>();
   let readerUnsub: (() => void) | null = null;
   let readerLoaded = false;
   let badgeApplied = false;
-  let monitorSig = "";
 
   const expandedFolders = new Set<string>();
   const userExpandedTrimmed = new Set<string>();
@@ -253,10 +172,7 @@ export function installSidebarEnhancer(
   const datedNodes = new Set<HTMLElement>();
   const matchedNodes = new Set<HTMLElement>();
   const coloredNodes = new Set<HTMLElement>();
-  const hiddenLocalNodes = new Set<HTMLElement>();
   const compactingNodes = new Set<HTMLElement>();
-  const seenRunning = new Map<string, string>();
-  const keptDone = new Map<string, string>();
 
   function ensureReader() {
     if (readerLoaded || disposed) return;
@@ -291,13 +207,6 @@ export function installSidebarEnhancer(
       el.removeAttribute("data-t3p-proj");
     }
     coloredNodes.clear();
-  }
-
-  function clearLocalHidden() {
-    for (const el of hiddenLocalNodes) {
-      el.removeAttribute("data-t3p-local-hidden");
-    }
-    hiddenLocalNodes.clear();
   }
 
   function clearCompactingMarks() {
@@ -338,92 +247,6 @@ export function installSidebarEnhancer(
     emptyBanner = null;
     activeFilter = "all";
     clearFilterMarks();
-  }
-
-  function removeMonitor() {
-    monitorBox?.remove();
-    monitorBox = null;
-    monitorSig = "";
-  }
-
-  function closeConfirmDialog() {
-    confirmBackdrop?.remove();
-    confirmBackdrop = null;
-  }
-
-  function showArchiveConfirm(target: HTMLElement) {
-    closeConfirmDialog();
-    const labels = getLabels();
-    const item = target.closest(ITEM_SELECTOR);
-    const title = item ? readThreadTitle(item) : (target.getAttribute("aria-label") ?? "");
-
-    const backdrop = document.createElement("div");
-    backdrop.className = "t3p-confirm-backdrop";
-    backdrop.dataset.t3pMount = "archive-confirm";
-
-    const dialog = document.createElement("div");
-    dialog.className = "t3p-confirm-dialog";
-    dialog.setAttribute("role", "alertdialog");
-    dialog.setAttribute("aria-modal", "true");
-
-    const heading = document.createElement("h3");
-    heading.textContent = labels.confirmArchiveTitle;
-
-    const body = document.createElement("p");
-    body.textContent = labels.confirmArchiveBody(title || "Thread");
-
-    const actions = document.createElement("div");
-    actions.className = "t3p-confirm-actions";
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "t3p-confirm-cancel";
-    cancelBtn.textContent = labels.confirmArchiveCancel;
-    cancelBtn.onclick = () => closeConfirmDialog();
-
-    const okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "t3p-confirm-ok";
-    okBtn.textContent = labels.confirmArchiveOk;
-    okBtn.onclick = () => {
-      closeConfirmDialog();
-      if (!target.isConnected) return;
-      bypassArchiveTarget = target;
-      try {
-        target.click();
-      } finally {
-        bypassArchiveTarget = null;
-      }
-    };
-
-    actions.append(cancelBtn, okBtn);
-    dialog.append(heading, body, actions);
-    backdrop.append(dialog);
-    backdrop.onclick = (e) => {
-      if (e.target === backdrop) closeConfirmDialog();
-    };
-    dialog.onkeydown = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeConfirmDialog();
-      }
-    };
-
-    document.body.append(backdrop);
-    confirmBackdrop = backdrop;
-    // Focus Cancel by default to prevent accidental archive on Enter.
-    cancelBtn.focus();
-  }
-
-  function onDocumentClick(event: MouseEvent) {
-    if (!opts.enabled || !opts.confirmArchive || disposed) return;
-    if (!(event.target instanceof Element)) return;
-    const trigger = isArchiveTrigger(event.target);
-    if (!trigger) return;
-    if (bypassArchiveTarget === trigger) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    showArchiveConfirm(trigger);
   }
 
   function buildToolbar(): HTMLElement {
@@ -524,8 +347,7 @@ export function installSidebarEnhancer(
 
     if (activeFilter !== "all" && matchedCount === 0) {
       if (!emptyBanner) emptyBanner = buildEmptyBanner();
-      const anchor = monitorBox?.isConnected ? monitorBox : toolbar;
-      if (emptyBanner.previousElementSibling !== anchor) anchor.after(emptyBanner);
+      if (emptyBanner.previousElementSibling !== toolbar) toolbar.after(emptyBanner);
       const [textEl, btnEl] = emptyBanner.children;
       if (textEl) textEl.textContent = labels.emptyFilter;
       if (btnEl) btnEl.textContent = labels.showAll;
@@ -534,179 +356,13 @@ export function installSidebarEnhancer(
     }
   }
 
-  function isItemCompacting(item: Element, key: string | null, isCurrent: boolean): boolean {
+  function isItemCompacting(key: string | null, isCurrent: boolean): boolean {
     if (key && compaction?.isThreadCompacting(key)) return true;
     if (isCurrent) {
       const col = document.querySelector("[data-chat-column]");
       if (col && (compaction?.isScopeCompacting(col) || isCompactingInDom(col))) return true;
     }
     return false;
-  }
-
-  function syncMonitor(sidebar: Element, items: Element[]) {
-    if (!opts.monitor) {
-      removeMonitor();
-      seenRunning.clear();
-      keptDone.clear();
-      return;
-    }
-    const content = sidebar.querySelector(CONTENT_SELECTOR);
-    if (!content) return;
-
-    const currentRunning = new Map<
-      string,
-      {
-        key: string;
-        title: string;
-        state: "running" | "waiting" | "compacting" | "done";
-        isCurrent: boolean;
-      }
-    >();
-    const presentKeys = new Set<string>();
-
-    for (const item of items) {
-      const key = item.getAttribute("data-thread-item");
-      if (!key) continue;
-      presentKeys.add(key);
-      const info = classifySidebarThread(item);
-      const compacting = isItemCompacting(item, key, info.isCurrent);
-      const title = readThreadTitle(item);
-      if (info.isRunning || info.isWaiting || compacting) {
-        keptDone.delete(key);
-        seenRunning.set(key, title);
-        currentRunning.set(key, {
-          key,
-          title,
-          state: info.isWaiting ? "waiting" : compacting ? "compacting" : "running",
-          isCurrent: info.isCurrent,
-        });
-      } else if (info.isCurrent) {
-        keptDone.delete(key);
-      }
-    }
-
-    // Track transitions from running -> completed
-    for (const [key, title] of Array.from(seenRunning.entries())) {
-      if (!currentRunning.has(key)) {
-        seenRunning.delete(key);
-        if (opts.monitorKeepDone && presentKeys.has(key)) {
-          const item = sidebar.querySelector(
-            `${ITEM_SELECTOR}[data-thread-item="${CSS.escape(key)}"]`,
-          );
-          const isCurrent = item?.querySelector('[data-sidebar-row][aria-current="page"]') !== null;
-          if (!isCurrent) keptDone.set(key, title);
-        }
-      }
-    }
-    if (!opts.monitorKeepDone) keptDone.clear();
-    for (const key of Array.from(keptDone.keys())) {
-      if (!presentKeys.has(key)) keptDone.delete(key);
-    }
-
-    const entries = [
-      ...Array.from(currentRunning.values()),
-      ...Array.from(keptDone.entries()).map(([key, title]) => ({
-        key,
-        title,
-        state: "done" as const,
-        isCurrent: false,
-      })),
-    ];
-
-    if (entries.length === 0) {
-      removeMonitor();
-      return;
-    }
-
-    const labels = getLabels();
-    const nextSig =
-      `${monitorCollapsed}|${labels.monitorTitle}|` +
-      entries.map((e) => `${e.key}:${e.state}:${e.isCurrent}:${e.title}`).join("\n");
-
-    if (!monitorBox) {
-      monitorBox = document.createElement("section");
-      monitorBox.className = "t3p-sidebar-monitor";
-      monitorBox.dataset.t3pMount = "sidebar-monitor";
-    }
-    if (toolbar?.isConnected) {
-      if (monitorBox.previousElementSibling !== toolbar) toolbar.after(monitorBox);
-    } else if (monitorBox.parentElement !== content) {
-      content.prepend(monitorBox);
-    }
-
-    if (nextSig === monitorSig) return;
-    monitorSig = nextSig;
-
-    const head = document.createElement("div");
-    head.className = "t3p-monitor-head";
-
-    const toggleBtn = document.createElement("button");
-    toggleBtn.type = "button";
-    toggleBtn.className = "t3p-monitor-toggle";
-    toggleBtn.setAttribute("aria-expanded", String(!monitorCollapsed));
-    toggleBtn.textContent = `${monitorCollapsed ? "▸" : "▾"} ${labels.monitorTitle} (${entries.length})`;
-    toggleBtn.onclick = () => {
-      monitorCollapsed = !monitorCollapsed;
-      schedule();
-    };
-    head.append(toggleBtn);
-
-    if (keptDone.size > 0) {
-      const clearBtn = document.createElement("button");
-      clearBtn.type = "button";
-      clearBtn.className = "t3p-monitor-clear";
-      clearBtn.textContent = labels.monitorClearDone;
-      clearBtn.onclick = () => {
-        keptDone.clear();
-        schedule();
-      };
-      head.append(clearBtn);
-    }
-
-    const children: Node[] = [head];
-    if (!monitorCollapsed) {
-      const list = document.createElement("div");
-      list.className = "t3p-monitor-list";
-      for (const entry of entries) {
-        const rowBtn = document.createElement("button");
-        rowBtn.type = "button";
-        rowBtn.className = "t3p-monitor-row";
-        rowBtn.dataset.state = entry.state;
-        rowBtn.toggleAttribute("data-current", entry.isCurrent);
-
-        const dot = document.createElement("span");
-        dot.className = "t3p-monitor-dot";
-        dot.setAttribute("aria-hidden", "true");
-
-        const titleSpan = document.createElement("span");
-        titleSpan.className = "t3p-monitor-title";
-        titleSpan.textContent = entry.title;
-
-        const badge = document.createElement("span");
-        badge.className = "t3p-monitor-badge";
-        badge.textContent =
-          entry.state === "waiting"
-            ? labels.monitorWaiting
-            : entry.state === "compacting"
-              ? labels.monitorCompacting
-              : entry.state === "done"
-                ? labels.monitorDone
-                : labels.monitorRunning;
-
-        rowBtn.append(dot, titleSpan, badge);
-        rowBtn.onclick = () => {
-          keptDone.delete(entry.key);
-          const target = sidebar.querySelector<HTMLElement>(
-            `${ITEM_SELECTOR}[data-thread-item="${CSS.escape(entry.key)}"] [data-sidebar-row]`,
-          );
-          target?.click();
-          schedule();
-        };
-        list.append(rowBtn);
-      }
-      children.push(list);
-    }
-    monitorBox.replaceChildren(...children);
   }
 
   function syncProjectColors(sidebar: Element) {
@@ -755,33 +411,6 @@ export function installSidebarEnhancer(
         el.style.removeProperty("--t3p-proj-c2");
         el.removeAttribute("data-t3p-proj");
         coloredNodes.delete(el);
-      }
-    }
-  }
-
-  function syncLocalBadge(sidebar: Element) {
-    if (!opts.hideLocalBadge) {
-      clearLocalHidden();
-      return;
-    }
-    const seen = new Set<HTMLElement>();
-    const candidates = sidebar.querySelectorAll<HTMLElement>(
-      'span[role="img"][aria-label], span.text-secondary-label',
-    );
-    for (const el of candidates) {
-      if (el.closest("[data-t3p-mount]")) continue;
-      const aria = el.getAttribute("aria-label");
-      const text = el.textContent;
-      if (isLocalMachineLabel(aria) || (el.childElementCount <= 2 && isLocalMachineLabel(text))) {
-        el.setAttribute("data-t3p-local-hidden", "");
-        hiddenLocalNodes.add(el);
-        seen.add(el);
-      }
-    }
-    for (const el of hiddenLocalNodes) {
-      if (!el.isConnected || !seen.has(el)) {
-        el.removeAttribute("data-t3p-local-hidden");
-        hiddenLocalNodes.delete(el);
       }
     }
   }
@@ -940,14 +569,11 @@ export function installSidebarEnhancer(
     if (disposed) return;
     if (!opts.enabled) {
       removeToolbar();
-      removeMonitor();
       clearDates();
       clearProjectColors();
-      clearLocalHidden();
       clearCompactingMarks();
       clearTrimmed();
       clearTitleBadge();
-      closeConfirmDialog();
       return;
     }
     const sidebar = document.querySelector(SIDEBAR_SELECTOR);
@@ -971,7 +597,7 @@ export function installSidebarEnhancer(
     for (const item of items) {
       const key = item.getAttribute("data-thread-item");
       const info = classifySidebarThread(item);
-      const compacting = isItemCompacting(item, key, info.isCurrent);
+      const compacting = isItemCompacting(key, info.isCurrent);
       if (compacting && item instanceof HTMLElement) {
         item.setAttribute("data-t3p-compacting", "");
         nextCompacting.add(item);
@@ -1014,9 +640,7 @@ export function installSidebarEnhancer(
       removeToolbar();
     }
 
-    syncMonitor(sidebar, items);
     syncProjectColors(sidebar);
-    syncLocalBadge(sidebar);
     syncDates(items);
     syncProjectThreadLimit(sidebar);
 
@@ -1063,34 +687,15 @@ export function installSidebarEnhancer(
     if (opts.enabled) schedule();
   });
 
-  document.addEventListener("click", onDocumentClick, true);
-
   return {
     configure(next: SidebarEnhancerOptions) {
-      const wasActive =
-        opts.enabled &&
-        (opts.filter ||
-          opts.dates ||
-          opts.projectColors ||
-          opts.monitor ||
-          opts.projectThreadLimit !== "native" ||
-          opts.hideLocalBadge ||
-          opts.unreadBadge);
+      const wasActive = opts.enabled;
       if (next.projectThreadLimit !== opts.projectThreadLimit) {
         expandedFolders.clear();
         userExpandedTrimmed.clear();
       }
-      if (!next.confirmArchive) closeConfirmDialog();
       opts = { ...next };
-      const isActive =
-        opts.enabled &&
-        (opts.filter ||
-          opts.dates ||
-          opts.projectColors ||
-          opts.monitor ||
-          opts.projectThreadLimit !== "native" ||
-          opts.hideLocalBadge ||
-          opts.unreadBadge);
+      const isActive = opts.enabled;
       if (isActive && !wasActive) {
         observer.observe(document.body, {
           childList: true,
@@ -1104,25 +709,20 @@ export function installSidebarEnhancer(
       schedule();
     },
     refreshLabels() {
-      monitorSig = "";
       if (opts.enabled) schedule();
     },
     dispose() {
       disposed = true;
       unsubCompaction?.();
-      document.removeEventListener("click", onDocumentClick, true);
       observer.disconnect();
       cancelAnimationFrame(frame);
       readerUnsub?.();
       removeToolbar();
-      removeMonitor();
       clearDates();
       clearProjectColors();
-      clearLocalHidden();
       clearCompactingMarks();
       clearTrimmed();
       clearTitleBadge();
-      closeConfirmDialog();
     },
   };
 }

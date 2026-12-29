@@ -123,18 +123,14 @@ export function appearanceStyles(options: Appearance) {
   flag("message-layout", options.messageLayout);
   flag("compact-layout", options.compactLayout);
   flag("header-style", options.headerStyle);
-  flag("details-width", options.detailsWidth);
   flag("inline-code", options.inlineCode);
   flag("numbers", options.lineNumbers);
-  flag("code-wrap", options.codeWrap);
   flag("selection", options.selection);
   flag("sidebar", options.sidebar);
   flag("sidebar-density", options.sidebarDensity);
   flag("sidebar-folders", options.sidebarFolders);
   flag("project-colors", options.projectColors);
   flag("sidebar-dividers", options.sidebarDividers);
-  flag("width", options.width);
-  flag("typeface", options.typeface);
 
   if (options.weight !== "auto") add("weight", options.weight);
   if (options.lineHeight) add("leading", options.lineHeight);
@@ -144,9 +140,6 @@ export function appearanceStyles(options: Appearance) {
   if (options.composerRadius) add("composer-radius", options.composerRadius, "px");
   if (options.rowRadius) add("row-radius", options.rowRadius, "px");
   if (options.sidebarFontSize) add("sidebar-font-size", options.sidebarFontSize, "px");
-  if (options.sidebarWidth) add("sidebar-width", options.sidebarWidth, "px");
-  if (options.textSize) add("text-size", options.textSize, "px");
-  if (options.codeSize) add("code-size", options.codeSize, "px");
   if (options.codeRadius) add("code-radius", options.codeRadius, "px");
   if (options.codeMaxHeight) add("code-max-height", options.codeMaxHeight, "px");
   return styles;

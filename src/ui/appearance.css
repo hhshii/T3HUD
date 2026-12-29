@@ -178,21 +178,8 @@
 }
 
 /* ----------------------------------------------------------------------------
- * 3. Chat Layout, Header, Width, Compact Density & Message Layouts
+ * 3. Chat Layout, Header, Compact Density & Message Layouts
  * ---------------------------------------------------------------------------- */
-
-:root[data-t3p-width="narrow"] [data-chat-column] {
-  --chat-content-max-width: 42rem;
-}
-:root[data-t3p-width="balanced"] [data-chat-column] {
-  --chat-content-max-width: 54rem;
-}
-:root[data-t3p-width="wide"] [data-chat-column] {
-  --chat-content-max-width: 68rem;
-}
-:root[data-t3p-width="full"] [data-chat-column] {
-  --chat-content-max-width: 100%;
-}
 
 :root[data-t3p-header-style="compact"] [data-chat-column] {
   --workspace-topbar-height: 40px;
@@ -202,13 +189,6 @@
   backdrop-filter: blur(14px) saturate(135%);
   -webkit-backdrop-filter: blur(14px) saturate(135%);
   border-bottom: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
-}
-
-:root[data-t3p-details-width="compact"] {
-  --thread-details-panel-width: 15rem;
-}
-:root[data-t3p-details-width="wide"] {
-  --thread-details-panel-width: 21rem;
 }
 
 /* Codex-inspired compact chat layout */
@@ -285,34 +265,10 @@
   border-inline-start: 3px solid var(--t3p-bubble-color);
 }
 
-/* Turn jump highlight flash */
-[data-t3p-jump-flash] [data-user-message-bubble] {
-  outline: 2px solid color-mix(in oklab, var(--t3p-theme) 72%, transparent);
-  outline-offset: 2px;
-  transition: outline-color 240ms var(--t3p-ease-out);
-}
-
 /* ----------------------------------------------------------------------------
- * 4. Typography & Code Blocks
+ * 4. Reading Rhythm & Code Blocks
  * ---------------------------------------------------------------------------- */
 
-:root[data-t3p-typeface="sans"] {
-  --t3p-family: var(--font-sans, system-ui);
-}
-:root[data-t3p-typeface="serif"] {
-  --t3p-family: "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", serif;
-}
-:root[data-t3p-typeface="mono"] {
-  --t3p-family: var(--font-mono, monospace);
-}
-:root[data-t3p-typeface]
-  :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
-  font-family: var(--t3p-family);
-}
-:root[data-t3p-text-size]
-  :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
-  font-size: var(--t3p-text-size);
-}
 :root[data-t3p-leading]
   :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
   line-height: var(--t3p-leading);
@@ -320,9 +276,6 @@
 :root[data-t3p-weight]
   :is([data-message-role] .chat-markdown, [data-chat-composer-form] .composer-tiptap) {
   font-weight: var(--t3p-weight);
-}
-:root[data-t3p-code-size] [data-message-role] .chat-markdown-codeblock {
-  --font-size-code: var(--t3p-code-size);
 }
 :root[data-t3p-code-radius] [data-message-role] .chat-markdown-codeblock {
   border-radius: var(--t3p-code-radius);
@@ -336,23 +289,6 @@
   color: color-mix(in oklab, var(--t3p-theme) 68%, var(--foreground));
   border-radius: 4px;
   padding-inline: 0.3em;
-}
-:root[data-t3p-code-wrap="wrap"]
-  [data-message-role]
-  .chat-markdown-codeblock
-  :is(pre, pre code, .line) {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-:root[data-t3p-code-wrap="scroll"]
-  [data-message-role]
-  .chat-markdown-codeblock
-  :is(pre, pre code, .line) {
-  white-space: pre;
-  overflow-wrap: normal;
-}
-:root[data-t3p-code-wrap="scroll"] [data-message-role] .chat-markdown-codeblock pre {
-  overflow-x: auto;
 }
 :root[data-t3p-numbers] [data-message-role] .chat-markdown-shiki pre:has(code > .line) {
   counter-reset: t3p-line;
@@ -374,144 +310,9 @@
 }
 
 /* ----------------------------------------------------------------------------
- * 5. Persistent Conversation Turn Outline Rail
+ * 5. Sidebar Optimizations (Density, Folders, Selection, Filter, Dates)
  * ---------------------------------------------------------------------------- */
 
-[data-chat-canvas]:has(> .t3p-turn-outline) {
-  position: relative;
-}
-.t3p-turn-outline {
-  position: absolute;
-  inset-inline-end: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  padding: 8px 4px;
-}
-.t3p-outline-ticks {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 5px;
-  max-height: 44vh;
-  overflow: hidden;
-  padding: 4px 2px;
-}
-.t3p-outline-tick {
-  display: block;
-  width: 11px;
-  height: 3px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--muted-foreground) 46%, transparent);
-  transition:
-    transform 160ms var(--t3p-ease-out),
-    background-color 160ms ease,
-    opacity 160ms ease;
-  opacity: 0.65;
-  transform-origin: right center;
-}
-.t3p-outline-tick[data-active] {
-  background: var(--t3p-theme);
-  opacity: 1;
-  transform: scaleX(1.75);
-}
-.t3p-outline-panel {
-  position: absolute;
-  inset-inline-end: calc(100% + 4px);
-  top: 50%;
-  width: 248px;
-  max-height: min(62vh, 420px);
-  display: flex;
-  flex-direction: column;
-  border-radius: 11px;
-  background: color-mix(in oklab, var(--popover, var(--card, var(--background))) 94%, transparent);
-  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
-  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 28%);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%) translateX(6px) scale(0.96);
-  transform-origin: right center;
-  transition:
-    opacity 160ms var(--t3p-ease-out),
-    transform 180ms var(--t3p-ease-out);
-  overflow: hidden;
-}
-.t3p-turn-outline:is(:hover, :focus-within) .t3p-outline-panel {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(-50%) translateX(0) scale(1);
-}
-.t3p-outline-heading {
-  padding: 8px 11px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--muted-foreground);
-  border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
-}
-.t3p-outline-list {
-  overflow-y: auto;
-  padding: 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.t3p-outline-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--foreground);
-  font: 12px/1.35 inherit;
-  text-align: start;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-.t3p-outline-num {
-  flex-shrink: 0;
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  color: var(--muted-foreground);
-}
-.t3p-outline-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.t3p-outline-item[data-active] {
-  background: color-mix(in oklab, var(--t3p-theme) 15%, transparent);
-}
-.t3p-outline-item[data-active] .t3p-outline-num {
-  color: var(--t3p-theme);
-}
-@media (hover: hover) and (pointer: fine) {
-  .t3p-outline-item:hover {
-    background: color-mix(in oklab, var(--t3p-theme) 10%, var(--accent, transparent));
-  }
-}
-@media (max-width: 720px) {
-  .t3p-turn-outline {
-    display: none;
-  }
-}
-
-/* ----------------------------------------------------------------------------
- * 6. Sidebar Optimizations (Density, Width, Folders, Selection, Filter, Dates)
- * ---------------------------------------------------------------------------- */
-
-:root[data-t3p-sidebar-width] [data-slot="sidebar-wrapper"] {
-  --sidebar-width: var(--t3p-sidebar-width) !important;
-}
 :root[data-t3p-sidebar-font-size] [data-app-sidebar] [data-sidebar-row] {
   font-size: var(--t3p-sidebar-font-size);
 }
@@ -979,135 +780,10 @@
 }
 
 /* ----------------------------------------------------------------------------
- * 9. Sidebar Pinned In-Progress Monitor Group, Folder Trim & Local Badge Hide
+ * 8. Folder Thread Display Limit
  * ---------------------------------------------------------------------------- */
 
-.t3p-sidebar-monitor {
-  margin: 6px 4px 8px;
-  padding: 6px;
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--t3p-sidebar-c1) 7%, var(--sidebar, var(--background)));
-  border: 1px solid
-    color-mix(in oklab, var(--t3p-sidebar-c1) 24%, var(--sidebar-border, var(--border)));
-}
-.t3p-monitor-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 2px 4px;
-}
-.t3p-monitor-toggle,
-.t3p-monitor-clear {
-  border: 0;
-  background: transparent;
-  padding: 2px 4px;
-  border-radius: 5px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.t3p-monitor-toggle {
-  font-weight: 600;
-  color: color-mix(
-    in oklab,
-    var(--t3p-sidebar-c1) 74%,
-    var(--sidebar-foreground, var(--foreground))
-  );
-  letter-spacing: 0.01em;
-}
-.t3p-monitor-clear {
-  color: var(--sidebar-muted-foreground, var(--muted-foreground));
-}
-.t3p-monitor-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.t3p-monitor-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 5px 7px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--sidebar-foreground, var(--foreground));
-  font: 12px/1.3 inherit;
-  text-align: start;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.t3p-monitor-row[data-current] {
-  background: color-mix(in oklab, var(--t3p-theme) 16%, transparent);
-}
-.t3p-monitor-row[data-state="waiting"] {
-  background: color-mix(in oklab, #f59e0b 12%, transparent);
-}
-.t3p-monitor-row[data-state="compacting"] {
-  background: color-mix(in oklab, #a855f7 13%, transparent);
-}
-.t3p-monitor-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--t3p-sidebar-c1);
-}
-.t3p-monitor-row[data-state="waiting"] .t3p-monitor-dot {
-  background: #f59e0b;
-}
-.t3p-monitor-row[data-state="compacting"] .t3p-monitor-dot {
-  background: #a855f7;
-}
-.t3p-monitor-row[data-state="done"] .t3p-monitor-dot {
-  background: #10b981;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .t3p-monitor-row:is([data-state="running"], [data-state="waiting"], [data-state="compacting"])
-    .t3p-monitor-dot {
-    animation: t3p-soft-pulse 1.2s ease-in-out infinite alternate;
-  }
-}
-.t3p-monitor-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.t3p-monitor-badge {
-  flex-shrink: 0;
-  padding: 1px 5px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 550;
-  color: var(--sidebar-muted-foreground, var(--muted-foreground));
-  background: color-mix(in oklab, var(--sidebar-border, var(--border)) 42%, transparent);
-}
-.t3p-monitor-row[data-state="waiting"] .t3p-monitor-badge {
-  color: #f59e0b;
-  background: color-mix(in oklab, #f59e0b 16%, transparent);
-}
-.t3p-monitor-row[data-state="compacting"] .t3p-monitor-badge {
-  color: #c084fc;
-  background: color-mix(in oklab, #a855f7 18%, transparent);
-}
-.t3p-monitor-row[data-state="done"] .t3p-monitor-badge {
-  color: #10b981;
-  background: color-mix(in oklab, #10b981 15%, transparent);
-}
-@media (hover: hover) and (pointer: fine) {
-  .t3p-monitor-row:hover,
-  .t3p-monitor-toggle:hover,
-  .t3p-monitor-clear:hover {
-    background: var(--sidebar-row-hover, var(--accent));
-  }
-}
-
-/* Folder thread display limit & local badge hide */
-[data-t3p-folder-trimmed],
-[data-t3p-local-hidden] {
+[data-t3p-folder-trimmed] {
   display: none !important;
 }
 .t3p-folder-trim-row {
@@ -1131,81 +807,7 @@
 }
 
 /* ----------------------------------------------------------------------------
- * 10. Archive Confirmation Modal
- * ---------------------------------------------------------------------------- */
-
-.t3p-confirm-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgb(0 0 0 / 48%);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  opacity: 1;
-  transition: opacity 160ms var(--t3p-ease-out);
-  @starting-style {
-    opacity: 0;
-  }
-}
-.t3p-confirm-dialog {
-  width: min(100%, 380px);
-  padding: 18px 20px;
-  border-radius: 14px;
-  background: var(--popover, var(--card, var(--background)));
-  color: var(--foreground);
-  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
-  box-shadow: 0 20px 48px -12px rgb(0 0 0 / 45%);
-  transform: scale(1);
-  transition: transform 180ms var(--t3p-ease-out);
-  @starting-style {
-    transform: scale(0.95);
-  }
-}
-.t3p-confirm-dialog h3 {
-  margin: 0 0 8px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.t3p-confirm-dialog p {
-  margin: 0 0 16px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
-}
-.t3p-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.t3p-confirm-actions button {
-  min-height: 32px;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font: 550 13px/1 inherit;
-  cursor: pointer;
-}
-.t3p-confirm-cancel {
-  background: var(--muted);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-}
-.t3p-confirm-ok {
-  background: #f59e0b;
-  color: #111827;
-  border: 1px solid transparent;
-}
-.t3p-confirm-actions button:focus-visible {
-  outline: 2px solid var(--t3p-theme);
-  outline-offset: 2px;
-}
-
-/* ----------------------------------------------------------------------------
- * 11. 3D Task Progress Particle Orb Card (Thread Details)
+ * 9. 3D Task Progress Particle Orb Card (Thread Details)
  * ---------------------------------------------------------------------------- */
 
 .t3p-orb-host {

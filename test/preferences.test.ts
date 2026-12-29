@@ -27,8 +27,6 @@ import {
   classifySidebarThread,
   extractEpochMs,
   formatShortDate,
-  isArchiveTrigger,
-  isLocalMachineLabel,
   stripTitleBadge,
 } from "../src/ui/sidebar-enhancer.ts";
 import { ORB_STAGES, buildFormation } from "../src/ui/progress-orb.ts";
@@ -38,11 +36,7 @@ import {
   isCompactingInDom,
   isCompactingText,
 } from "../src/ui/compaction-state.ts";
-import {
-  extractTurnSnippet,
-  shouldAutoCollapseTool,
-  shouldAutoExpandThinking,
-} from "../src/ui/layout-enhancer.ts";
+import { shouldAutoExpandThinking } from "../src/ui/layout-enhancer.ts";
 
 function fixture() {
   const data = new Map<string, string>();
@@ -93,11 +87,36 @@ describe("appearance settings", () => {
     });
     expect(reads).not.toContain("t3hud.devices.v1");
     host.setGlow(true);
-    host.setOptions({ codeSize: 15, accentColor: "#10B981" });
+    host.setOptions({ codeRadius: 10, accentColor: "#10B981" });
     expect(host.getOptions().accentColor).toBe("#10b981");
     expect(preferences(make())).toEqual(preferences(host));
     expect(JSON.parse(data.get(appearanceStorage)!)).toEqual(host.getOptions());
     expect(data.get("t3hud.devices.v1")).toBe("unrelated");
+  });
+
+  it("silently drops removed legacy keys that T3 now handles natively", () => {
+    const { make, data } = fixture();
+    data.set(
+      appearanceStorage,
+      JSON.stringify({
+        accentColor: "#10b981",
+        turnOutline: true,
+        sidebarMonitor: true,
+        confirmArchive: true,
+        hideLocalBadge: true,
+        width: "wide",
+        textSize: 16,
+        codeWrap: "wrap",
+        collapseTools: true,
+        customCssEnabled: true,
+        customCss: "body {}",
+      }),
+    );
+    const opts = make().getOptions();
+    expect(opts.accentColor).toBe("#10b981");
+    expect("turnOutline" in opts).toBe(false);
+    expect("sidebarMonitor" in opts).toBe(false);
+    expect("confirmArchive" in opts).toBe(false);
   });
 
   it("applies every preset in one update and leaves the locale alone", () => {
@@ -163,21 +182,18 @@ describe("appearance settings", () => {
       { glow: "false" },
       { beamSpeed: 0 },
       { intensity: 1.1 },
-      { codeSize: 2 },
+      { codeRadius: 1 },
       { locale: "fr-invalid" },
       { weight: "300" },
-      { codeWrap: "invalid" },
       { sidebar: "fixed" },
       { accentColor: "red" },
       { beamColor: "#12345" },
       { beamPalette: "rainbow" },
       { sidebarPalette: "invalid" },
       { sidebarDensity: "tiny" },
-      { sidebarWidth: 100 },
       { headerStyle: "opaque" },
       { composerStyle: "neon" },
       { messageLayout: "grid" },
-      { customCss: "x".repeat(40000) },
       { tint: 2, enabled: true, locale: "constructor" },
     ]) {
       expect(() =>
@@ -200,7 +216,7 @@ describe("appearance settings", () => {
     expect(make().getOptions()).toEqual(defaults);
     data.set(
       appearanceStorage,
-      JSON.stringify({ glow: false, codeSize: -5, tint: 36, accentColor: "bad" }),
+      JSON.stringify({ glow: false, codeRadius: -5, tint: 36, accentColor: "bad" }),
     );
     expect(make().getOptions()).toEqual({ ...defaults, glow: false, tint: 36 });
     const host = createPluginHost({ storage: null, windowObj: null, documentObj: null });
@@ -248,7 +264,7 @@ describe("appearance settings", () => {
     const host = fixture().make();
     host.setOptions(presets.compact);
     const before = appearanceStyles(host.getOptions());
-    expect(before.get("--t3p-text-size")).toBe("13px");
+    expect(before.get("--t3p-leading")).toBe("1.45");
     expect(before.get("data-t3p-selection")).toBe("stripe");
     expect(before.get("data-t3p-sidebar-density")).toBe("ultra");
     expect(before.get("data-t3p-compact-layout")).toBe("ultra");
@@ -267,17 +283,16 @@ describe("appearance settings", () => {
       intensity: 0.2,
       halo: 0,
       thickness: 1.5,
-      sidebarWidth: 300,
+      sidebarFontSize: 13,
       hideVoiceButton: true,
     });
     expect(styles.get("--t3p-lap-duration")).toBe("12s");
     expect(styles.get("--t3p-beam-intensity")).toBe("0.2");
     expect(styles.get("--t3p-halo")).toBe("0");
     expect(styles.get("--t3p-beam-width")).toBe("1.5px");
-    expect(styles.get("--t3p-sidebar-width")).toBe("300px");
+    expect(styles.get("--t3p-sidebar-font-size")).toBe("13px");
     expect(styles.has("data-t3p-hide-voice")).toBe(true);
-    expect(styles.has("--t3p-text-size")).toBe(false);
-    expect(styles.has("data-t3p-width")).toBe(false);
+    expect(styles.has("--t3p-leading")).toBe(false);
     expect(appearanceStyles({ ...defaults, glow: false }).has("--t3p-lap-duration")).toBe(false);
   });
 
@@ -376,29 +391,6 @@ describe("sidebar enhancer helpers", () => {
       isAttention: true,
       isCurrent: true,
     });
-  });
-
-  it("recognizes localized local-machine labels and archive triggers while skipping unarchive", () => {
-    expect(isLocalMachineLabel("This computer")).toBe(true);
-    expect(isLocalMachineLabel(" 本机 ")).toBe(true);
-    expect(isLocalMachineLabel("這台電腦")).toBe(true);
-    expect(isLocalMachineLabel("Production VPS")).toBe(false);
-
-    const makeBtn = (aria: string, role = "button", text = "") => {
-      const btn = {
-        tagName: "BUTTON",
-        getAttribute: (name: string) =>
-          name === "aria-label" ? aria : name === "role" ? role : null,
-        textContent: text,
-        closest: (sel: string) => (sel.includes("data-t3p-mount") ? null : btn),
-      } as unknown as Element;
-      return btn;
-    };
-    expect(isArchiveTrigger(makeBtn("Archive thread"))).not.toBeNull();
-    expect(isArchiveTrigger(makeBtn("归档对话"))).not.toBeNull();
-    expect(isArchiveTrigger(makeBtn("", "menuitem", "Archive thread"))).not.toBeNull();
-    expect(isArchiveTrigger(makeBtn("Unarchive thread"))).toBeNull();
-    expect(isArchiveTrigger(makeBtn("Delete thread"))).toBeNull();
   });
 
   it("assigns deterministic per-project palettes and resolves orb/FPS settings", () => {
@@ -641,13 +633,6 @@ describe("sidebar enhancer helpers", () => {
 });
 
 describe("layout enhancer helpers", () => {
-  it("extracts concise single-line turn snippets", () => {
-    const row = {
-      querySelector: () => ({ textContent: "  Build a\n   responsive   sidebar filter bar  " }),
-    } as unknown as Element;
-    expect(extractTurnSnippet(row, 20)).toBe("Build a responsive…");
-  });
-
   it("auto-expands reasoning entries only once per work entry id", () => {
     const makeEntry = (type: string, id: string, expanded: boolean) =>
       ({
@@ -663,37 +648,5 @@ describe("layout enhancer helpers", () => {
     seen.add("r1");
     expect(shouldAutoExpandThinking(collapsed, seen)).toBeNull();
     expect(shouldAutoExpandThinking(makeEntry("dynamic_tool", "t1", false), seen)).toBeNull();
-  });
-
-  it("auto-collapses completed tool cards while protecting running and failed ones", () => {
-    const makeTool = (type: string, id: string, expanded: boolean, protectedSelector?: string) =>
-      ({
-        getAttribute: (name: string) =>
-          name === "data-v2-item-type" ? type : name === "data-work-entry-id" ? id : null,
-        querySelector: (sel: string) => {
-          if (protectedSelector && sel.includes(protectedSelector)) return {} as Element;
-          if (sel.includes(`aria-expanded="${expanded}"`)) return {} as Element;
-          return null;
-        },
-      }) as unknown as Element;
-
-    const seen = new Set<string>();
-    expect(shouldAutoCollapseTool(makeTool("dynamic_tool", "t1", true), seen)).toBe("t1");
-    expect(
-      shouldAutoCollapseTool(
-        makeTool("command_execution", "t2", true, ".lucide-circle-dashed"),
-        seen,
-      ),
-    ).toBeNull();
-    expect(
-      shouldAutoCollapseTool(makeTool("dynamic_tool", "t3", true, ".text-error-foreground"), seen),
-    ).toBeNull();
-    expect(
-      shouldAutoCollapseTool(
-        makeTool("dynamic_tool", "t4", true, ".text-warning-foreground"),
-        seen,
-      ),
-    ).toBeNull();
-    expect(shouldAutoCollapseTool(makeTool("reasoning", "r1", true), seen)).toBeNull();
   });
 });

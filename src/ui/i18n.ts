@@ -112,8 +112,7 @@ const ENTRIES = {
   motion: "Glow & motion|流光与动效|流光與動效|グローと動き|글로우 및 모션",
   navigation: "Sidebar|侧边栏优化|側邊欄優化|サイドバー最適化|사이드바 최적화",
   layoutSection: "Layout & reading|布局与阅读|佈局與閱讀|レイアウトと閲覧|레이아웃 및 읽기",
-  codeAndTools:
-    "Code, tools & CSS|代码、工具与样式|程式碼、工具與樣式|コード・ツール・CSS|코드, 도구 및 CSS",
+  codeAndTools: "Code & thinking|代码与思考|程式碼與思考|コードと思考|코드 및 사고",
 
   // Theme & Color options
   accentColor: "Plugin theme color|插件主题色|外掛主題色|プラグインテーマ色|플러그인 테마 색상",
@@ -193,16 +192,6 @@ const ENTRIES = {
   sidebarPreviewRunning: "Running session|运行中会话|執行中對話|実行中のセッション|실행 중인 세션",
   sidebarPreviewWaiting:
     "Waiting for approval|等待审批（自动琥珀色）|等待核准（自動琥珀色）|承認待ち（琥珀色）|승인 대기 (호박색)",
-  sidebarMonitor:
-    "Pinned in-progress monitor group|侧栏顶部「进行中」聚合分组|側欄頂部「進行中」聚合分組|サイドバー上部「進行中」固定グループ|사이드바 상단 '진행 중' 고정 그룹",
-  sidebarMonitorKeepDone:
-    "Keep recently finished sessions|保留刚完成会话直到点击|保留剛完成對話直到點擊|完了直後のセッションを残す|방금 완료된 세션 유지",
-  monitorTitle: "In progress|进行中|進行中|進行中|진행 중",
-  monitorRunning: "Running|运行中|執行中|実行中|실행 중",
-  monitorWaiting: "Approval|待审批|待核准|承認待ち|승인 대기",
-  monitorCompacting: "Compacting|压缩中|壓縮中|圧縮中|압축 중",
-  monitorDone: "Done|已完成|已完成|完了|완료",
-  monitorClearDone: "Clear done|清除已读|清除已讀|完了を消す|완료 지우기",
   projectColors:
     "Per-project color & gradient badges|按项目自动配色与渐变标|依專案自動配色與漸層標|プロジェクト別の配色とグラデーション|프로젝트별 자동 색상 및 그라데이션",
   selection: "Selected thread|当前会话样式|目前對話樣式|選択したスレッド|선택한 대화",
@@ -221,21 +210,10 @@ const ENTRIES = {
     "Quick status filter bar|顶部状态快捷筛选栏|頂部狀態快捷篩選欄|上部クイックフィルタバー|상단 빠른 상태 필터 바",
   sidebarDates:
     "Creation-date prefix (MM-DD)|标题显示创建日期前缀|標題顯示建立日期前綴|作成日プレフィックス (MM-DD)|생성 날짜 접두사 (MM-DD)",
-  confirmArchive:
-    "Confirm before archiving|归档前弹出二次确认|封存前彈出二次確認|アーカイブ前に確認ダイアログ|보관 전 확인 팝업",
-  confirmArchiveTitle: "Archive confirmation|确认归档|確認封存|アーカイブの確認|보관 확인",
-  confirmArchiveBody:
-    "Archive “{name}”? You can restore archived threads later.|确定要归档「{name}」吗？归档后可随时恢复。|確定要封存「{name}」嗎？封存後可隨時復原。|「{name}」をアーカイブしますか？後から復元できます。|'{name}'을(를) 보관할까요? 나중에 복원할 수 있습니다.",
-  confirmArchiveCancel: "Cancel|取消|取消|キャンセル|취소",
-  confirmArchiveOk: "Archive|确认归档|確認封存|アーカイブ|보관",
-  hideLocalBadge:
-    "Hide local machine suffix|隐藏侧栏「本机」标签后缀|隱藏側欄「本機」標籤後綴|ローカル端末ラベルを隠す|사이드바 '로컬' 접미사 숨기기",
   all: "Expand all|全部展开|全部展開|すべて展開|모두 펼치기",
   sidebarDividers: "Row divider lines|侧栏行分隔线|側欄行分隔線|区切り線を表示|행 구분선 표시",
   sidebarFontSize:
     "Sidebar text size|侧栏文字字号|側欄文字字級|サイドバー文字サイズ|사이드바 글꼴 크기",
-  sidebarWidth:
-    "Sidebar width override|侧栏固定宽度|側欄固定寬度|サイドバー幅の上書き|사이드바 너비 고정",
   rowRadius: "Row corners|侧栏行圆角|側欄列圓角|行の角丸|행 모서리",
   titleUnreadBadge:
     "Window title unread count|窗口标题显示未读/待办数|視窗標題顯示未讀/待辦數|タイトルバー未読件数|창 제목 미확인 배지",
@@ -256,46 +234,29 @@ const ENTRIES = {
   // Layout optimizations
   compactLayout:
     "Compact chat layout|紧凑对话排版|緊湊對話排版|コンパクトチャット配置|컴팩트 채팅 레이아웃",
-  width: "Chat width|对话内容宽度|對話內容寬度|チャットの幅|대화 너비",
   headerStyle: "Chat header bar|顶栏样式|頂欄樣式|ヘッダーバー|상단 헤더 스타일",
   composerStyle: "Composer surface|输入框表面风格|輸入框表面風格|入力欄スタイル|입력창 스타일",
   composerRadius: "Composer corners|输入框圆角|輸入框圓角|入力欄の角丸|입력창 모서리",
   hideVoiceButton:
     "Hide voice input button|隐藏输入框语音按钮|隱藏輸入框語音按鈕|音声入力ボタンを隠す|음성 입력 버튼 숨기기",
   messageLayout: "Message layout|消息布局风格|訊息佈局風格|メッセージ配置|메시지 레이아웃",
-  turnOutline:
-    "Persistent turn outline rail|右侧常驻轮次目录条|右側常駐輪次目錄條|右端ターン目次レール|오른쪽 턴 목차 레일",
-  outlineTitle: "Turns|对话轮次|對話輪次|ターン目次|턴 목차",
-  outlineTurn: "Turn {index}|第 {index} 轮|第 {index} 輪|ターン {index}|턴 {index}",
-  detailsWidth: "Details panel width|右侧详情栏宽度|右側詳情欄寬度|詳細パネル幅|세부정보 패널 너비",
   bubbleRadius: "Message corners|用户气泡圆角|使用者氣泡圓角|吹き出しの角丸|말풍선 모서리",
   bubbleWidth:
     "Maximum bubble width|用户气泡最大宽度|使用者氣泡最大寬度|吹き出しの最大幅|말풍선 최대 너비",
   replyRule:
     "Accent line beside replies|答复侧边强调线|回覆側邊強調線|回答の横にラインを表示|답변 옆 강조선",
-  typeface: "Text font|正文字体|內文字型|本文のフォント|본문 글꼴",
-  textSize: "Text size|正文字号|內文字級|本文のサイズ|본문 크기",
   lineHeight: "Line height|正文行高|內文行高|行の高さ|줄 높이",
   weight: "Text weight|正文字重|內文字重|文字の太さ|글자 굵기",
 
-  // Code, tools & CSS
+  // Code & thinking
   expandThinking:
     "Auto-expand thinking blocks|思考块默认展开|思考區塊預設展開|思考ブロックを自動展開|사고 블록 자동 펼치기",
-  collapseTools:
-    "Auto-collapse completed tool cards|已完成工具卡片自动收起|已完成工具卡片自動收起|完了ツールカードを自動折畳|완료된 도구 카드 자동 접기",
   code: "Code|代码|程式碼|コード|코드",
-  codeSize: "Code size|代码字号|程式碼字級|コードのサイズ|코드 크기",
   codeRadius: "Code block corners|代码块圆角|程式碼區塊圓角|コードブロックの角丸|코드 블록 모서리",
   codeMaxHeight:
     "Code block max height|长代码块折叠高度|長程式碼區塊折疊高度|コードブロック最大高|코드 블록 최대 높이",
-  codeWrap: "Long lines|代码长行|程式碼長行|長い行|긴 줄",
   lineNumbers: "Code line numbers|代码行号|程式碼行號|コードの行番号|코드 줄 번호",
   inlineCode: "Tint inline code|行内代码着色|行內程式碼著色|インラインコードの色|인라인 코드 색상",
-  customCssEnabled:
-    "Enable custom CSS|启用自定义样式 (CSS)|啟用自訂樣式 (CSS)|カスタム CSS を有効化|사용자 지정 CSS 활성화",
-  customCss: "Custom CSS rules|自定义 CSS 代码|自訂 CSS 程式碼|カスタム CSS|사용자 지정 CSS 코드",
-  customCssPlaceholder:
-    "/* Example: [data-chat-header] { opacity: 0.92; } */|/* 示例：[data-chat-header] { opacity: 0.92; } */|/* 範例：[data-chat-header] { opacity: 0.92; } */|/* 例: [data-chat-header] { opacity: 0.92; } */|/* 예: [data-chat-header] { opacity: 0.92; } */",
 
   // Option labels
   auto: "Automatic|自动|自動|自動|자동",
@@ -312,20 +273,11 @@ const ENTRIES = {
   ultra: "Ultra compact|极致紧凑|極致緊湊|超コンパクト|초컴팩트",
   enhanced: "Enhanced divider|分组分割线与导轨|分組分割線與導軌|区切り線とガイド|구분선 및 가이드",
   card: "Card group|卡片分组|卡片分組|カードグループ|카드 그룹",
-  narrow: "Narrow|窄栏|窄欄|狭い|좁게",
-  balanced: "Balanced|适中|適中|バランス|균형",
-  wide: "Wide|宽栏|寬欄|広い|넓게",
-  full: "Full width|全宽|全寬|全幅|전체 너비",
   glass: "Frosted glass|毛玻璃|毛玻璃|フロストガラス|반투명 유리",
   floating: "Floating card|悬浮阴影|懸浮陰影|フローティング|플로팅 카드",
   minimal: "Minimal flat|极简扁平|極簡扁平|ミニマル|미니멀 플랫",
   cards: "Reply cards|卡片回复|卡片回覆|カード表示|카드형 답변",
   editorial: "Editorial divider|书卷分隔线|書卷分隔線|エディトリアル|에디토리얼",
-  sans: "Sans serif|无衬线|無襯線|ゴシック体|고딕체",
-  serif: "Serif|衬线|襯線|明朝体|명조체",
-  mono: "Monospace|等宽|等寬|等幅|고정폭",
-  wrap: "Wrap|自动换行|自動換行|折り返す|줄 바꿈",
-  scroll: "Horizontal scroll|横向滚动|水平捲動|横スクロール|가로 스크롤",
 
   // Presets & General
   settingsExport: "Export preferences|导出设置|匯出設定|設定を書き出す|설정 내보내기",
