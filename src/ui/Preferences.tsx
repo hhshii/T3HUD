@@ -172,6 +172,7 @@ const ORB_STAGE_KEYS: Record<OrbStage, MessageKey> = {
   searching: "orbSearching",
   working: "orbWorking",
   composing: "orbComposing",
+  compacting: "orbCompacting",
   connecting: "orbConnecting",
 };
 

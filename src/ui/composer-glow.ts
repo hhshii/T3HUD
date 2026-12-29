@@ -1,10 +1,14 @@
+import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
+
 const surface = '[data-chat-composer-main-surface="true"]';
 const form = '[data-chat-composer-form="true"]';
 const sidePane = "[data-side-chat-pane]";
 const row = "[data-thread-item]";
 const timeline = "[data-thread-find-key]";
 const indicator = "[data-thread-now-line]";
-const relevant = [surface, form, sidePane, row, timeline, indicator].join(",");
+const compactionRow =
+  '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]';
+const relevant = [surface, form, sidePane, row, timeline, indicator, compactionRow].join(",");
 
 // T3 replaces Stop with Queue or Steer while a follow-up is being typed.
 // Only native action labels are checked, never the editor's contents.
@@ -125,25 +129,35 @@ export function createBeam() {
   return glow;
 }
 
-export function installComposerGlow() {
+function isCompactingTarget(target: Element, compaction?: CompactionTracker) {
+  const pane = target.closest(sidePane);
+  const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
+  if (!scope) return false;
+  if (compaction?.isScopeCompacting(scope)) return true;
+  return isCompactingInDom(scope);
+}
+
+export function installComposerGlow(compaction?: CompactionTracker) {
   let frame = 0;
   let enabled = false;
   let previewTimer = 0;
   let previewActive = false;
   const mounted = new Map<Element, HTMLElement>();
-  function paint(target: Element, active: boolean, waiting: boolean) {
+  function paint(target: Element, active: boolean, waiting: boolean, compacting: boolean) {
     const current = mounted.get(target);
     if (active) {
       const glow = current ?? createBeam();
       if (!current) mounted.set(target, glow);
       if (glow.parentElement !== target) target.append(glow);
       glow.toggleAttribute("data-waiting", waiting);
+      glow.toggleAttribute("data-compacting", !waiting && compacting);
       glow.toggleAttribute("data-running", true);
       return;
     }
     if (!current?.hasAttribute("data-running")) return;
     current.removeAttribute("data-running");
     current.removeAttribute("data-waiting");
+    current.removeAttribute("data-compacting");
     const remove = () => {
       if (current.hasAttribute("data-running") || mounted.get(target) !== current) return;
       mounted.delete(target);
@@ -168,17 +182,21 @@ export function installComposerGlow() {
     }
     if (enabled) {
       document.querySelectorAll(surface).forEach((el) => {
-        const isRunning = previewActive || running(el);
+        const compacting = !previewActive && isCompactingTarget(el, compaction);
+        const isRunning = previewActive || compacting || running(el);
         const waiting = !previewActive && isRunning && isWaiting(el);
-        paint(el, isRunning, waiting);
+        paint(el, isRunning, waiting, compacting);
       });
     } else {
-      mounted.forEach((_, target) => paint(target, false, false));
+      mounted.forEach((_, target) => paint(target, false, false, false));
     }
   }
   function schedule() {
     frame ||= requestAnimationFrame(sync);
   }
+  const unsubCompaction = compaction?.subscribe(() => {
+    if (enabled) schedule();
+  });
   const observer = new MutationObserver((records) => {
     if (frame) return;
     for (const { target, type, addedNodes, removedNodes, attributeName } of records) {
@@ -187,7 +205,8 @@ export function installComposerGlow() {
         if (attributeName !== "aria-label" || target.closest(form)) return schedule();
         continue;
       }
-      if (target.closest(form + "," + row + "," + indicator)) return schedule();
+      if (target.closest(form + "," + row + "," + indicator + "," + compactionRow))
+        return schedule();
       for (const node of [...addedNodes, ...removedNodes]) {
         if (
           node instanceof Element &&
@@ -236,6 +255,7 @@ export function installComposerGlow() {
       schedule();
     },
     dispose() {
+      unsubCompaction?.();
       observer.disconnect();
       cancelAnimationFrame(frame);
       if (previewTimer) clearTimeout(previewTimer);

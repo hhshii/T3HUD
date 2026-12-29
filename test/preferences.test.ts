@@ -33,6 +33,11 @@ import {
 } from "../src/ui/sidebar-enhancer.ts";
 import { ORB_STAGES, buildFormation } from "../src/ui/progress-orb.ts";
 import {
+  createCompactionTracker,
+  extractCompactionUpdates,
+  isCompactingText,
+} from "../src/ui/compaction-state.ts";
+import {
   extractTurnSnippet,
   shouldAutoCollapseTool,
   shouldAutoExpandThinking,
@@ -419,7 +424,8 @@ describe("sidebar enhancer helpers", () => {
     expect(make().getOptions().projectThreadLimit).toBe("all");
   });
 
-  it("generates finite 3D particle coordinates for all 5 orb formations", () => {
+  it("generates finite 3D particle coordinates for all 6 orb formations including compacting", () => {
+    expect(ORB_STAGES).toContain("compacting");
     for (const stage of ORB_STAGES) {
       const pts = buildFormation(stage, 40);
       expect(pts).toHaveLength(40);
@@ -429,6 +435,79 @@ describe("sidebar enhancer helpers", () => {
         expect(Number.isFinite(z)).toBe(true);
       }
     }
+  });
+
+  it("tracks context compaction state across RPC turn-item updates and snapshots", () => {
+    expect(isCompactingText("Compacting context")).toBe(true);
+    expect(isCompactingText("Compacting for 4s")).toBe(true);
+    expect(isCompactingText("正在压缩上下文")).toBe(true);
+    expect(isCompactingText("Context compacted 120k → 34k tokens")).toBe(false);
+
+    const parsed = extractCompactionUpdates([
+      {
+        _tag: "Chunk",
+        values: [
+          {
+            kind: "turn-item.updated",
+            threadId: "t-bg",
+            item: { id: "cmp-1", type: "compaction", status: "running" },
+          },
+        ],
+      },
+    ]);
+    expect(parsed).toEqual([{ threadId: "t-bg", itemId: "cmp-1", running: true }]);
+
+    const host = fixture().make();
+    let rpcHandler: ((raw: string, parsed: Record<string, unknown>[] | null) => void) | undefined;
+    const ctx = {
+      ...host,
+      host,
+      onRpcOutbound: () => () => {},
+      onRpcInbound: (fn: (raw: string, parsed: Record<string, unknown>[] | null) => void) => {
+        rpcHandler = fn;
+        return () => {
+          rpcHandler = undefined;
+        };
+      },
+    };
+    const tracker = createCompactionTracker(ctx);
+    let notifications = 0;
+    tracker.subscribe(() => notifications++);
+
+    rpcHandler?.("", [
+      {
+        _tag: "Chunk",
+        values: [
+          {
+            kind: "turn-item.updated",
+            threadId: "t-1",
+            item: { id: "c-1", type: "compaction", status: "running" },
+          },
+        ],
+      },
+    ]);
+    expect(tracker.isThreadCompacting("t-1")).toBe(true);
+    expect(tracker.isThreadCompacting("local:t-1")).toBe(true);
+    expect(notifications).toBe(1);
+
+    // Snapshot with completed compaction clears active state cleanly
+    rpcHandler?.("", [
+      {
+        _tag: "Chunk",
+        values: [
+          {
+            kind: "snapshot",
+            projection: {
+              thread: { id: "t-1" },
+              turnItems: [{ id: "c-1", type: "compaction", status: "completed" }],
+            },
+          },
+        ],
+      },
+    ]);
+    expect(tracker.isThreadCompacting("t-1")).toBe(false);
+    expect(notifications).toBe(2);
+    tracker.dispose();
   });
 });
 

@@ -39,6 +39,11 @@
   --beam-2: #fde68a;
   --beam-3: #d97706;
 }
+.t3p-composer-glow[data-compacting] {
+  --beam-1: #a855f7;
+  --beam-2: #e879f9;
+  --beam-3: #6366f1;
+}
 .t3p-composer-glow[data-running] {
   opacity: var(--t3p-beam-intensity, 1);
   transition-duration: 420ms;
@@ -786,10 +791,15 @@
     .lucide-circle-dot-dashed,
     .text-warning-foreground
   ),
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row],
 .t3p-preview-row[data-running] {
   --t3p-state-c1: var(--t3p-sidebar-c1);
   --t3p-state-c2: var(--t3p-sidebar-c2);
   position: relative;
+}
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row] {
+  --t3p-state-c1: #a855f7;
+  --t3p-state-c2: #e879f9;
 }
 :root[data-t3p-sidebar] [data-thread-item] [data-sidebar-row]:has(.text-warning-foreground),
 .t3p-preview-row[data-waiting] {
@@ -803,6 +813,7 @@
     .lucide-circle-dot-dashed,
     .text-warning-foreground
   )::after,
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-compacting] [data-sidebar-row]::after,
 .t3p-preview-row[data-running]::after {
   content: "";
   position: absolute;
@@ -843,6 +854,7 @@
     .lucide-circle-dot-dashed,
     .text-warning-foreground
   )::after,
+:root[data-t3p-sidebar="border"] [data-thread-item][data-t3p-compacting] [data-sidebar-row]::after,
 .t3p-preview-row[data-running][data-style="border"]::after {
   inset: 0;
   padding: 1.5px;
@@ -879,6 +891,9 @@
       .lucide-circle-dot-dashed,
       .text-warning-foreground
     )::after,
+  :root[data-t3p-sidebar="border"]
+    [data-thread-item][data-t3p-compacting]
+    [data-sidebar-row]::after,
   .t3p-preview-row[data-running][data-style="border"]::after {
     animation: t3p-border-flow 2.2s linear infinite;
   }
@@ -1025,6 +1040,9 @@
 .t3p-monitor-row[data-state="waiting"] {
   background: color-mix(in oklab, #f59e0b 12%, transparent);
 }
+.t3p-monitor-row[data-state="compacting"] {
+  background: color-mix(in oklab, #a855f7 13%, transparent);
+}
 .t3p-monitor-dot {
   width: 7px;
   height: 7px;
@@ -1035,11 +1053,15 @@
 .t3p-monitor-row[data-state="waiting"] .t3p-monitor-dot {
   background: #f59e0b;
 }
+.t3p-monitor-row[data-state="compacting"] .t3p-monitor-dot {
+  background: #a855f7;
+}
 .t3p-monitor-row[data-state="done"] .t3p-monitor-dot {
   background: #10b981;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .t3p-monitor-row:is([data-state="running"], [data-state="waiting"]) .t3p-monitor-dot {
+  .t3p-monitor-row:is([data-state="running"], [data-state="waiting"], [data-state="compacting"])
+    .t3p-monitor-dot {
     animation: t3p-soft-pulse 1.2s ease-in-out infinite alternate;
   }
 }
@@ -1062,6 +1084,10 @@
 .t3p-monitor-row[data-state="waiting"] .t3p-monitor-badge {
   color: #f59e0b;
   background: color-mix(in oklab, #f59e0b 16%, transparent);
+}
+.t3p-monitor-row[data-state="compacting"] .t3p-monitor-badge {
+  color: #c084fc;
+  background: color-mix(in oklab, #a855f7 18%, transparent);
 }
 .t3p-monitor-row[data-state="done"] .t3p-monitor-badge {
   color: #10b981;
@@ -1196,6 +1222,10 @@
   background: color-mix(in oklab, #f59e0b 9%, var(--card, var(--background)));
   border-color: color-mix(in oklab, #f59e0b 38%, var(--border));
 }
+.t3p-orb-host[data-compacting] .t3p-orb-card {
+  background: color-mix(in oklab, #a855f7 10%, var(--card, var(--background)));
+  border-color: color-mix(in oklab, #a855f7 42%, var(--border));
+}
 .t3p-orb-canvas {
   flex-shrink: 0;
   display: block;
@@ -1217,6 +1247,9 @@
 }
 .t3p-orb-host[data-waiting] .t3p-orb-stage {
   color: #f59e0b;
+}
+.t3p-orb-host[data-compacting] .t3p-orb-stage {
+  color: #c084fc;
 }
 .t3p-orb-meta {
   font-size: 11px;
@@ -1241,9 +1274,15 @@
 .t3p-orb-host[data-waiting] .t3p-orb-dots > span[data-filled] {
   background: #f59e0b;
 }
+.t3p-orb-host[data-compacting] .t3p-orb-dots > span[data-filled] {
+  background: #a855f7;
+}
 @media (prefers-reduced-motion: no-preference) {
   .t3p-orb-dots > span[data-pulse] {
     background: var(--t3p-theme);
     animation: t3p-soft-pulse 900ms ease-in-out infinite alternate;
+  }
+  .t3p-orb-host[data-compacting] .t3p-orb-dots > span[data-pulse] {
+    background: #e879f9;
   }
 }

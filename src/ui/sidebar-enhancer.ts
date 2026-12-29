@@ -1,5 +1,6 @@
 import { PROJECT_PALETTES, projectPaletteFor, type Appearance } from "../core/preferences.ts";
 import { isPlainObject, safeCall, type PlainObject } from "../core/rpc.ts";
+import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
 
 export type SidebarFilterMode = "all" | "running" | "pinned" | "attention";
 
@@ -29,6 +30,7 @@ export interface SidebarLabels {
   monitorTitle: string;
   monitorRunning: string;
   monitorWaiting: string;
+  monitorCompacting: string;
   monitorDone: string;
   monitorClearDone: string;
   folderShowMore: (count: number) => string;
@@ -212,7 +214,10 @@ function readThreadTitle(item: Element): string {
   return (titleEl?.textContent ?? row?.getAttribute("aria-label") ?? "").trim() || "Thread";
 }
 
-export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
+export function installSidebarEnhancer(
+  getLabels: () => SidebarLabels,
+  compaction?: CompactionTracker,
+) {
   let opts: SidebarEnhancerOptions = {
     enabled: false,
     filter: false,
@@ -248,6 +253,7 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
   const matchedNodes = new Set<HTMLElement>();
   const coloredNodes = new Set<HTMLElement>();
   const hiddenLocalNodes = new Set<HTMLElement>();
+  const compactingNodes = new Set<HTMLElement>();
   const seenRunning = new Map<string, string>();
   const keptDone = new Map<string, string>();
 
@@ -291,6 +297,13 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
       el.removeAttribute("data-t3p-local-hidden");
     }
     hiddenLocalNodes.clear();
+  }
+
+  function clearCompactingMarks() {
+    for (const el of compactingNodes) {
+      el.removeAttribute("data-t3p-compacting");
+    }
+    compactingNodes.clear();
   }
 
   function clearTrimmed() {
@@ -520,6 +533,15 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
     }
   }
 
+  function isItemCompacting(item: Element, key: string | null, isCurrent: boolean): boolean {
+    if (key && compaction?.isThreadCompacting(key)) return true;
+    if (isCurrent) {
+      const col = document.querySelector("[data-chat-column]");
+      if (col && (compaction?.isScopeCompacting(col) || isCompactingInDom(col))) return true;
+    }
+    return false;
+  }
+
   function syncMonitor(sidebar: Element, items: Element[]) {
     if (!opts.monitor) {
       removeMonitor();
@@ -532,7 +554,12 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
 
     const currentRunning = new Map<
       string,
-      { key: string; title: string; state: "running" | "waiting" | "done"; isCurrent: boolean }
+      {
+        key: string;
+        title: string;
+        state: "running" | "waiting" | "compacting" | "done";
+        isCurrent: boolean;
+      }
     >();
     const presentKeys = new Set<string>();
 
@@ -541,14 +568,15 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
       if (!key) continue;
       presentKeys.add(key);
       const info = classifySidebarThread(item);
+      const compacting = isItemCompacting(item, key, info.isCurrent);
       const title = readThreadTitle(item);
-      if (info.isRunning || info.isWaiting) {
+      if (info.isRunning || info.isWaiting || compacting) {
         keptDone.delete(key);
         seenRunning.set(key, title);
         currentRunning.set(key, {
           key,
           title,
-          state: info.isWaiting ? "waiting" : "running",
+          state: info.isWaiting ? "waiting" : compacting ? "compacting" : "running",
           isCurrent: info.isCurrent,
         });
       } else if (info.isCurrent) {
@@ -658,9 +686,11 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
         badge.textContent =
           entry.state === "waiting"
             ? labels.monitorWaiting
-            : entry.state === "done"
-              ? labels.monitorDone
-              : labels.monitorRunning;
+            : entry.state === "compacting"
+              ? labels.monitorCompacting
+              : entry.state === "done"
+                ? labels.monitorDone
+                : labels.monitorRunning;
 
         rowBtn.append(dot, titleSpan, badge);
         rowBtn.onclick = () => {
@@ -913,6 +943,7 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
       clearDates();
       clearProjectColors();
       clearLocalHidden();
+      clearCompactingMarks();
       clearTrimmed();
       clearTitleBadge();
       closeConfirmDialog();
@@ -934,10 +965,17 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
     let unreadOthers = 0;
     let matchedCount = 0;
     const nextMatched = new Set<HTMLElement>();
+    const nextCompacting = new Set<HTMLElement>();
 
     for (const item of items) {
+      const key = item.getAttribute("data-thread-item");
       const info = classifySidebarThread(item);
-      if (info.isRunning) counts.running++;
+      const compacting = isItemCompacting(item, key, info.isCurrent);
+      if (compacting && item instanceof HTMLElement) {
+        item.setAttribute("data-t3p-compacting", "");
+        nextCompacting.add(item);
+      }
+      if (info.isRunning || compacting) counts.running++;
       if (info.isPinned) counts.pinned++;
       if (info.isAttention) {
         counts.attention++;
@@ -945,7 +983,7 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
       }
       if (opts.filter && activeFilter !== "all") {
         const hit =
-          (activeFilter === "running" && info.isRunning) ||
+          (activeFilter === "running" && (info.isRunning || compacting)) ||
           (activeFilter === "pinned" && info.isPinned) ||
           (activeFilter === "attention" && info.isAttention);
         if (hit && item instanceof HTMLElement) {
@@ -955,6 +993,12 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
         }
       }
     }
+
+    for (const prev of compactingNodes) {
+      if (!nextCompacting.has(prev)) prev.removeAttribute("data-t3p-compacting");
+    }
+    compactingNodes.clear();
+    nextCompacting.forEach((el) => compactingNodes.add(el));
 
     if (opts.filter) {
       for (const prev of matchedNodes) {
@@ -993,15 +1037,29 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
     for (const { target, addedNodes, removedNodes } of records) {
       if (!(target instanceof Element)) continue;
       if (target.closest("[data-t3p-mount]")) continue;
-      if (target.closest(SIDEBAR_SELECTOR)) return schedule();
+      if (
+        target.closest(SIDEBAR_SELECTOR) ||
+        target.closest(
+          '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]',
+        )
+      )
+        return schedule();
       for (const node of [...addedNodes, ...removedNodes]) {
         if (
           node instanceof Element &&
-          (node.matches(SIDEBAR_SELECTOR) || node.querySelector(SIDEBAR_SELECTOR))
+          (node.matches(SIDEBAR_SELECTOR) ||
+            node.matches(
+              '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]',
+            ) ||
+            node.querySelector(SIDEBAR_SELECTOR))
         )
           return schedule();
       }
     }
+  });
+
+  const unsubCompaction = compaction?.subscribe(() => {
+    if (opts.enabled) schedule();
   });
 
   document.addEventListener("click", onDocumentClick, true);
@@ -1050,6 +1108,7 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
     },
     dispose() {
       disposed = true;
+      unsubCompaction?.();
       document.removeEventListener("click", onDocumentClick, true);
       observer.disconnect();
       cancelAnimationFrame(frame);
@@ -1059,6 +1118,7 @@ export function installSidebarEnhancer(getLabels: () => SidebarLabels) {
       clearDates();
       clearProjectColors();
       clearLocalHidden();
+      clearCompactingMarks();
       clearTrimmed();
       clearTitleBadge();
       closeConfirmDialog();

@@ -178,6 +178,7 @@ const ENTRIES = {
   orbSearching: "Searching|检索查阅|檢索查閱|検索・調査|검색 조회",
   orbWorking: "Working|工具执行|工具執行|ツール実行|도구 실행",
   orbComposing: "Composing|生成回复|生成回覆|回答生成|답변 생성",
+  orbCompacting: "Compacting context|压缩上下文|壓縮上下文|コンテキスト圧縮中|컨텍스트 압축 중",
   orbConnecting: "Connecting|待机连接|待機連接|接続・待機|연결 대기",
   orbWaiting: "Waiting for approval|等待审批|等待核准|承認待ち|승인 대기",
   orbIdle: "Ready|就绪待机|就緒待機|待機中|대기 중",
@@ -199,6 +200,7 @@ const ENTRIES = {
   monitorTitle: "In progress|进行中|進行中|進行中|진행 중",
   monitorRunning: "Running|运行中|執行中|実行中|실행 중",
   monitorWaiting: "Approval|待审批|待核准|承認待ち|승인 대기",
+  monitorCompacting: "Compacting|压缩中|壓縮中|圧縮中|압축 중",
   monitorDone: "Done|已完成|已完成|完了|완료",
   monitorClearDone: "Clear done|清除已读|清除已讀|完了を消す|완료 지우기",
   projectColors:

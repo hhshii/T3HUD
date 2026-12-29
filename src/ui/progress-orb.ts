@@ -1,12 +1,20 @@
 import { hasRunningAction } from "./composer-glow.ts";
+import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
 
-export type OrbStage = "solving" | "searching" | "working" | "composing" | "connecting";
+export type OrbStage =
+  | "solving"
+  | "searching"
+  | "working"
+  | "composing"
+  | "compacting"
+  | "connecting";
 
 export const ORB_STAGES: readonly OrbStage[] = [
   "solving",
   "searching",
   "working",
   "composing",
+  "compacting",
   "connecting",
 ];
 
@@ -39,6 +47,7 @@ const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const DETAILS_CARD_SELECTOR = "[data-thread-details-card]";
 const WORKING_ICON_SELECTOR = '.lucide-circle-dashed,.lucide-circle-dot-dashed,[aria-busy="true"]';
 const AMBER_COLORS: [string, string, string] = ["#f59e0b", "#fde68a", "#d97706"];
+const COMPACT_COLORS: [string, string, string] = ["#a855f7", "#e879f9", "#6366f1"];
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "").trim();
@@ -147,6 +156,14 @@ export function buildFormation(stage: OrbStage, count = PARTICLE_COUNT): Vec3[] 
       const theta = GOLDEN_ANGLE * i;
       const pulse = 0.88 + 0.14 * Math.sin(t * Math.PI * 6);
       points.push([Math.cos(theta) * r * pulse, y * pulse, Math.sin(theta) * r * pulse]);
+    } else if (stage === "compacting") {
+      // Inward-spiraling dual vortex compressing toward a compact dense core
+      const arm = i % 2;
+      const u = (i / count) * 1.0;
+      const angle = u * Math.PI * 6 + arm * Math.PI;
+      const r = 0.22 + (1 - u) * 0.72;
+      const y = (u - 0.5) * 1.18 * (0.45 + 0.55 * (1 - u));
+      points.push([Math.cos(angle) * r, y, Math.sin(angle) * r]);
     } else {
       // Calm constellation sphere (connecting / idle)
       const y = 1 - (idx / count) * 2;
@@ -158,7 +175,10 @@ export function buildFormation(stage: OrbStage, count = PARTICLE_COUNT): Vec3[] 
   return points;
 }
 
-export function detectOrbStage(root: ParentNode = document): OrbStateSnapshot {
+export function detectOrbStage(
+  root: ParentNode = document,
+  compaction?: CompactionTracker,
+): OrbStateSnapshot {
   const column = root.querySelector("[data-chat-column]") ?? root;
   const entries = Array.from(column.querySelectorAll("[data-work-entry-id][data-v2-item-type]"));
   let completedSteps = 0;
@@ -170,6 +190,10 @@ export function detectOrbStage(root: ParentNode = document): OrbStateSnapshot {
       completedSteps++;
     }
   }
+
+  const compacting =
+    (column instanceof Element && compaction?.isScopeCompacting(column)) ||
+    isCompactingInDom(column);
 
   const waiting =
     column.querySelector("[data-pending-user-input-options]") !== null ||
@@ -183,9 +207,10 @@ export function detectOrbStage(root: ParentNode = document): OrbStateSnapshot {
     (form.matches('[aria-busy="true"]') ||
       hasRunningAction(form.querySelectorAll("button[aria-label]")));
 
-  const active = waiting || activeType !== null || composerActive;
+  const active = compacting || waiting || activeType !== null || composerActive;
   let stage: OrbStage = "connecting";
-  if (activeType === "reasoning") stage = "solving";
+  if (compacting) stage = "compacting";
+  else if (activeType === "reasoning") stage = "solving";
   else if (activeType === "file_search" || activeType === "web_search") stage = "searching";
   else if (activeType !== null) stage = "working";
   else if (active) stage = "composing";
@@ -250,7 +275,15 @@ export function createOrbCanvas(
     const dt = lastStepMs ? Math.min(0.05, (now - lastStepMs) / 1000) : 0.016;
     lastStepMs = now;
 
-    const speed = active ? (stage === "working" ? 1.55 : stage === "solving" ? 1.25 : 1.05) : 0.42;
+    const speed = active
+      ? stage === "compacting"
+        ? 1.85
+        : stage === "working"
+          ? 1.55
+          : stage === "solving"
+            ? 1.25
+            : 1.05
+      : 0.42;
     rotY += dt * speed;
     rotX = 0.28 + Math.sin(phase * 0.65) * 0.22;
     phase += dt * (active ? 2.4 : 0.9);
@@ -262,7 +295,7 @@ export function createOrbCanvas(
       current[i][2] += (targets[i][2] - current[i][2]) * morph;
     }
 
-    const palette = waiting ? AMBER_COLORS : colors;
+    const palette = waiting ? AMBER_COLORS : stage === "compacting" ? COMPACT_COLORS : colors;
     const rgb = palette.map(hexToRgb);
 
     ctx.save();
@@ -307,6 +340,12 @@ export function createOrbCanvas(
         const scan = 1 + 0.1 * Math.sin(phase * 2.5 - py * 3.2);
         px *= scan;
         pz *= scan;
+      } else if (stage === "compacting" && active) {
+        const squeeze =
+          0.66 + 0.32 * (0.5 + 0.5 * Math.cos(phase * 2.1 - (i / current.length) * Math.PI * 2));
+        px *= squeeze;
+        py *= squeeze;
+        pz *= squeeze;
       }
       const rx = px * cosY - pz * sinY;
       const rz1 = px * sinY + pz * cosY;
@@ -456,7 +495,7 @@ function detailsContentContainer(card: Element) {
   return kids.length === 1 && kids[0].tagName === "DIV" ? kids[0] : box;
 }
 
-export function installProgressOrb(getLabels: () => OrbLabels) {
+export function installProgressOrb(getLabels: () => OrbLabels, compaction?: CompactionTracker) {
   let opts: OrbOptions = {
     enabled: false,
     colors: ["#6366f1", "#6366f1", "#6366f1"],
@@ -498,6 +537,7 @@ export function installProgressOrb(getLabels: () => OrbLabels) {
     entry.orb.setStyle(opts.colors, opts.fps);
     entry.host.toggleAttribute("data-active", snap.active);
     entry.host.toggleAttribute("data-waiting", snap.waiting);
+    entry.host.toggleAttribute("data-compacting", snap.stage === "compacting");
     const stageText = snap.waiting
       ? labels.waiting
       : snap.active
@@ -506,18 +546,27 @@ export function installProgressOrb(getLabels: () => OrbLabels) {
     if (entry.stageEl.textContent !== stageText) entry.stageEl.textContent = stageText;
 
     const metaText =
-      snap.totalSteps > 0 ? labels.steps(snap.completedSteps, snap.totalSteps) : labels.title;
+      snap.stage === "compacting"
+        ? labels.title
+        : snap.totalSteps > 0
+          ? labels.steps(snap.completedSteps, snap.totalSteps)
+          : labels.title;
     if (entry.metaEl.textContent !== metaText) entry.metaEl.textContent = metaText;
 
     const filled =
-      snap.totalSteps > 0
-        ? Math.min(
-            12,
-            Math.max(snap.active ? 2 : 0, Math.round((snap.completedSteps / snap.totalSteps) * 12)),
-          )
-        : snap.active
-          ? 5
-          : 0;
+      snap.stage === "compacting"
+        ? 8
+        : snap.totalSteps > 0
+          ? Math.min(
+              12,
+              Math.max(
+                snap.active ? 2 : 0,
+                Math.round((snap.completedSteps / snap.totalSteps) * 12),
+              ),
+            )
+          : snap.active
+            ? 5
+            : 0;
     const dots = entry.dotsEl.children;
     for (let i = 0; i < dots.length; i++) {
       dots[i].toggleAttribute("data-filled", i < filled);
@@ -576,7 +625,7 @@ export function installProgressOrb(getLabels: () => OrbLabels) {
       unmountAll();
       return;
     }
-    const snap = detectOrbStage(document);
+    const snap = detectOrbStage(document, compaction);
     const cards = Array.from(document.querySelectorAll(DETAILS_CARD_SELECTOR));
     for (const [card, entry] of mounted) {
       if (!card.isConnected || !cards.includes(card)) {
@@ -603,13 +652,17 @@ export function installProgressOrb(getLabels: () => OrbLabels) {
       if (target.closest("[data-t3p-mount]")) continue;
       if (
         target.closest(
-          `${DETAILS_CARD_SELECTOR},[data-chat-composer-form],[data-work-entry-id],[data-thread-item]`,
+          `${DETAILS_CARD_SELECTOR},[data-chat-composer-form],[data-work-entry-id],[data-thread-item],[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"],[data-thread-now-line]`,
         ) ||
         target.matches(DETAILS_CARD_SELECTOR) ||
         target.querySelector?.(DETAILS_CARD_SELECTOR)
       )
         return schedule();
     }
+  });
+
+  const unsubCompaction = compaction?.subscribe(() => {
+    if (opts.enabled) schedule();
   });
 
   return {
@@ -633,6 +686,7 @@ export function installProgressOrb(getLabels: () => OrbLabels) {
     },
     dispose() {
       disposed = true;
+      unsubCompaction?.();
       observer.disconnect();
       cancelAnimationFrame(frame);
       unmountAll();
