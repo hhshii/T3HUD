@@ -1,437 +1,508 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import {
-  ACCENT_SWATCHES,
-  BEAM_PALETTES,
-  BUBBLE_PALETTES,
-  SIDEBAR_PALETTES,
-  choices,
-  defaults,
-  ranges,
-  presets,
-  preferences,
-  importPreferences,
-  optionKeys,
-  LOCALE_OPTIONS,
-  type Appearance,
-  type ColorKey,
-} from "../core/preferences.ts";
-import { resolveAnimationFps, resolveOrbColors } from "../core/appearance.ts";
-import {
-  ORB_STAGES,
-  createOrbCanvas,
-  type OrbCanvasHandle,
-  type OrbStage,
-} from "./progress-orb.ts";
-import type { PluginContext, TranslatorFn } from "../core/types.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { defaults, preferences, importPreferences, LOCALE_OPTIONS } from "../core/preferences.ts";
+import type { PluginContext } from "../core/types.ts";
+import type { GlowPreviewState } from "./composer-glow.ts";
 import type { MessageKey } from "./i18n.ts";
-
-type Setting = keyof Appearance;
-type TabId = "all" | "colors" | "motion" | "navigation" | "layout" | "code" | "tokens";
-
-const groups: readonly (readonly [
-  Exclude<TabId, "all" | "tokens">,
-  MessageKey,
-  readonly Setting[],
-])[] = [
-  ["colors", "themeColors", ["accentColor", "bubblePalette", "bubbleColor", "tint"]],
-  [
-    "motion",
-    "motion",
-    [
-      "glow",
-      "beamPalette",
-      "beamColor",
-      "beamSpeed",
-      "intensity",
-      "thickness",
-      "halo",
-      "focusRing",
-      "progressOrb",
-      "orbPalette",
-      "orbColor",
-      "animationFps",
-    ],
-  ],
-  [
-    "navigation",
-    "navigation",
-    [
-      "sidebar",
-      "sidebarPalette",
-      "sidebarColor",
-      "projectColors",
-      "selection",
-      "sidebarDensity",
-      "sidebarFolders",
-      "projectThreadLimit",
-      "sidebarFilter",
-      "sidebarDates",
-      "sidebarDividers",
-      "titleUnreadBadge",
-      "rowRadius",
-      "sidebarFontSize",
-    ],
-  ],
-  [
-    "layout",
-    "layoutSection",
-    [
-      "compactLayout",
-      "headerStyle",
-      "composerStyle",
-      "composerRadius",
-      "hideVoiceButton",
-      "messageLayout",
-      "bubbleRadius",
-      "bubbleWidth",
-      "replyRule",
-      "lineHeight",
-      "weight",
-    ],
-  ],
-  [
-    "code",
-    "codeAndTools",
-    ["expandThinking", "codeRadius", "codeMaxHeight", "lineNumbers", "inlineCode"],
-  ],
-] as const;
-
-const tabs: readonly (readonly [TabId, MessageKey])[] = [
-  ["all", "tabAll"],
-  ["colors", "themeColors"],
-  ["motion", "motion"],
-  ["navigation", "navigation"],
-  ["layout", "layoutSection"],
-  ["code", "codeAndTools"],
-  ["tokens", "tokenStats"],
-];
-
-const beamOptions = new Set<Setting>([
-  "beamPalette",
-  "beamColor",
-  "beamSpeed",
-  "intensity",
-  "thickness",
-  "halo",
-]);
-const orbOptions = new Set<Setting>(["orbPalette", "orbColor"]);
-const sidebarMotionOptions = new Set<Setting>(["sidebarPalette", "sidebarColor"]);
-const colorOptionKeys = new Set<Setting>([
-  "accentColor",
-  "beamColor",
-  "orbColor",
-  "sidebarColor",
-  "bubbleColor",
-]);
-
-function palettePreviewBackground(
-  key: "beamPalette" | "orbPalette" | "sidebarPalette" | "bubblePalette",
-  item: string,
-  options: Appearance,
-): string {
-  if (item === "theme") return options.accentColor;
-  if (key === "beamPalette" || key === "orbPalette") {
-    if (item === "custom") return key === "orbPalette" ? options.orbColor : options.beamColor;
-    const stops = BEAM_PALETTES[item as keyof typeof BEAM_PALETTES];
-    return stops
-      ? `linear-gradient(135deg, ${stops[0]}, ${stops[1]}, ${stops[2]})`
-      : options.accentColor;
-  }
-  if (key === "sidebarPalette") {
-    if (item === "custom") return options.sidebarColor;
-    const stops = SIDEBAR_PALETTES[item as keyof typeof SIDEBAR_PALETTES];
-    return stops ? `linear-gradient(135deg, ${stops[0]}, ${stops[1]})` : options.accentColor;
-  }
-  if (item === "custom") return options.bubbleColor;
-  return BUBBLE_PALETTES[item as keyof typeof BUBBLE_PALETTES] ?? options.accentColor;
-}
-
-const ORB_STAGE_KEYS: Record<OrbStage, MessageKey> = {
-  solving: "orbSolving",
-  searching: "orbSearching",
-  working: "orbWorking",
-  composing: "orbComposing",
-  compacting: "orbCompacting",
-  connecting: "orbConnecting",
-};
-
-function OrbLivePreview({ options, t }: { options: Appearance; t: TranslatorFn<MessageKey> }) {
-  const [stage, setStage] = useState<OrbStage>("solving");
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const handleRef = useRef<OrbCanvasHandle | null>(null);
-  const colors = resolveOrbColors(options);
-  const fps = resolveAnimationFps(options.animationFps);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const handle = createOrbCanvas(canvas, 62, {
-      stage,
-      active: stage !== "connecting",
-      waiting: false,
-      colors,
-      fps,
-    });
-    handleRef.current = handle;
-    return () => {
-      handle.dispose();
-      handleRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    handleRef.current?.setState(stage, stage !== "connecting", false);
-  }, [stage]);
-
-  useEffect(() => {
-    handleRef.current?.setStyle(colors, fps);
-  }, [colors[0], colors[1], colors[2], fps]);
-
-  return (
-    <div class="t3p-preview-orb-box">
-      <canvas ref={canvasRef} class="t3p-orb-canvas" aria-hidden="true" />
-      <div class="t3p-preview-orb-controls">
-        <span class="t3p-preview-label">{t("orbPreviewCaption")}</span>
-        <div class="t3p-palette-chips" role="group" aria-label={t("progressOrb")}>
-          {ORB_STAGES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              class="t3p-palette-chip"
-              aria-pressed={stage === s}
-              onClick={() => setStage(s)}
-            >
-              <span>{t(ORB_STAGE_KEYS[s])}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+import { Control, Picker, Toggle, type Controls } from "./PreferenceControls.tsx";
+import {
+  Presets,
+  ComposerPreview,
+  OrbPreview,
+  SidebarPreview,
+  LayoutPreview,
+  CodePreview,
+} from "./PreferencePreviews.tsx";
+import { SettingsIcon } from "./SettingsIcon.tsx";
+import { settingsHistory } from "./settings-history.ts";
+import {
+  groups,
+  panes,
+  paneIds,
+  matchesGeneral,
+  matchesTokens,
+  matchesPresets,
+  visibleControls,
+  parentControl,
+  resetChanges,
+  type Setting,
+  type Translate,
+  type Group,
+  type Pane,
+} from "./settings-model.ts";
+import icon from "../../assets/icon.svg";
 
 type Props = {
   host: PluginContext;
-  t: TranslatorFn<MessageKey>;
-  onPreviewGlow?: () => void;
+  t: Translate;
+  initialPane: Pane;
+  routeSearch?: { query: string };
+  onPane: (pane: Pane) => void;
+  onTitle: (title: string) => void;
+  onPreviewGlow: (duration: number, state?: GlowPreviewState) => void;
 };
 
-export function Preferences({ host, t, onPreviewGlow }: Props) {
-  const [search, setSearch] = useState("");
-  const [activeTab, setActiveTab] = useState<TabId>("all");
-  const [notice, setNotice] = useState<MessageKey>();
-  const [previewing, setPreviewing] = useState(false);
-  const previewTimerRef = useRef<number>(0);
-  const picker = useRef<HTMLInputElement>(null);
-  const generation = useRef(0);
-  useEffect(
-    () => () => {
-      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
-    },
-    [],
-  );
-  const options = host.getOptions();
-  const tokens = { mode: host.getHudMode(), stats: host.getShowTurnStats() };
-  const tps = globalThis.__T3_TPS__;
-  const models = tps?.getLeaderboard().slice(0, 4) ?? [];
-  const query = search.trim().toLowerCase();
-  const matches = (text: string) => !query || text.toLowerCase().includes(query);
-  const label = (v: string, key?: Setting) => {
-    if (key === "animationFps" && /^\d+$/.test(v)) return `${v} FPS`;
-    if (key === "projectThreadLimit" && /^\d+$/.test(v))
-      return t("projectLimitItems", { count: v });
-    if (key === "projectThreadLimit" && v === "all") return t("projectLimitAll");
-    return /^\d+$/.test(v) ? v : t(v as MessageKey);
-  };
-
-  function isConditionallyHidden(key: Setting) {
-    if (key === "beamColor" && options.beamPalette !== "custom") return true;
-    if (key === "orbColor" && options.orbPalette !== "custom") return true;
-    if (key === "sidebarColor" && options.sidebarPalette !== "custom") return true;
-    if (key === "bubbleColor" && options.bubblePalette !== "custom") return true;
-    return false;
-  }
-
-  function showKey(key: Setting) {
-    if (isConditionallyHidden(key)) return false;
-    if (!query) return true;
-    if (matches(key) || matches(t(key as MessageKey))) return true;
-    return choices[key as keyof typeof choices]?.some((v) => matches(label(v, key)));
-  }
-
-  function change(patch: Partial<Appearance>) {
-    generation.current++;
-    setNotice(undefined);
-    host.setOptions(patch);
-  }
-  function setTokens(patch: Partial<typeof tokens>) {
-    generation.current++;
-    setNotice(undefined);
-    if (patch.mode !== undefined) host.setHudMode(patch.mode);
-    if (patch.stats !== undefined) host.setShowTurnStats(patch.stats);
-  }
-
-  const modeNames = {
-    "thread-details": t("modeThreadDetails"),
-    "model-inline": t("modeModelInline"),
-  };
-  const showTokens =
-    (activeTab === "all" || activeTab === "tokens" || !!query) &&
-    [
-      t("tokenStats"),
-      "TPS tok/s TTFT Token",
-      t("turnStatsToggle"),
-      t("modelHistory"),
-      ...models.map((row) => row.model),
-      t("displayMode"),
-      ...Object.values(modeNames),
-    ].some(matches);
-
-  function renderColorControl(key: ColorKey, disabled: boolean) {
-    const id = "t3p-" + key;
-    const current = options[key];
-    return (
-      <div class="t3p-color-control">
-        <div class="t3p-swatches" role="group" aria-label={t(key)}>
-          {ACCENT_SWATCHES.map((hex) => (
-            <button
-              key={hex}
-              type="button"
-              class="t3p-swatch"
-              disabled={disabled}
-              aria-label={hex}
-              aria-pressed={current.toLowerCase() === hex}
-              style={{ background: hex }}
-              onClick={() => change({ [key]: hex })}
-            />
-          ))}
-        </div>
-        <label class="t3p-color-picker" title={t("custom")}>
-          <input
-            type="color"
-            id={id}
-            disabled={disabled}
-            value={current}
-            onInput={(e) => change({ [key]: e.currentTarget.value })}
-            onChange={(e) => change({ [key]: e.currentTarget.value })}
-          />
-          <code>{current.toUpperCase()}</code>
-        </label>
-      </div>
-    );
-  }
-
-  function renderPaletteChips(
-    key: "beamPalette" | "orbPalette" | "sidebarPalette" | "bubblePalette",
-    disabled: boolean,
-  ) {
-    const list = choices[key];
-    const current = options[key];
-    return (
-      <div class="t3p-palette-chips" role="group" aria-label={t(key)}>
-        {list.map((item) => (
+function SettingsTabs({
+  pane,
+  t,
+  onSelect,
+}: {
+  pane: Pane;
+  t: Translate;
+  onSelect: (pane: Pane) => void;
+}) {
+  return (
+    <>
+      <div
+        class="t3p-tabs"
+        role="tablist"
+        aria-label={t("categories")}
+        onKeyDown={(event) => {
+          const index = paneIds.indexOf(pane);
+          let next;
+          switch (event.key) {
+            case "ArrowRight":
+              next = (index + 1) % paneIds.length;
+              break;
+            case "ArrowLeft":
+              next = (index + paneIds.length - 1) % paneIds.length;
+              break;
+            case "Home":
+              next = 0;
+              break;
+            case "End":
+              next = paneIds.length - 1;
+              break;
+            default:
+              return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          const target = paneIds[next];
+          onSelect(target);
+          event.currentTarget.querySelector<HTMLButtonElement>("#t3p-tab-" + target)?.focus();
+        }}
+      >
+        {paneIds.map((id) => (
           <button
-            key={item}
             type="button"
-            class="t3p-palette-chip"
-            disabled={disabled}
-            aria-pressed={current === item}
-            onClick={() => change({ [key]: item })}
+            role="tab"
+            key={id}
+            id={"t3p-tab-" + id}
+            tabIndex={pane === id ? 0 : -1}
+            aria-selected={pane === id}
+            aria-controls="t3p-section"
+            onClick={() => onSelect(id)}
           >
-            <span
-              class="t3p-palette-dot"
-              aria-hidden="true"
-              style={{ background: palettePreviewBackground(key, item, options) }}
-            />
-            <span>{label(item, key)}</span>
+            <SettingsIcon name={id} />
+            {t(panes[id])}
           </button>
         ))}
       </div>
-    );
-  }
+      <div class="t3p-pane-select">
+        <Picker
+          label={t("categories")}
+          id="t3p-category"
+          value={pane}
+          onChange={(value) => onSelect(value as Pane)}
+        >
+          {paneIds.map((id) => (
+            <option key={id} value={id}>
+              {t(panes[id])}
+            </option>
+          ))}
+        </Picker>
+      </div>
+    </>
+  );
+}
 
-  function control(key: Setting) {
-    const id = "t3p-" + key;
-    const value = options[key];
-    const disabled =
-      (key !== "enabled" && !options.enabled) ||
-      (beamOptions.has(key) && !options.glow) ||
-      (orbOptions.has(key) && !options.progressOrb) ||
-      (sidebarMotionOptions.has(key) && options.sidebar === "off");
+function Reset({ label, t, onClick }: { label: string; t: Translate; onClick: () => void }) {
+  const title = t("reset") + " " + label;
+  return (
+    <button type="button" class="t3p-reset" aria-label={title} title={title} onClick={onClick}>
+      <SettingsIcon name="reset" size={13} />
+      {t("reset")}
+    </button>
+  );
+}
 
-    if (colorOptionKeys.has(key)) {
-      return renderColorControl(key as ColorKey, disabled);
-    }
-    if (
-      key === "beamPalette" ||
-      key === "orbPalette" ||
-      key === "sidebarPalette" ||
-      key === "bubblePalette"
-    ) {
-      return renderPaletteChips(key, disabled);
-    }
-    if (typeof value === "boolean") {
-      return (
-        <input
-          type="checkbox"
-          id={id}
-          role="switch"
-          class="t3p-pref-switch"
-          disabled={disabled}
-          checked={value}
-          onChange={(e) => change({ [key]: e.currentTarget.checked })}
-        />
-      );
-    }
-    if (typeof value === "number") {
-      const range = ranges[key as keyof typeof ranges];
-      const native = "native" in range;
-      const min = native ? Number((range.min - range.step).toFixed(2)) : range.min;
-      const amount = key === "intensity" ? Math.round(value * 100) : Number(value.toFixed(2));
-      const display = native && value === 0 ? "T3" : amount + range.unit;
-      return (
-        <span class="t3p-slider">
-          <input
-            type="range"
-            min={min}
-            max={range.max}
-            step={range.step}
-            id={id}
-            disabled={disabled}
-            aria-valuetext={display}
-            value={native && value === 0 ? min : value}
-            onInput={(e) => {
-              const n = e.currentTarget.valueAsNumber;
-              change({ [key]: native && n < range.min ? 0 : n });
-            }}
-          />
-          <output for={id}>{display}</output>
-        </span>
-      );
-    }
-    const list = choices[key as keyof typeof choices];
-    return (
-      <select
+function SettingsGroup({
+  group,
+  visible,
+  controls,
+  preview,
+  filtering,
+  modifiedOnly,
+}: {
+  group: Group;
+  visible: Setting[];
+  controls: Controls;
+  preview?: (state: GlowPreviewState, origin: HTMLButtonElement) => void;
+  filtering: boolean;
+  modifiedOnly: boolean;
+}) {
+  const { options, t, change } = controls;
+  const parent = parentControl(group);
+  const active = parent ? options[parent] !== false && options[parent] !== "off" : true;
+  const modified = group.keys.some((key) => options[key] !== defaults[key]);
+  const showSample = options.enabled && active && !modifiedOnly && (!filtering || !!parent);
+  const label = t(group.title);
+  return (
+    <section class="t3p-preferences" aria-label={label}>
+      {group.title !== "themeColors" && (
+        <header>
+          <h2>{label}</h2>
+          {modified && !filtering && (
+            <Reset label={label} t={t} onClick={() => change(resetChanges(group), group.title)} />
+          )}
+        </header>
+      )}
+      <div class="t3p-list">
+        {showSample && group.title === "messages" && (
+          <div class="t3p-bubble-sample" aria-hidden="true">
+            <span>{t("sampleMessage")}</span>
+          </div>
+        )}
+        {showSample && group.title === "layoutSection" && <LayoutPreview options={options} />}
+        {showSample && group.title === "codeAndTools" && <CodePreview {...controls} />}
+        {visible.map((setting) => {
+          const stacked = setting.endsWith("Palette") || setting.endsWith("Color");
+          const controlId = "t3p-" + setting;
+          const disabled = !options.enabled || (setting !== parent && !active);
+          const title = t(setting);
+          const isCustom = options[setting] !== defaults[setting];
+          return (
+            <div class="t3p-setting" key={setting}>
+              <div
+                class="t3p-row"
+                data-stacked={stacked}
+                data-disabled={disabled}
+                data-setting={setting}
+              >
+                <div class="t3p-row-name">
+                  <div class="t3p-row-label">
+                    {setting.endsWith("Palette") ? (
+                      <span>{title}</span>
+                    ) : (
+                      <label for={controlId}>{title}</label>
+                    )}
+                    {setting === "accentColor" && <p class="t3p-hint">{t("accentColorHint")}</p>}
+                  </div>
+                  {isCustom && (
+                    <button
+                      type="button"
+                      class="t3p-reset-row"
+                      title={t("reset") + " " + title}
+                      aria-label={t("reset") + " " + title}
+                      onClick={() => change({ [setting]: defaults[setting] }, setting)}
+                    >
+                      <SettingsIcon name="reset" size={13} />
+                    </button>
+                  )}
+                </div>
+                <Control {...controls} setting={setting} disabled={disabled} />
+              </div>
+              {setting === parent && showSample && (
+                <>
+                  {parent === "glow" && <ComposerPreview {...controls} onPreview={preview} />}
+                  {parent === "progressOrb" && <OrbPreview {...controls} />}
+                  {parent === "sidebar" && <SidebarPreview {...controls} />}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+type RecordChange = (label: MessageKey, action: () => void, continuous?: boolean) => void;
+
+function LanguagePicker({
+  host,
+  t,
+  record,
+  id,
+}: {
+  host: PluginContext;
+  t: Translate;
+  record: RecordChange;
+  id: string;
+}) {
+  return (
+    <>
+      <label for={id}>{t("language")}</label>
+      <Picker
         id={id}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => change({ [key]: e.currentTarget.value })}
+        value={host.getLocalePreference()}
+        onChange={(locale) => record("language", () => host.setLocalePreference(locale))}
       >
-        {list.map((item) => (
-          <option value={item} key={item}>
-            {label(item, key)}
+        <option value="auto">{t("followT3", { locale: host.getDetectedLocale() })}</option>
+        {Object.entries(LOCALE_OPTIONS).map(([code, name]) => (
+          <option value={code} key={code}>
+            {name}
           </option>
         ))}
-      </select>
-    );
+      </Picker>
+    </>
+  );
+}
+
+function TokenPreferences({
+  host,
+  t,
+  record,
+  modified,
+}: {
+  host: PluginContext;
+  t: Translate;
+  record: RecordChange;
+  modified: boolean;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const clearButton = useRef<HTMLButtonElement>(null);
+  function cancelClear() {
+    setConfirm(false);
+    requestAnimationFrame(() => clearButton.current?.focus({ preventScroll: true }));
   }
+  const tps = globalThis.__T3_TPS__;
+  const models = tps?.getLeaderboard().slice(0, 4) ?? [];
+  const mode = host.getHudMode(),
+    stats = host.getShowTurnStats();
+  const changed = mode !== "thread-details" || !stats;
+  return (
+    <section class="t3p-preferences" aria-label={t("tokenStats")}>
+      <header>
+        <h2>{t("tokenStats")}</h2>
+        {changed && (
+          <Reset
+            label={t("tokenStats")}
+            t={t}
+            onClick={() =>
+              record("tokenStats", () => {
+                host.setHudMode("thread-details");
+                host.setShowTurnStats(true);
+              })
+            }
+          />
+        )}
+      </header>
+      <div class="t3p-list">
+        {(!modified || mode !== "thread-details") && (
+          <div class="t3p-row">
+            <label for="t3p-mode">{t("displayMode")}</label>
+            <Picker
+              id="t3p-mode"
+              value={mode}
+              onChange={(value) => record("displayMode", () => host.setHudMode(value))}
+            >
+              <option value="thread-details">{t("modeThreadDetails")}</option>
+              <option value="model-inline">{t("modeModelInline")}</option>
+            </Picker>
+          </div>
+        )}
+        {(!modified || !stats) && (
+          <div class="t3p-row">
+            <label for="t3p-stats">{t("turnStatsToggle")}</label>
+            <Toggle
+              id="t3p-stats"
+              checked={stats}
+              onChange={(v) => record("turnStatsToggle", () => host.setShowTurnStats(v))}
+            />
+          </div>
+        )}
+      </div>
+      {tps && models.length > 0 && !modified && (
+        <div class="t3p-history">
+          <header>
+            <h2>{t("modelHistory")}</h2>
+            {confirm ? (
+              <div
+                class="t3p-history-confirm"
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return;
+                  event.stopPropagation();
+                  event.preventDefault();
+                  cancelClear();
+                }}
+              >
+                <button type="button" autoFocus onClick={cancelClear}>
+                  {t("cancel")}
+                </button>
+                <button
+                  type="button"
+                  class="t3p-danger"
+                  onClick={() => {
+                    tps.store.clearHistory();
+                    setConfirm(false);
+                    host.requestHudRender();
+                    document.getElementById("t3p-stats")?.focus({ preventScroll: true });
+                  }}
+                >
+                  {t("clearHistory")}
+                </button>
+              </div>
+            ) : (
+              <button ref={clearButton} type="button" onClick={() => setConfirm(true)}>
+                {t("clear")}
+              </button>
+            )}
+          </header>
+          <div class="t3p-list">
+            {models.map(({ model, turns, avgTps, avgTtftMs }) => (
+              <div class="t3p-row" key={model}>
+                <span>
+                  {model}
+                  <small>
+                    {avgTtftMs === null
+                      ? t("sessionTurns", { turns })
+                      : t("turnsMeta", { turns, ttft: tps.engine.formatTtft(avgTtftMs) })}
+                  </small>
+                </span>
+                <strong>{tps.engine.formatTps(avgTps)} tok/s</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function Preferences({
+  host,
+  t,
+  initialPane,
+  onPane,
+  onTitle,
+  onPreviewGlow,
+  routeSearch,
+}: Props) {
+  const [pane, setPane] = useState(initialPane);
+  const [search, setSearch] = useState(routeSearch?.query ?? "");
+  const [modified, setModified] = useState(false);
+  const [notice, setNotice] = useState<{
+    action: "imported" | "settingsError" | "undo" | "redo";
+    label?: MessageKey;
+  }>();
+  const [previewState, setPreviewState] = useState<GlowPreviewState | null>(null);
+  const peeking = previewState !== null;
+  const [history] = useState(() => settingsHistory(host));
+  const picker = useRef<HTMLInputElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const filter = useRef<HTMLInputElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const peekButton = useRef<HTMLButtonElement>(null);
+  const previewOrigin = useRef<HTMLElement | null>(null);
+  const generation = useRef(0);
+  const query = search.trim();
+  const filtering = !!query || modified;
+  const options = host.getOptions();
+  const title = t(query ? "searchOptions" : modified ? "modified" : panes[pane]);
+  useLayoutEffect(() => onTitle(title), [title, onTitle]);
+
+  useLayoutEffect(() => {
+    if (!routeSearch) return;
+    setSearch(routeSearch.query);
+    setModified(false);
+    filter.current?.focus();
+  }, [routeSearch]);
+
+  function record(label: MessageKey, action: () => void, continuous = false) {
+    generation.current++;
+    setNotice(undefined);
+    history.record(label, action, continuous);
+  }
+  const controls: Controls = {
+    options,
+    t,
+    change: (patch, label, continuous) => record(label, () => host.setOptions(patch), continuous),
+    end: history.end,
+  };
+  function travel(redo = false) {
+    const label = redo ? history.redo() : history.undo();
+    if (label) {
+      generation.current++;
+      setNotice({ action: redo ? "redo" : "undo", label });
+    }
+  }
+  function select(id: Pane) {
+    setPane(id);
+    onPane(id);
+    setModified(false);
+    setSearch("");
+  }
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [pane, query, modified]);
+  useLayoutEffect(() => {
+    if (!previewState) return;
+    const previous = previewOrigin.current;
+    const overlay = peekButton.current?.closest('[data-slot="dialog-popup"]')?.parentElement
+      ?.parentElement;
+    overlay?.setAttribute("data-t3p-peeking", "");
+    peekButton.current?.focus();
+    onPreviewGlow(4000, previewState);
+    const timer = window.setTimeout(() => setPreviewState(null), 4000);
+    return () => {
+      window.clearTimeout(timer);
+      overlay?.removeAttribute("data-t3p-peeking");
+      onPreviewGlow(0);
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [previewState]);
+  useLayoutEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.isComposing || event.defaultPrevented) return;
+      const key = event.key.toLowerCase();
+      const command = event.metaKey || event.ctrlKey;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-workspace-area="settings-nav"],.t3p-history-confirm') &&
+        key === "escape"
+      )
+        return;
+      if (peeking && key === "escape") setPreviewState(null);
+      else if (peeking) return;
+      else if (command && key === "f") {
+        menu.current?.hidePopover();
+        filter.current?.focus();
+        filter.current?.select();
+      } else if (key === "escape" && menu.current?.matches(":popover-open")) {
+        menu.current.hidePopover();
+      } else if (key === "escape" && target instanceof HTMLInputElement && target.type === "text") {
+        return;
+      } else if (key === "escape" && filtering) {
+        select(pane);
+        filter.current?.focus();
+      } else if (
+        command &&
+        key === "z" &&
+        target instanceof Element &&
+        body.current?.closest(".t3p-settings-page")?.contains(target) &&
+        !target.closest('input[type="text"],input[type="search"],[contenteditable="true"]')
+      ) {
+        travel(event.shiftKey);
+      } else return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, [pane, filtering, peeking]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), notice.label ? 2000 : 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   function download() {
+    const tokens = { mode: host.getHudMode(), stats: host.getShowTurnStats() };
     const blob = new Blob(
       [JSON.stringify({ t3hud: 2, preferences: preferences(host), tokens }, null, 2)],
-      {
-        type: "application/json",
-      },
+      { type: "application/json" },
     );
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -444,294 +515,273 @@ export function Preferences({ host, t, onPreviewGlow }: Props) {
   }
   async function upload(file: File) {
     const request = ++generation.current;
+    setNotice(undefined);
     try {
       if (file.size > 65536) throw new Error("File too large");
       const text = await file.text();
       if (!picker.current || generation.current !== request) return;
-      importPreferences(host, text);
-      setNotice("imported");
+      history.record("settingsImport", () => importPreferences(host, text));
+      setNotice({ action: "imported" });
     } catch {
-      if (picker.current && generation.current === request) setNotice("settingsError");
+      if (picker.current && generation.current === request) setNotice({ action: "settingsError" });
     }
   }
 
-  function renderGlowPreview() {
-    if (!options.enabled || !options.glow) return null;
+  const showPresets =
+    !modified && (filtering || pane === "colors" || pane === "all") && matchesPresets(query, t);
+  const canPreview =
+    (pane === "motion" || pane === "all" || !!query) &&
+    !modified &&
+    !!document.querySelector("[data-chat-composer-main-surface]");
+  const sections = groups.map((group) => {
+    if (!filtering && pane !== "all" && group.pane !== pane) return null;
+    const visible = visibleControls(group, options, t, query, modified);
+    if (!visible.length) return null;
     return (
-      <div class="t3p-preview-box">
-        <div class="t3p-preview-composer">
-          <span class="t3p-composer-glow" data-running="" aria-hidden="true">
-            <span class="t3p-beam-halo">
-              <span class="t3p-beam">
-                <span />
-                <span />
-                <span />
-                <span />
-              </span>
-            </span>
-            <span class="t3p-beam">
-              <span />
-              <span />
-              <span />
-              <span />
-            </span>
-          </span>
-          <span class="t3p-preview-label">{t("glowPreviewCaption")}</span>
-          {onPreviewGlow && (
-            <button
-              type="button"
-              class="t3p-preview-trigger"
-              onClick={() => {
-                onPreviewGlow();
-                setPreviewing(true);
-                if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
-                previewTimerRef.current = window.setTimeout(() => {
-                  previewTimerRef.current = 0;
-                  setPreviewing(false);
-                }, 4000);
-              }}
-            >
-              {previewing ? t("previewingGlow") : t("previewGlow")}
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  function renderSidebarPreview() {
-    if (!options.enabled || options.sidebar === "off") return null;
-    return (
-      <div class="t3p-preview-box t3p-preview-sidebar-grid">
-        <div class="t3p-preview-row" data-running="" data-style={options.sidebar}>
-          <span class="t3p-preview-dot" />
-          <span>{t("sidebarPreviewRunning")}</span>
-        </div>
-        <div class="t3p-preview-row" data-running="" data-waiting="" data-style={options.sidebar}>
-          <span class="t3p-preview-dot t3p-preview-dot-warn" />
-          <span>{t("sidebarPreviewWaiting")}</span>
-        </div>
-      </div>
-    );
-  }
-
-  const sections = groups.map(([group, headingKey, keys]) => {
-    if (!query && activeTab !== "all" && activeTab !== group) return null;
-    const shown = matches(t(headingKey))
-      ? keys.filter((k) => !isConditionallyHidden(k))
-      : keys.filter(showKey);
-    if (!shown.length) return null;
-    return (
-      <section class="t3p-preferences" key={group} aria-label={t(headingKey)}>
-        <header>
-          <h2>{t(headingKey)}</h2>
-          <button
-            type="button"
-            disabled={keys.every((k) => options[k] === defaults[k])}
-            aria-label={t("reset") + " " + t(headingKey)}
-            onClick={() => change(Object.fromEntries(keys.map((k) => [k, defaults[k]])))}
-          >
-            {t("reset")}
-          </button>
-        </header>
-        {group === "motion" && renderGlowPreview()}
-        {group === "motion" && options.enabled && options.progressOrb && (
-          <OrbLivePreview options={options} t={t} />
-        )}
-        {group === "navigation" && renderSidebarPreview()}
-        {shown.map((key) => {
-          const stacked =
-            key === "accentColor" ||
-            key === "beamPalette" ||
-            key === "orbPalette" ||
-            key === "sidebarPalette" ||
-            key === "bubblePalette" ||
-            key === "beamColor" ||
-            key === "orbColor" ||
-            key === "sidebarColor" ||
-            key === "bubbleColor";
-          return (
-            <div key={key} class={stacked ? "t3p-row t3p-row-stacked" : "t3p-row"}>
-              <label for={"t3p-" + key}>
-                {t(key as MessageKey)}
-                {key === "accentColor" && (
-                  <small class="t3p-theme-note">{t("accentColorHint")}</small>
-                )}
-              </label>
-              {control(key)}
-            </div>
-          );
-        })}
-      </section>
+      <SettingsGroup
+        key={group.keys[0]}
+        group={group}
+        visible={visible}
+        controls={controls}
+        filtering={filtering}
+        modifiedOnly={modified}
+        preview={
+          canPreview
+            ? (state, origin) => {
+                previewOrigin.current = origin;
+                setPreviewState(state);
+              }
+            : undefined
+        }
+      />
     );
   });
 
+  const historyKeys = query
+    ? globalThis.__T3_TPS__
+        ?.getLeaderboard()
+        .slice(0, 4)
+        .map((row) => row.model)
+    : undefined;
+  const showTokens =
+    (!modified || host.getHudMode() !== "thread-details" || !host.getShowTurnStats()) &&
+    (filtering || pane === "tokens" || pane === "all") &&
+    matchesTokens(query, t, historyKeys);
+  const showEnabled =
+    filtering && (!modified || !options.enabled) && matchesGeneral("enabled", query, t);
+  const showLanguage =
+    filtering &&
+    (!modified || host.getLocalePreference() !== "auto") &&
+    matchesGeneral("language", query, t);
+  const showImport = !!query && !modified && matchesGeneral("settingsImport", query, t);
+  const showExport = !!query && !modified && matchesGeneral("settingsExport", query, t);
+  const showGeneral = showEnabled || showLanguage || showImport || showExport;
+  const noResults = !showGeneral && !showTokens && !showPresets && !sections.some(Boolean);
+  const changeEnabled = (enabled: boolean) => controls.change({ enabled }, "enabled");
+  const importButton = () => (
+    <button
+      type="button"
+      onClick={() => {
+        menu.current?.hidePopover();
+        picker.current?.click();
+      }}
+    >
+      <SettingsIcon name="import" />
+      {t("settingsImport")}
+    </button>
+  );
+  const exportButton = () => (
+    <button
+      type="button"
+      onClick={() => {
+        menu.current?.hidePopover();
+        download();
+      }}
+    >
+      <SettingsIcon name="export" />
+      {t("settingsExport")}
+    </button>
+  );
+  const undoTitle = history.undoLabel ? t("undo") + " · " + t(history.undoLabel) : t("undo");
+  const redoTitle = history.redoLabel ? t("redo") + " · " + t(history.redoLabel) : t("redo");
   return (
-    <div class="t3p-page-content">
-      <div class="t3p-hero">
-        <header>
-          <label for="t3p-enabled">{t("enabled")}</label>
-          {control("enabled")}
-        </header>
-        <div class="t3p-presets" role="group" aria-label={t("presets")}>
-          {(Object.keys(presets) as (keyof typeof presets)[]).map((key) => {
-            const preset = presets[key];
-            const selected = optionKeys.every((name) => options[name] === preset[name]);
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => change(preset)}
-              >
-                <span
-                  class="t3p-preset-dot"
-                  aria-hidden="true"
-                  style={{ background: preset.accentColor }}
-                />
-                <span>{t(key as MessageKey)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div class="t3p-tabs" role="tablist" aria-label={t("categories")}>
-        {tabs.map(([id, key]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={!query && activeTab === id}
-            onClick={() => {
-              setSearch("");
-              setActiveTab(id);
-            }}
-          >
-            {t(key)}
-          </button>
-        ))}
-      </div>
-
-      <div class="t3p-pref-actions">
-        <input
-          type="search"
-          value={search}
-          aria-label={t("searchOptions")}
-          placeholder={t("searchOptions")}
-          onInput={(e) => setSearch(e.currentTarget.value)}
-        />
-        <select
-          aria-label={t("language")}
-          value={host.getLocalePreference()}
-          onChange={(e) => {
-            generation.current++;
-            host.setLocalePreference(e.currentTarget.value);
-          }}
-        >
-          <option value="auto">{t("followT3", { locale: host.getDetectedLocale() })}</option>
-          {Object.entries(LOCALE_OPTIONS).map(([code, name]) => (
-            <option key={code} value={code}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {sections}
-
-      {showTokens && (
-        <section class="t3p-preferences" aria-label={t("tokenStats")}>
-          <header>
-            <h2>{t("tokenStats")}</h2>
-            <button
-              type="button"
-              aria-label={t("reset") + " " + t("tokenStats")}
-              disabled={tokens.mode === "thread-details" && tokens.stats}
-              onClick={() => setTokens({ mode: "thread-details", stats: true })}
-            >
-              {t("reset")}
-            </button>
-          </header>
-          <div class="t3p-row">
-            <label for="t3p-mode">{t("displayMode")}</label>
-            <select
-              id="t3p-mode"
-              value={tokens.mode}
-              onChange={(e) => setTokens({ mode: e.currentTarget.value as typeof tokens.mode })}
-            >
-              {(["thread-details", "model-inline"] as const).map((mode) => (
-                <option key={mode} value={mode}>
-                  {modeNames[mode]}
-                </option>
-              ))}
-            </select>
+    <div class="t3p-page-content" style={{ "--pref-color": options.accentColor }}>
+      <div class="t3p-bar" inert={peeking}>
+        <div class="t3p-tools">
+          <div class="t3p-master">
+            <img src={icon} width="30" height="30" alt="" />
+            <label for="t3p-enabled">{t("enabled")}</label>
+            <Toggle id="t3p-enabled" checked={options.enabled} onChange={changeEnabled} />
           </div>
-          <div class="t3p-row">
-            <label for="t3p-stats">{t("turnStatsToggle")}</label>
-            <input
-              type="checkbox"
-              id="t3p-stats"
-              class="t3p-pref-switch"
-              role="switch"
-              checked={tokens.stats}
-              onChange={(event) => setTokens({ stats: event.currentTarget.checked })}
-            />
-          </div>
-          {tps && models.length > 0 && (
-            <div class="t3p-history">
-              <header>
-                <h2>{t("modelHistory")}</h2>
+          <div class="t3p-actions">
+            <div class="t3p-search">
+              <SettingsIcon name="search" />
+              <input
+                type="search"
+                aria-label={t("searchOptions")}
+                placeholder={t("searchOptions")}
+                ref={filter}
+                autoComplete="off"
+                spellcheck={false}
+                value={search}
+                onInput={(e) => setSearch(e.currentTarget.value)}
+              />
+              {search && (
                 <button
                   type="button"
+                  title={t("clear")}
+                  aria-label={t("clear")}
                   onClick={() => {
-                    tps.store.clearHistory();
-                    host.requestHudRender();
+                    setSearch("");
+                    filter.current?.focus();
                   }}
                 >
-                  {t("clear")}
+                  <SettingsIcon name="close" size={14} />
                 </button>
-              </header>
-              {models.map(({ model, turns, avgTps, avgTtftMs }) => (
-                <div class="t3p-row" key={model}>
-                  <span>
-                    {model}
-                    <small>
-                      {avgTtftMs === null
-                        ? t("sessionTurns", { turns })
-                        : t("turnsMeta", { turns, ttft: tps.engine.formatTtft(avgTtftMs) })}
-                    </small>
-                  </span>
-                  <strong>{tps.engine.formatTps(avgTps)} tok/s</strong>
+              )}
+            </div>
+            <button
+              type="button"
+              class="t3p-icon-button"
+              title={undoTitle + " (⌘Z)"}
+              aria-label={undoTitle}
+              aria-disabled={!history.undoLabel}
+              tabIndex={history.undoLabel ? 0 : -1}
+              onClick={() => travel()}
+            >
+              <SettingsIcon name="undo" />
+            </button>
+            <button
+              type="button"
+              class="t3p-icon-button"
+              title={redoTitle + " (⇧⌘Z)"}
+              aria-label={redoTitle}
+              aria-disabled={!history.redoLabel}
+              tabIndex={history.redoLabel ? 0 : -1}
+              onClick={() => travel(true)}
+            >
+              <SettingsIcon name="redo" />
+            </button>
+            <button
+              type="button"
+              class="t3p-icon-button"
+              title={t("moreOptions")}
+              aria-label={t("moreOptions")}
+              popovertarget="t3p-settings-menu"
+              aria-haspopup="dialog"
+            >
+              <SettingsIcon name="more" size={19} />
+            </button>
+            <div
+              ref={menu}
+              id="t3p-settings-menu"
+              popover="auto"
+              role="dialog"
+              aria-label={t("moreOptions")}
+            >
+              <LanguagePicker host={host} t={t} id="t3p-language" record={record} />
+              <hr />
+              {importButton()}
+              {exportButton()}
+            </div>
+            <input
+              hidden
+              ref={picker}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) void upload(file);
+              }}
+            />
+          </div>
+        </div>
+        <div class="t3p-nav">
+          <SettingsTabs pane={filtering ? "all" : pane} t={t} onSelect={select} />
+          <button
+            type="button"
+            class="t3p-modified"
+            aria-pressed={modified}
+            onClick={() => setModified((value) => !value)}
+          >
+            {modified && <SettingsIcon name="check" size={13} />}
+            {t("modified")}
+          </button>
+        </div>
+      </div>
+      <div
+        ref={body}
+        id="t3p-section"
+        role="tabpanel"
+        aria-label={t(panes[filtering ? "all" : pane])}
+        tabIndex={0}
+        class="t3p-settings-scroll"
+        inert={peeking}
+      >
+        <div class="t3p-settings-inner">
+          {showGeneral && (
+            <div class="t3p-list">
+              {showEnabled && (
+                <div class="t3p-row">
+                  <label for="t3p-enabled-result">{t("enabled")}</label>
+                  <Toggle
+                    id="t3p-enabled-result"
+                    checked={options.enabled}
+                    onChange={changeEnabled}
+                  />
                 </div>
-              ))}
+              )}
+              {showLanguage && (
+                <div class="t3p-row">
+                  <LanguagePicker host={host} t={t} id="t3p-language-result" record={record} />
+                </div>
+              )}
+              {(showImport || showExport) && (
+                <div class="t3p-row">
+                  {showImport && importButton()}
+                  {showExport && exportButton()}
+                </div>
+              )}
             </div>
           )}
-        </section>
+          {showPresets && <Presets {...controls} />}
+          {sections}
+          {showTokens && <TokenPreferences host={host} t={t} record={record} modified={modified} />}
+          {noResults && (
+            <div role="status" class="t3p-no-results">
+              <SettingsIcon name="search" size={32} />
+              <h2>{t(modified && !query ? "noChanges" : "noOptions")}</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  select("all");
+                  body.current?.focus({ preventScroll: true });
+                }}
+              >
+                {t("filterShowAll")}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      {notice && (
+        <div class="t3p-notice" role="status">
+          <SettingsIcon name={notice.action === "settingsError" ? "error" : "check"} />
+          {t(notice.action)}
+          {notice.label && " · " + t(notice.label)}
+        </div>
       )}
-
-      {!showTokens && !sections.some(Boolean) && <p role="status">{t("noOptions")}</p>}
-
-      <footer>
-        <input
-          hidden
-          ref={picker}
-          type="file"
-          accept=".json,application/json"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            e.currentTarget.value = "";
-            if (file) void upload(file);
-          }}
-        />
-        <button type="button" onClick={() => picker.current?.click()}>
-          {t("settingsImport")}
+      {peeking && (
+        <button
+          class="t3p-peek"
+          type="button"
+          ref={peekButton}
+          onClick={() => setPreviewState(null)}
+        >
+          {t("previewingGlow")} <kbd>Esc</kbd>
         </button>
-        <button type="button" onClick={download}>
-          {t("settingsExport")}
-        </button>
-        {notice && <span role="status">{t(notice)}</span>}
-      </footer>
+      )}
     </div>
   );
 }

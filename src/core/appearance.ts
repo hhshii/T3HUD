@@ -90,6 +90,7 @@ export function appearanceStyles(options: Appearance) {
   // Independent plugin theme color (never coupled to T3's --app-theme-accent/--primary).
   styles.set("--t3p-theme", options.accentColor);
   styles.set("--t3p-bubble-color", resolveBubbleColor(options));
+  if (options.progressOrb) styles.set("--t3p-orb-color", resolveOrbColors(options)[0]);
 
   const [beam1, beam2, beam3] = resolveBeamColors(options);
   styles.set("--t3p-beam-c1", beam1);

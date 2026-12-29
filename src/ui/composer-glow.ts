@@ -144,11 +144,13 @@ interface MountedGlow {
   compacting: boolean;
 }
 
+export type GlowPreviewState = "running" | "waiting" | "compacting";
+
 export function installComposerGlow(compaction?: CompactionTracker, domHub?: DomObserverHub) {
   let frame = 0;
   let enabled = false;
   let previewTimer = 0;
-  let previewActive = false;
+  let preview: GlowPreviewState | null = null;
   let unsubDom: (() => void) | null = null;
   const mounted = new Map<Element, MountedGlow>();
 
@@ -233,9 +235,9 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
       const targets = document.querySelectorAll(surface);
       for (let i = 0; i < targets.length; i++) {
         const el = targets[i];
-        const compacting = !previewActive && isCompactingTarget(el, compaction);
-        const isRunning = previewActive || compacting || running(el);
-        const waiting = !previewActive && isRunning && isWaiting(el);
+        const compacting = preview ? preview === "compacting" : isCompactingTarget(el, compaction);
+        const isRunning = !!preview || compacting || running(el);
+        const waiting = preview ? preview === "waiting" : isRunning && isWaiting(el);
         paint(el, isRunning, waiting, compacting);
       }
     } else {
@@ -286,18 +288,23 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
         if (previewTimer) {
           clearTimeout(previewTimer);
           previewTimer = 0;
-          previewActive = false;
+          preview = null;
         }
       }
       schedule();
     },
-    preview(durationMs = 4000) {
+    preview(durationMs = 4000, state: GlowPreviewState = "running") {
       if (!enabled) return;
-      previewActive = true;
       if (previewTimer) clearTimeout(previewTimer);
+      preview = durationMs > 0 ? state : null;
+      if (!preview) {
+        previewTimer = 0;
+        schedule();
+        return;
+      }
       previewTimer = window.setTimeout(() => {
         previewTimer = 0;
-        previewActive = false;
+        preview = null;
         schedule();
       }, durationMs);
       schedule();

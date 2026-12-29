@@ -337,15 +337,14 @@ export function createOrbCanvas(
   let focused = typeof document === "undefined" ? true : document.hasFocus();
   let disposed = false;
 
-  const reducedMotion =
-    typeof window !== "undefined" &&
-    (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  const motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let reducedMotion = motionQuery?.matches ?? false;
 
   function renderFrame(now: number) {
     if (!ctx) return;
     syncPaletteCache();
 
-    const dt = lastStepMs ? Math.min(0.05, (now - lastStepMs) / 1000) : 0.016;
+    const dt = reducedMotion ? 0 : lastStepMs ? Math.min(0.05, (now - lastStepMs) / 1000) : 0.016;
     lastStepMs = now;
 
     const speed = active
@@ -361,7 +360,7 @@ export function createOrbCanvas(
     rotX = 0.28 + Math.sin(phase * 0.65) * 0.22;
     phase += dt * (active ? 2.4 : 0.9);
 
-    const morph = Math.min(1, dt * 6.5);
+    const morph = reducedMotion ? 1 : Math.min(1, dt * 6.5);
     const cosY = Math.cos(rotY);
     const sinY = Math.sin(rotY);
     const cosX = Math.cos(rotX);
@@ -497,22 +496,26 @@ export function createOrbCanvas(
 
   function kick() {
     if (disposed) return;
+    if (!shouldRun() && frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
     if (reducedMotion) {
       renderFrame(performance.now());
       return;
     }
-    if (shouldRun()) {
-      if (!frame) frame = requestAnimationFrame(tick);
-    } else if (frame) {
-      cancelAnimationFrame(frame);
-      frame = 0;
-    }
+    if (shouldRun() && !frame) frame = requestAnimationFrame(tick);
   }
 
   const onVis = () => {
     lastStepMs = 0;
     kick();
   };
+  const syncMotion = () => {
+    reducedMotion = motionQuery?.matches ?? false;
+    onVis();
+  };
+  motionQuery?.addEventListener("change", syncMotion);
   const onFocus = () => {
     focused = true;
     lastStepMs = 0;
@@ -568,6 +571,7 @@ export function createOrbCanvas(
       disposed = true;
       cancelAnimationFrame(frame);
       io?.disconnect();
+      motionQuery?.removeEventListener("change", syncMotion);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
@@ -640,21 +644,11 @@ export function installProgressOrb(
           : labels.title;
     if (entry.metaEl.textContent !== metaText) entry.metaEl.textContent = metaText;
 
-    const filled =
-      snap.stage === "compacting"
-        ? 8
-        : snap.totalSteps > 0
-          ? Math.min(
-              12,
-              Math.max(
-                snap.active ? 2 : 0,
-                Math.round((snap.completedSteps / snap.totalSteps) * 12),
-              ),
-            )
-          : snap.active
-            ? 5
-            : 0;
-    const pulseIdx = snap.active ? Math.min(11, filled) : -1;
+    // Only a known step count is determinate. The orb conveys ongoing work otherwise.
+    const showProgress = snap.stage !== "compacting" && snap.totalSteps > 0;
+    if (entry.dotsEl.hidden === showProgress) entry.dotsEl.hidden = !showProgress;
+    const filled = showProgress ? Math.round((snap.completedSteps / snap.totalSteps) * 12) : 0;
+    const pulseIdx = showProgress && snap.active && filled < 12 ? filled : -1;
     if (entry.lastFilled !== filled || entry.lastPulse !== pulseIdx) {
       entry.lastFilled = filled;
       entry.lastPulse = pulseIdx;
@@ -684,6 +678,7 @@ export function installProgressOrb(
 
     const stageEl = document.createElement("div");
     stageEl.className = "t3p-orb-stage";
+    stageEl.setAttribute("role", "status");
 
     const metaEl = document.createElement("div");
     metaEl.className = "t3p-orb-meta";

@@ -3,7 +3,9 @@ import type { PluginContext } from "../core/types.ts";
 import { MESSAGES } from "./i18n.ts";
 import { installSettingsNavigation, openSettings } from "./settings-navigation.ts";
 import { Preferences } from "./Preferences.tsx";
-import { installComposerGlow } from "./composer-glow.ts";
+import { paneIds, panes, settingsMatch, type Pane } from "./settings-model.ts";
+import { safeCall } from "../core/rpc.ts";
+import { installComposerGlow, type GlowPreviewState } from "./composer-glow.ts";
 import { installSidebarEnhancer } from "./sidebar-enhancer.ts";
 import { installLayoutEnhancer } from "./layout-enhancer.ts";
 import { installProgressOrb } from "./progress-orb.ts";
@@ -64,13 +66,48 @@ export function installAppearance(host: PluginContext) {
   syncPaused();
 
   let settings: HTMLElement | undefined;
+  const savedPane = safeCall(() => host.storage?.getItem("t3hud:settings-pane"));
+  let pane: Pane = paneIds.find((id) => id === savedPane) ?? "colors";
+  let search: { query: string } | undefined;
+  const selectPane = (value: Pane) => {
+    pane = value;
+    safeCall(() => host.storage?.setItem("t3hud:settings-pane", pane));
+  };
+  const preview = (duration: number, state?: GlowPreviewState) => glow.preview(duration, state);
+  let setPaneTitle: ((label: string) => void) | undefined;
+  const updateTitle = (label: string) => setPaneTitle?.(label);
 
   const renderPage = () => {
-    if (settings)
-      render(<Preferences host={host} t={t} onPreviewGlow={() => glow.preview(4000)} />, settings);
+    if (settings) {
+      render(
+        <Preferences
+          host={host}
+          t={t}
+          initialPane={pane}
+          routeSearch={search}
+          onPane={selectPane}
+          onTitle={updateTitle}
+          onPreviewGlow={preview}
+        />,
+        settings,
+      );
+    }
   };
-  installSettingsNavigation(
-    (node) => {
+  // An import or undo can update appearance, language and TPS together.
+  // Reconcile the controls once, after the corresponding history entry exists.
+  let renderQueued = false;
+  function schedulePage() {
+    if (!settings || renderQueued) return;
+    renderQueued = true;
+    queueMicrotask(() => {
+      renderQueued = false;
+      renderPage();
+    });
+  }
+  setPaneTitle = installSettingsNavigation(
+    (node, tokens, query) => {
+      if (tokens && query === undefined) selectPane("tokens");
+      search = query === undefined ? undefined : { query };
       settings = node;
       renderPage();
     },
@@ -79,11 +116,16 @@ export function installAppearance(host: PluginContext) {
       settings = undefined;
     },
     signal,
+    (query) => settingsMatch(query, t, host.getOptions()),
   );
+  setPaneTitle(t(panes[pane]));
 
   const applied = new Map<string, string>();
+  let last: ReturnType<typeof host.getOptions> | undefined;
   function paint() {
     const options = host.getOptions();
+    const prev = last;
+    last = options;
     const styles = appearanceStyles(options);
     for (const [name, previous] of applied) {
       if (styles.has(name)) continue;
@@ -103,30 +145,51 @@ export function installAppearance(host: PluginContext) {
       applied.set(name, value);
     }
     glow.setEnabled(options.enabled && options.glow);
-    sidebar.configure({
-      enabled: options.enabled,
-      filter: options.sidebarFilter,
-      dates: options.sidebarDates,
-      projectColors: options.projectColors,
-      projectThreadLimit: options.projectThreadLimit,
-      unreadBadge: options.titleUnreadBadge,
-    });
-    layout.configure({
-      enabled: options.enabled,
-      expandThinking: options.expandThinking,
-    });
-    orb.configure({
-      enabled: options.enabled && options.progressOrb,
-      colors: resolveOrbColors(options),
-      fps: resolveAnimationFps(options.animationFps),
-    });
-    renderPage();
+    if (
+      !prev ||
+      prev.enabled !== options.enabled ||
+      prev.sidebarFilter !== options.sidebarFilter ||
+      prev.sidebarDates !== options.sidebarDates ||
+      prev.projectColors !== options.projectColors ||
+      prev.projectThreadLimit !== options.projectThreadLimit ||
+      prev.titleUnreadBadge !== options.titleUnreadBadge
+    )
+      sidebar.configure({
+        enabled: options.enabled,
+        filter: options.sidebarFilter,
+        dates: options.sidebarDates,
+        projectColors: options.projectColors,
+        projectThreadLimit: options.projectThreadLimit,
+        unreadBadge: options.titleUnreadBadge,
+      });
+    if (!prev || prev.enabled !== options.enabled || prev.expandThinking !== options.expandThinking)
+      layout.configure({
+        enabled: options.enabled,
+        expandThinking: options.expandThinking,
+      });
+    if (
+      !prev ||
+      prev.enabled !== options.enabled ||
+      prev.progressOrb !== options.progressOrb ||
+      prev.orbPalette !== options.orbPalette ||
+      prev.orbColor !== options.orbColor ||
+      prev.accentColor !== options.accentColor ||
+      prev.animationFps !== options.animationFps
+    )
+      orb.configure({
+        enabled: options.enabled && options.progressOrb,
+        colors: resolveOrbColors(options),
+        fps: resolveAnimationFps(options.animationFps),
+      });
   }
-  host.subscribeHud(paint);
+  host.subscribeHud((reason) => {
+    if (reason === "options") paint();
+    schedulePage();
+  });
   host.onLocaleChange(() => {
     sidebar.refreshLabels();
     orb.refreshLabels();
-    renderPage();
+    schedulePage();
   });
   document.addEventListener(
     "keydown",

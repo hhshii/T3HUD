@@ -177,6 +177,7 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
     update();
   });
   host.subscribeHud((r) => {
+    if (r === "options") return;
     const sel = r === "mode" ? `${card},${inline}` : r === "turn-stats" ? row : targets;
     document.querySelectorAll(sel).forEach(queue);
   });

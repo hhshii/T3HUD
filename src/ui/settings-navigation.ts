@@ -22,8 +22,8 @@ export function router() {
   return (window as Window & { __TSR_ROUTER__?: Router }).__TSR_ROUTER__;
 }
 
-export function openSettings() {
-  const anchor = hash;
+export function openSettings(pane?: "tokens") {
+  const anchor = pane ? hash + "-" + pane : hash;
   const app = router();
   if (app?.navigate) {
     const replace = app.state.location.pathname.startsWith("/settings/");
@@ -37,13 +37,13 @@ export function openSettings() {
 }
 
 export function installSettingsNavigation(
-  show: (root: HTMLElement) => void,
+  show: (root: HTMLElement, tokens: boolean, search?: string) => void,
   hide: (root: HTMLElement) => void,
   signal: AbortSignal,
+  findSetting: (query: string) => string | null,
 ) {
   const page = document.createElement("div");
-  page.className =
-    "t3p-settings-page topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto";
+  page.className = "t3p-settings-page flex-1";
   page.setAttribute("aria-label", "T3HUD");
   page.setAttribute("role", "region");
   const crumb = document.createElement("li");
@@ -55,6 +55,13 @@ export function installSettingsNavigation(
   let previous: HTMLElement | null = null;
   let unsubscribe: (() => void) | undefined;
   let frame = 0;
+  // T3 expands search over the whole pane on narrow windows. Moving focus
+  // to the chosen section lets T3 dismiss it through its usual blur handler.
+  function focusPane() {
+    if (!signal.aborted && page.isConnected && window.matchMedia("(width < 48rem)").matches) {
+      page.querySelector<HTMLElement>(".t3p-settings-scroll")?.focus({ preventScroll: true });
+    }
+  }
 
   function addItem(template: HTMLButtonElement) {
     const row = template.closest("li");
@@ -92,7 +99,10 @@ export function installSettingsNavigation(
       button,
     );
     button.append(label);
-    button.onclick = () => openSettings();
+    button.onclick = () => {
+      openSettings();
+      if (page.isConnected) requestAnimationFrame(focusPane);
+    };
     item.append(button);
     row.parentElement?.append(item);
   }
@@ -100,23 +110,37 @@ export function installSettingsNavigation(
   // T3 swaps the entire section list for search results while the query is nonempty.
   const result = document.createElement("button");
   result.type = "button";
-  result.textContent = "T3HUD";
-  result.className = "t3p-search-result text-left text-sm rounded-md px-2 h-8 cursor-pointer";
+  result.className = "t3p-search-result";
+  let pendingQuery: string | undefined;
   result.onclick = () => {
     const input = document.querySelector<HTMLInputElement>(searchSelector);
+    const query = input?.value.trim() ?? "";
+    pendingQuery = "t3hud".includes(query.toLowerCase()) ? "" : query;
     const clear = input?.parentElement?.parentElement?.querySelector<HTMLButtonElement>(
       ":scope > button[aria-label]",
     );
     clear?.click();
     openSettings();
+    schedule();
   };
   function syncSearch(nav: Element | null) {
     const input = nav?.querySelector<HTMLInputElement>('input[role="combobox"]');
-    const query = input?.value.trim().toLowerCase() ?? "";
+    const query = input?.value.trim() ?? "";
     const empty = nav?.querySelector('p[role="status"]');
-    if (empty && query.length >= 2 && "t3hud".includes(query)) {
-      if (result.previousElementSibling !== empty) empty.after(result);
-    } else result.remove();
+    const anchor = empty ?? nav?.querySelector('[role="listbox"]');
+    const title =
+      query.length < 2
+        ? null
+        : "t3hud".includes(query.toLowerCase())
+          ? "T3HUD"
+          : findSetting(query);
+    if (!anchor || !title) return result.remove();
+    const label = title === "T3HUD" ? title : "T3HUD · " + title;
+    if (result.textContent !== label) result.textContent = label;
+    // Keep T3's own result order and keyboard selection intact.
+    if (empty) {
+      if (result.previousElementSibling !== anchor) anchor.after(result);
+    } else if (result.nextElementSibling !== anchor) anchor.before(result);
   }
   document.addEventListener(
     "input",
@@ -128,7 +152,13 @@ export function installSettingsNavigation(
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.key !== "Enter" || e.isComposing || !result.isConnected) return;
+      if (
+        e.key !== "Enter" ||
+        e.isComposing ||
+        !result.isConnected ||
+        !result.previousElementSibling?.matches('p[role="status"]')
+      )
+        return;
       if (e.target instanceof Element && e.target.matches(searchSelector)) {
         e.preventDefault();
         e.stopPropagation();
@@ -157,7 +187,7 @@ export function installSettingsNavigation(
     }
   }
 
-  let observing = false;
+  let watching: "portals" | "settings" | "none" = "none";
 
   function isOnSettingsRoute() {
     const path =
@@ -167,13 +197,15 @@ export function installSettingsNavigation(
   }
 
   function syncObserverState() {
-    const shouldObserve = isOnSettingsRoute() || Boolean(item?.isConnected || page.parentElement);
-    if (shouldObserve && !observing && document.body) {
-      observer.observe(document.body, { childList: true, subtree: true });
-      observing = true;
-    } else if (!shouldObserve && observing) {
-      observer.disconnect();
-      observing = false;
+    // T3 can publish its router after DOMContentLoaded. Watch only top-level
+    // portals until we can subscribe, including a keyboard-opened first dialog.
+    const onSettings = isOnSettingsRoute() || item?.isConnected || page.parentElement;
+    const next = onSettings ? "settings" : unsubscribe ? "none" : "portals";
+    if (watching === next) return;
+    observer.disconnect();
+    watching = next;
+    if (watching !== "none") {
+      observer.observe(document.body, { childList: true, subtree: watching === "settings" });
     }
   }
 
@@ -216,13 +248,18 @@ export function installSettingsNavigation(
     }
     const trail = header.querySelector("nav ol");
     if (trail && crumb.parentElement !== trail) trail.append(crumb);
-    if (page.parentElement !== content) {
+    const opening = page.parentElement !== content;
+    if (opening) {
       page.parentElement?.removeAttribute("data-t3p-open");
       content.setAttribute("data-t3p-open", "");
       content.append(page);
       page.scrollTop = 0;
-      show(page);
       button?.scrollIntoView({ block: "nearest" });
+    }
+    if (opening || pendingQuery !== undefined) {
+      show(page, selected === hash + "-tokens", pendingQuery);
+      if (pendingQuery === undefined) focusPane();
+      pendingQuery = undefined;
     }
     syncObserverState();
   }
@@ -230,6 +267,7 @@ export function installSettingsNavigation(
     frame ||= requestAnimationFrame(sync);
   }
   const observer = new MutationObserver((records) => {
+    if (watching === "portals") return schedule();
     if ((item && !item.isConnected) || (page.parentElement && !page.isConnected)) return schedule();
     if (item) return;
     if (!isOnSettingsRoute()) {
@@ -246,25 +284,19 @@ export function installSettingsNavigation(
       }
     }
   });
-  // Keep settings navigation reactive when opened via clicks or history transitions without
-  // observing document.body during normal chat streaming.
-  document.addEventListener(
-    "click",
-    () => {
-      if (!observing) schedule();
-    },
-    { signal, capture: true, passive: true },
-  );
   window.addEventListener("hashchange", schedule, { signal });
   window.addEventListener("popstate", schedule, { signal });
   signal.addEventListener("abort", () => {
     unsubscribe?.();
     observer.disconnect();
-    observing = false;
     cancelAnimationFrame(frame);
     item?.remove();
     result.remove();
     close();
   });
   sync();
+  return (label: string) => {
+    const title = "T3HUD · " + label;
+    if (crumb.textContent !== title) crumb.textContent = title;
+  };
 }

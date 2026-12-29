@@ -16,10 +16,10 @@
 
 ## Token speed and statistics
 
-Open **Settings → T3HUD → Token speed and statistics** to choose Thread Details (default) or Composer. Toggle reply stats independently.
+Open **Settings → T3HUD → TPS** to choose Thread Details (default) or Composer. Toggle reply stats independently.
 
 - **Thread Details** shows decode speed, a pulse icon, first-token latency, output and a 60-second chart. The summary below includes session token counts, cache reads and writes, remaining context and cache hit rates for the last five turns.
-- **Composer** shows live decode speed and a context ring beside the model picker. Click the ring for the overview. Click the speed or press `Option+T` to open T3HUD settings.
+- **Composer** shows live decode speed and a context ring beside the model picker. Click the ring for the overview. Click the speed to open TPS settings.
 - **Reply timestamps** show per-turn speed, time to first token (TTFT), input, output, cache hit rate and elapsed time. Click for the model, reasoning tokens, tool calls, wait times and subagent indicator.
 - **Speed chart** samples the preceding second every 250 ms. The live line is green, amber bands mark tool waits, and the finished line uses the foreground color. A dashed reference marks the peak. Hover for readings. When only a turn summary is available, the plot uses the average rate with the recorded initial wait and tool intervals.
 
@@ -27,15 +27,15 @@ Decode speed excludes the initial wait, tool execution and the wait for the next
 
 ## Appearance settings
 
-Open **Settings → T3HUD** or press `Option+T` (`Alt+T`). The main switch toggles between T3’s native appearance and your saved style. Pick from five built-in presets (**Vivid**, **Compact**, **Warm Paper**, **Mineral**, **Cyber Neon**), browse by category tab, search across all controls or reset a single group.
+Open **Settings → T3HUD** or press `Option+T` (`Alt+T`) to return to the last pane. The main switch toggles between T3’s default appearance and your saved style. Use T3’s settings search or press `⌘F` in T3HUD to search across panes. Select **Modified** to see settings that differ from their defaults.
 
-- **Independent theme & colors**. Set a dedicated plugin theme color (`--t3p-theme`) independent of T3’s theme, using 8 curated swatches or any custom hex color. Independently customize palettes or custom colors for the composer border beam, sidebar running animation and user message bubbles.
-- **Glow, 3D orb & motion**. Multi-stop orbiting border beam around active composers with 7 palettes (Theme, Aurora, Prism, Cyber Neon, Sunset, Ocean, Custom), automatic amber shift while waiting for user input/approval, live settings preview and 4-second composer test trigger; a live 3D Task Progress Particle Orb in Thread Details that morphs across 5 execution stages (Solving, Searching, Working, Composing, Connecting) and auto-pauses when hidden or unfocused; plus an optional animation frame-rate cap (15–60 FPS).
-- **Sidebar optimizations**. Pinned **In Progress** monitor group at the top of the sidebar (with optional keep-finished items and auto-hide when idle), per-project color & gradient badges with colored folder rails, per-project visible thread limit (`1–10` or Expand all), confirm-before-archiving dialog (focusing Cancel by default), hide local machine suffix (`This computer`), Compact and Ultra density modes, quick status filter bar (All / Running / Pinned / Unread + collapse/expand all folders), creation-date prefixes (`MM-DD`), four running thread animations (Sweep, Inner pulse, Outer pulse, Border shimmer) with amber approval alerts, optional fixed width, row dividers and window-title unread counts.
-- **Layout & reading**. Codex-style compact chat spacing, chat width presets (Narrow / Balanced / Wide / Full), Compact or Frosted Glass header bar, Floating / Minimal / Glass composer surfaces, optional hide-voice-button toggle, Reply cards and Editorial message layouts, persistent floating turn outline rail for multi-turn chats, details panel width, typography and user bubble controls.
-- **Code, tools & custom CSS**. Auto-expand thinking blocks (respecting manual collapse), auto-collapse completed tool cards (protecting running and failed cards), long code-block max height, line numbers, inline code tinting and a live Custom CSS editor.
+- **Appearance** offers five presets (Vivid, Compact, Warm Paper, Mineral, Cyber Neon). Choose a T3HUD theme color using the swatches, color picker or a hex value. The composer glow, particle orb, sidebar and message bubbles can each use this color or a separate palette.
+- **Motion** previews the composer glow during generation, approval waits and context compaction. With a chat open, try the effect on the composer for four seconds. Press `Esc` to return early. The particle orb in Thread Details has six states for solving, searching, working, composing, compacting and connecting. Animations respect Reduce Motion and support a frame rate limit.
+- **Sidebar** controls selection styling, active thread animations, density, text size, project colors and thread limits (1–10 or expand all). You can also show status filters, creation dates and an unread count in the window title.
+- **Layout** controls spacing, typography, the chat header and composer. **Code** controls block height, corner radius, line numbers, inline code tinting and automatic expansion of thinking blocks.
+- **TPS** controls speed placement and reply statistics. You can clear local model history here.
 
-The interface follows T3’s language by default and supports 13 languages. Import and export appearance settings as JSON at the bottom of the page. Earlier files are read for supported appearance fields.
+Enter a precise value beside any slider. Press Return to apply it or `Esc` to cancel. Reset one preference or a group. While settings are open, use `⌘Z` to undo and `⇧⌘Z` to redo. Each drag, preset change or import counts as one step. The **…** menu lets you choose from 13 languages and import or export appearance, language and TPS preferences as JSON.
 
 ## Quick Start
 

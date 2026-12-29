@@ -282,6 +282,31 @@ export function installSidebarEnhancer(
 
     const pills = document.createElement("div");
     pills.className = "t3p-sidebar-pills";
+    pills.onkeydown = (event) => {
+      if (!(event.target instanceof HTMLButtonElement)) return;
+      const buttons = Array.from(pills.querySelectorAll("button"));
+      const current = buttons.indexOf(event.target);
+      let index;
+      switch (event.key) {
+        case "ArrowRight":
+          index = (current + 1) % buttons.length;
+          break;
+        case "ArrowLeft":
+          index = (current + buttons.length - 1) % buttons.length;
+          break;
+        case "Home":
+          index = 0;
+          break;
+        case "End":
+          index = buttons.length - 1;
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      buttons[index].focus();
+    };
     for (const mode of ["all", "running", "pinned", "attention"] as const) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -567,7 +592,13 @@ export function installSidebarEnhancer(
       for (let i = limit; i < list.length; i++) {
         const item = list[i];
         const info = classifications.get(item) ?? classifySidebarThread(item);
-        if (isExpanded || info.isCurrent || info.isRunning) {
+        if (
+          isExpanded ||
+          info.isCurrent ||
+          info.isRunning ||
+          item.hasAttribute("data-t3p-state") ||
+          item.hasAttribute("data-t3p-filter-hit")
+        ) {
           if (item.hasAttribute("data-t3p-folder-trimmed")) {
             item.removeAttribute("data-t3p-folder-trimmed");
           }
@@ -600,6 +631,9 @@ export function installSidebarEnhancer(
         }
         const btn = li.firstElementChild as HTMLButtonElement | null;
         if (btn) {
+          if (btn.getAttribute("aria-expanded") !== String(isExpanded)) {
+            btn.setAttribute("aria-expanded", String(isExpanded));
+          }
           const text = isExpanded ? labels.folderShowLess : labels.folderShowMore(hiddenCount);
           if (btn.textContent !== text) btn.textContent = text;
         }

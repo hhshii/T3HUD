@@ -113,7 +113,7 @@ export function createDomObserverHub(): DomObserverHub {
       const target = rawTarget as Element;
 
       // Ignore mutations inside our own mounted UI nodes.
-      if (target.closest("[data-t3p-mount]")) {
+      if (target.closest("[data-t3p-mount],.t3p-settings-page")) {
         if (rec.type === "childList") lastSkippedChildTarget = rawTarget;
         continue;
       }

@@ -106,6 +106,24 @@ const ENTRIES = {
     "No matching preferences|没有匹配的设置|找不到相關設定|該当する設定なし|일치하는 설정 없음",
 
   // Tabs & sections
+  paneAppearance: "Appearance|外观|外觀|外観|모양",
+  paneMotion: "Motion|动效|動效|モーション|동작",
+  paneSidebar: "Sidebar|侧栏|側欄|サイドバー|사이드바",
+  paneLayout: "Layout|布局|佈局|レイアウト|레이아웃",
+  projects: "Projects|项目分组|專案群組|プロジェクト|프로젝트",
+  threads: "Thread list|会话列表|對話列表|スレッド一覧|스레드 목록",
+  undo: "Undo|撤销|復原|取り消す|실행 취소",
+  redo: "Redo|重做|重做|やり直す|다시 실행",
+  cancel: "Cancel|取消|取消|キャンセル|취소",
+  clearHistory:
+    "Clear model history|清空模型速度历史|清除模型速度記錄|モデル履歴を消去|모델 기록 지우기",
+  moreOptions:
+    "Language and settings files|语言与设置文件|語言與設定檔|言語と設定ファイル|언어 및 설정 파일",
+  modified: "Modified|已修改|已修改|変更済み|변경됨",
+  noChanges:
+    "All settings are at their defaults|所有设置均为默认值|所有設定均為預設值|すべてデフォルト設定です|모든 설정이 기본값입니다",
+  sampleMessage:
+    "Summarize the changes in this project.|帮我总结一下这个项目最近的改动。|幫我整理這個專案最近的變更。|このプロジェクトの変更点をまとめて。|이 프로젝트의 변경 사항을 요약해 줘.",
   categories: "Settings categories|设置分组|設定分組|設定カテゴリ|설정 카테고리",
   tabAll: "All|全部|全部|すべて|전체",
   themeColors: "Theme & colors|主题色与配色|主題色與配色|テーマカラー|테마 및 색상",
@@ -117,7 +135,7 @@ const ENTRIES = {
   // Theme & Color options
   accentColor: "Plugin theme color|插件主题色|外掛主題色|プラグインテーマ色|플러그인 테마 색상",
   accentColorHint:
-    "Independent of T3 theme · drives glow, motion, sidebar & highlights|独立于 T3 主题色，统一控制流光、动效、侧栏与强调色|獨立於 T3 主題色，統一控制流光、動效、側欄與強調色|T3 テーマとは独立し、グロー・動き・サイドバーに適用|T3 테마와 독립적으로 글로우, 모션, 사이드바에 적용",
+    "Applies to T3HUD highlights and palettes set to Theme color.|流光、粒子球、侧栏和气泡选择「跟随主题色」后会使用此颜色。|流光、粒子球、側欄和氣泡選擇「跟隨主題色」後會使用此顏色。|T3HUD の強調表示と「テーマ色」を選んだ配色に適用されます。|T3HUD 강조 색상과 ‘테마 색상’을 선택한 팔레트에 적용됩니다.",
   beamPalette:
     "Composer glow palette|输入框流光配色|輸入框流光配色|入力欄グロー配色|입력창 글로우 팔레트",
   beamColor:

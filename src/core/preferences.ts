@@ -77,7 +77,7 @@ export const choices = {
   sidebarPalette: ["theme", "aurora", "emerald", "sky", "violet", "amber", "rose", "custom"],
   sidebarDensity: ["native", "compact", "ultra"],
   sidebarFolders: ["native", "enhanced", "card"],
-  projectThreadLimit: ["native", "1", "2", "3", "4", "5", "6", "8", "10", "all"],
+  projectThreadLimit: ["native", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "all"],
   selection: ["native", "stripe", "tinted", "both", "pill"],
   bubblePalette: ["theme", "warm", "ocean", "emerald", "violet", "custom"],
   compactLayout: ["native", "compact", "ultra"],
@@ -89,17 +89,17 @@ export const choices = {
 
 // Zero keeps T3's own value for controls with a native option.
 export const ranges = {
-  beamSpeed: { min: 0.25, max: 2, step: 0.25, unit: "×" },
-  intensity: { min: 0.2, max: 1, step: 0.05, unit: "%" },
-  thickness: { min: 1, max: 3, step: 0.5, unit: "px" },
-  halo: { min: 0, max: 100, step: 5, unit: "%" },
+  beamSpeed: { min: 0.25, max: 2, step: 0.01, unit: "×" },
+  intensity: { min: 0.2, max: 1, step: 0.01, unit: "%" },
+  thickness: { min: 1, max: 3, step: 0.01, unit: "px" },
+  halo: { min: 0, max: 100, step: 1, unit: "%" },
   composerRadius: { min: 8, max: 24, step: 1, unit: "px", native: true },
   tint: { min: 0, max: 40, step: 1, unit: "%" },
   bubbleRadius: { min: 2, max: 24, step: 1, unit: "px", native: true },
-  bubbleWidth: { min: 50, max: 100, step: 5, unit: "%", native: true },
-  lineHeight: { min: 1.3, max: 2, step: 0.05, unit: "×", native: true },
+  bubbleWidth: { min: 50, max: 100, step: 1, unit: "%", native: true },
+  lineHeight: { min: 1.3, max: 2, step: 0.01, unit: "×", native: true },
   codeRadius: { min: 2, max: 18, step: 1, unit: "px", native: true },
-  codeMaxHeight: { min: 280, max: 720, step: 40, unit: "px", native: true },
+  codeMaxHeight: { min: 280, max: 720, step: 1, unit: "px", native: true },
   rowRadius: { min: 2, max: 16, step: 1, unit: "px", native: true },
   sidebarFontSize: { min: 11, max: 15, step: 1, unit: "px", native: true },
 } as const;
@@ -287,6 +287,23 @@ export const presets = {
 export const appearanceStorage = "t3hud:styles:v2";
 const legacyKey = "t3code-plugin:options:v1";
 export const optionKeys = Object.keys(defaults) as (keyof Appearance)[];
+
+// Only apply the visual differences a preset actually defines. In particular,
+// choosing a different look shouldn't change which conversations are visible.
+const presetKeys = optionKeys.filter((key) =>
+  Object.values(presets).some((preset: Appearance) => preset[key] !== defaults[key]),
+);
+export type PresetName = keyof typeof presets;
+
+export function presetChanges(name: PresetName): Partial<Appearance> {
+  return Object.fromEntries(presetKeys.map((key) => [key, presets[name][key]]));
+}
+
+export function selectedPreset(options: Appearance) {
+  return (Object.keys(presets) as PresetName[]).find((name) =>
+    presetKeys.every((key) => options[key] === presets[name][key]),
+  );
+}
 
 export function normalizeHexColor(value: unknown): string | null {
   if (typeof value !== "string") return null;

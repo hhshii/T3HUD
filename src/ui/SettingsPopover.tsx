@@ -34,7 +34,7 @@ export function Settings({ children, ...hud }: Hud & { children?: ComponentChild
   const style = inline ? { width: "calc(12ch + 26px)" } : undefined;
   const onClick = (event: MouseEvent) => {
     event.stopPropagation();
-    openSettings();
+    openSettings("tokens");
   };
   return h(
     "button",

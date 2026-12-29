@@ -485,81 +485,80 @@
   vertical-align: 0.5px;
 }
 
-/* Sidebar quick filter toolbar */
+/* Segmented thread filters share one tray so the active scope stays clear. */
 .t3p-sidebar-toolbar {
   position: sticky;
   top: 0;
   z-index: 16;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 3px;
-  padding: 5px 4px 6px;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 8px 8px;
   background: var(--sidebar, var(--background));
-  border-bottom: 1px solid
-    color-mix(in oklab, var(--sidebar-border, var(--border)) 48%, transparent);
   contain: layout style paint;
 }
 .t3p-sidebar-pills {
   display: flex;
-  align-items: center;
-  gap: 2px;
   min-width: 0;
   flex: 1;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
   overflow-x: auto;
   scrollbar-width: none;
 }
-.t3p-sidebar-pills::-webkit-scrollbar {
-  display: none;
-}
-.t3p-sidebar-pill {
-  flex-shrink: 0;
-  height: 22px;
-  padding: 0 5px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--sidebar-muted-foreground, var(--muted-foreground));
-  font: 500 10.5px/1 inherit;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    border-color 140ms ease;
-}
-.t3p-sidebar-pill[data-filter="running"][data-has-count]::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--t3p-sidebar-c1);
-  margin-inline-end: 4px;
-  vertical-align: 0.5px;
-}
-.t3p-sidebar-pill[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--t3p-theme) 16%, transparent);
-  border-color: color-mix(in oklab, var(--t3p-theme) 38%, transparent);
-  color: color-mix(in oklab, var(--t3p-theme) 78%, var(--foreground));
-}
+.t3p-sidebar-pill,
 .t3p-sidebar-fold-btn {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid color-mix(in oklab, var(--sidebar-border, var(--border)) 60%, transparent);
-  border-radius: 6px;
+  flex: 1 0 auto;
+  min-height: 24px;
+  padding-inline: 5px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
-  color: var(--sidebar-muted-foreground, var(--muted-foreground));
-  font: 600 13px/1 inherit;
+  color: color-mix(in srgb, var(--foreground) 76%, var(--background));
+  font-family: inherit;
+  font-size: 0.71875rem;
+  line-height: 1.2;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
+  white-space: nowrap;
+}
+.t3p-sidebar-pill[data-filter="running"][data-has-count]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--t3p-sidebar-c1);
+  margin-inline-end: 4px;
+}
+.t3p-sidebar-pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--t3p-theme) 9%, var(--popover, var(--background)));
+  color: var(--foreground);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 13%),
+    0 0 0 1px var(--border);
+  font-weight: 600;
+}
+.t3p-sidebar-fold-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 1rem;
+}
+.t3p-sidebar-fold-btn[hidden] {
+  display: none;
+}
+.t3p-sidebar-toolbar button:focus-visible,
+.t3p-folder-trim-btn:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--t3p-theme) 70%, var(--foreground));
+  outline-offset: -2px;
 }
 @media (hover: hover) and (pointer: fine) {
   .t3p-sidebar-pill:not([aria-pressed="true"]):hover,
@@ -583,11 +582,12 @@
 .t3p-sidebar-empty button {
   border: 0;
   background: transparent;
-  color: var(--t3p-theme);
-  font: 600 12px/1 inherit;
+  color: color-mix(in oklab, var(--t3p-theme) 42%, var(--foreground));
+  font: 600 0.75rem/1 system-ui;
   cursor: pointer;
 }
 [data-app-sidebar][data-t3p-sidebar-filter] [data-thread-item]:not([data-t3p-filter-hit]),
+[data-app-sidebar][data-t3p-sidebar-filter] .t3p-folder-trim-row,
 [data-app-sidebar][data-t3p-sidebar-filter] li:has(> button[data-sidebar-row$=":more"]) {
   display: none !important;
 }
@@ -602,7 +602,8 @@
   --t3p-state-c2: var(--t3p-sidebar-c2);
   position: relative;
 }
-:root[data-t3p-sidebar] [data-thread-item][data-t3p-state="compacting"] [data-sidebar-row] {
+:root[data-t3p-sidebar] [data-thread-item][data-t3p-state="compacting"] [data-sidebar-row],
+.t3p-preview-row[data-compacting] {
   --t3p-state-c1: #a855f7;
   --t3p-state-c2: #e879f9;
 }
@@ -779,7 +780,8 @@
   padding: 3px 8px;
   border-radius: 6px;
   color: var(--sidebar-muted-foreground, var(--muted-foreground));
-  font: 500 11.5px/1.3 inherit;
+  font: 500 0.75rem/1.3 system-ui;
+  min-height: 26px;
   cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -800,20 +802,27 @@
   contain: layout style paint;
 }
 .t3p-orb-card {
+  --t3p-orb-ink: var(--t3p-orb-color, var(--t3p-theme));
   display: flex;
   align-items: center;
   gap: 11px;
   padding: 8px 10px;
   border-radius: 11px;
-  background: color-mix(in oklab, var(--t3p-theme) 6%, var(--card, var(--background)));
-  border: 1px solid color-mix(in oklab, var(--t3p-theme) 22%, var(--border));
+  background:
+    radial-gradient(
+      ellipse 70% 160% at 10% 50%,
+      color-mix(in oklab, var(--t3p-orb-ink) 11%, transparent),
+      transparent
+    ),
+    var(--card, var(--background));
+  border: 1px solid color-mix(in oklab, var(--t3p-orb-ink) 14%, var(--border));
 }
 .t3p-orb-host[data-waiting] .t3p-orb-card {
-  background: color-mix(in oklab, #f59e0b 9%, var(--card, var(--background)));
+  --t3p-orb-ink: #f59e0b;
   border-color: color-mix(in oklab, #f59e0b 38%, var(--border));
 }
-.t3p-orb-host[data-compacting] .t3p-orb-card {
-  background: color-mix(in oklab, #a855f7 10%, var(--card, var(--background)));
+.t3p-orb-host[data-compacting]:not([data-waiting]) .t3p-orb-card {
+  --t3p-orb-ink: #a855f7;
   border-color: color-mix(in oklab, #a855f7 42%, var(--border));
 }
 .t3p-orb-canvas {
@@ -828,7 +837,7 @@
   gap: 4px;
 }
 .t3p-orb-stage {
-  font-size: 12.5px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--foreground);
   white-space: nowrap;
@@ -836,13 +845,13 @@
   text-overflow: ellipsis;
 }
 .t3p-orb-host[data-waiting] .t3p-orb-stage {
-  color: #f59e0b;
+  color: color-mix(in oklab, #f59e0b 65%, var(--foreground));
 }
-.t3p-orb-host[data-compacting] .t3p-orb-stage {
-  color: #c084fc;
+.t3p-orb-host[data-compacting]:not([data-waiting]) .t3p-orb-stage {
+  color: color-mix(in oklab, #a855f7 65%, var(--foreground));
 }
 .t3p-orb-meta {
-  font-size: 11px;
+  font-size: 0.75rem;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -858,21 +867,31 @@
   background: color-mix(in oklab, var(--muted-foreground) 24%, transparent);
   transition: background-color 200ms ease;
 }
-.t3p-orb-dots > span[data-filled] {
-  background: var(--t3p-theme);
+.t3p-orb-dots > span[data-filled],
+.t3p-orb-dots > span[data-pulse] {
+  background: var(--t3p-orb-ink);
 }
-.t3p-orb-host[data-waiting] .t3p-orb-dots > span[data-filled] {
-  background: #f59e0b;
-}
-.t3p-orb-host[data-compacting] .t3p-orb-dots > span[data-filled] {
-  background: #a855f7;
+.t3p-orb-dots[hidden] {
+  display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .t3p-orb-dots > span[data-pulse] {
-    background: var(--t3p-theme);
     animation: t3p-soft-pulse 900ms ease-in-out infinite alternate;
   }
-  .t3p-orb-host[data-compacting] .t3p-orb-dots > span[data-pulse] {
-    background: #e879f9;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-t3p-composer-style="glass"] [data-chat-composer-main-surface],
+  :root[data-t3p-header-style="glass"] [data-chat-header] {
+    background: var(--background);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t3p-orb-dots > span {
+    transition: none;
+  }
+  .t3p-composer-glow[data-running] .t3p-beam > span::before {
+    will-change: auto;
   }
 }
