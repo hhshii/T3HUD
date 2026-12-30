@@ -1,19 +1,27 @@
 import { render } from "preact";
 import type { PluginContext } from "../core/types.ts";
+import type { Appearance } from "../core/preferences.ts";
 import { MESSAGES } from "./i18n.ts";
 import { installSettingsNavigation, openSettings } from "./settings-navigation.ts";
 import { Preferences } from "./Preferences.tsx";
-import { paneIds, panes, settingsMatch, type Pane } from "./settings-model.ts";
+import { settingsMatch, type Pane } from "./settings-model.ts";
 import { safeCall } from "../core/rpc.ts";
 import { createLookLibrary, looksStorage } from "../core/saved-looks.ts";
 import { installComposerGlow, type GlowPreviewState } from "./composer-glow.ts";
+import { installModelPicker } from "./model-picker.ts";
 import { installSidebarEnhancer } from "./sidebar-enhancer.ts";
 import { installLayoutEnhancer } from "./layout-enhancer.ts";
+import { installReading } from "./reading.ts";
+import { installWorkspace } from "./workspace.ts";
 import { installProgressOrb } from "./progress-orb.ts";
 import { createCompactionTracker } from "./compaction-state.ts";
 import { createDomObserverHub } from "./dom-observer.ts";
+import { createThreadAppearanceSource } from "./thread-appearance.ts";
 import { appearanceStyles, resolveAnimationFps, resolveOrbColors } from "../core/appearance.ts";
 import "./appearance.css";
+import "./composer.css";
+import "./sidebar.css";
+import "./progress-orb.css";
 import "./settings.css";
 
 export function installAppearance(host: PluginContext) {
@@ -23,7 +31,9 @@ export function installAppearance(host: PluginContext) {
   const t = host.createTranslator(MESSAGES);
   const domHub = createDomObserverHub();
   const compaction = createCompactionTracker(host);
-  const glow = installComposerGlow(compaction, domHub);
+  const threads = createThreadAppearanceSource();
+  const glow = installComposerGlow(compaction, domHub, threads);
+  const picker = installModelPicker(t);
   const sidebar = installSidebarEnhancer(
     () => ({
       all: t("filterAll"),
@@ -37,11 +47,15 @@ export function installAppearance(host: PluginContext) {
       filterAria: t("sidebarFilter"),
       folderShowMore: (count) => t("folderShowMore", { count }),
       folderShowLess: t("folderShowLess"),
+      folderShowAll: t("projectLimitAll"),
     }),
     compaction,
     domHub,
+    threads,
   );
   const layout = installLayoutEnhancer(domHub);
+  const reading = installReading(domHub, t);
+  const workspace = installWorkspace(domHub, t);
   const orb = installProgressOrb(
     () => ({
       title: t("progressOrbTitle"),
@@ -54,11 +68,13 @@ export function installAppearance(host: PluginContext) {
         connecting: t("orbConnecting"),
       },
       waiting: t("orbWaiting"),
+      input: t("orbInput"),
       idle: t("orbIdle"),
       steps: (completed, total) => t("orbSteps", { completed, total }),
     }),
     compaction,
     domHub,
+    threads,
   );
 
   // Pause all CSS decorative animations whenever the document is hidden/minimized.
@@ -67,16 +83,20 @@ export function installAppearance(host: PluginContext) {
   syncPaused();
 
   let settings: HTMLElement | undefined;
-  const savedPane = safeCall(() => host.storage?.getItem("t3hud:settings-pane"));
-  let pane: Pane = paneIds.find((id) => id === savedPane) ?? "colors";
-  let search: { query: string } | undefined;
-  const selectPane = (value: Pane) => {
-    pane = value;
-    safeCall(() => host.storage?.setItem("t3hud:settings-pane", pane));
-  };
+  let destination: { pane: Pane; query?: string } = { pane: "overview" };
   const preview = (duration: number, state?: GlowPreviewState) => glow.preview(duration, state);
+  let trial: Partial<Appearance> | undefined;
+  function previewLook(values?: Partial<Appearance>) {
+    if (trial === values || signal.aborted) return;
+    trial = values;
+    paint();
+  }
   let setPaneTitle: ((label: string) => void) | undefined;
-  const updateTitle = (label: string) => setPaneTitle?.(label);
+  let title = "";
+  const updateTitle = (label: string) => {
+    title = label;
+    setPaneTitle?.(label);
+  };
   const library = createLookLibrary(host.storage, schedulePage);
   window.addEventListener(
     "storage",
@@ -93,11 +113,10 @@ export function installAppearance(host: PluginContext) {
           host={host}
           library={library}
           t={t}
-          initialPane={pane}
-          routeSearch={search}
-          onPane={selectPane}
+          destination={destination}
           onTitle={updateTitle}
           onPreviewGlow={preview}
+          onPreviewLook={previewLook}
         />,
         settings,
       );
@@ -116,8 +135,7 @@ export function installAppearance(host: PluginContext) {
   }
   setPaneTitle = installSettingsNavigation(
     (node, tokens, query) => {
-      if (tokens && query === undefined) selectPane("tokens");
-      search = query === undefined ? undefined : { query };
+      destination = { pane: tokens && query === undefined ? "tokens" : "overview", query };
       settings = node;
       renderPage();
     },
@@ -126,14 +144,22 @@ export function installAppearance(host: PluginContext) {
       settings = undefined;
     },
     signal,
-    (query) => settingsMatch(query, t, host.getOptions(), library.looks),
+    (query) =>
+      settingsMatch(
+        query,
+        t,
+        host.getOptions(),
+        library.looks,
+        !!document.querySelector("[data-app-sidebar] [data-project-folder]"),
+      ),
   );
-  setPaneTitle(t(panes[pane]));
+  setPaneTitle(title);
 
   const applied = new Map<string, string>();
   let last: ReturnType<typeof host.getOptions> | undefined;
   function paint() {
-    const options = host.getOptions();
+    const saved = host.getOptions();
+    const options = trial ? { ...saved, ...trial } : saved;
     const prev = last;
     last = options;
     const styles = appearanceStyles(options);
@@ -154,10 +180,20 @@ export function installAppearance(host: PluginContext) {
       }
       applied.set(name, value);
     }
-    glow.setEnabled(options.enabled && options.glow);
+    threads.setEnabled(
+      options.enabled &&
+        (options.sidebarModule ||
+          (options.composerModule && options.glow) ||
+          (options.workspaceModule && options.progressOrb)),
+    );
+    picker.setEnabled(options.enabled && options.modelPicker);
+    workspace.setEnabled(options.enabled && options.workspaceModule);
+    reading.configure(options.enabled && options.chatModule, options.codeMaxHeight);
+    glow.setEnabled(options.enabled && options.composerModule && options.glow);
     if (
       !prev ||
       prev.enabled !== options.enabled ||
+      prev.sidebarModule !== options.sidebarModule ||
       prev.sidebarFilter !== options.sidebarFilter ||
       prev.sidebarDates !== options.sidebarDates ||
       prev.projectColors !== options.projectColors ||
@@ -165,21 +201,27 @@ export function installAppearance(host: PluginContext) {
       prev.titleUnreadBadge !== options.titleUnreadBadge
     )
       sidebar.configure({
-        enabled: options.enabled,
+        enabled: options.enabled && options.sidebarModule,
         filter: options.sidebarFilter,
         dates: options.sidebarDates,
         projectColors: options.projectColors,
         projectThreadLimit: options.projectThreadLimit,
         unreadBadge: options.titleUnreadBadge,
       });
-    if (!prev || prev.enabled !== options.enabled || prev.expandThinking !== options.expandThinking)
+    if (
+      !prev ||
+      prev.enabled !== options.enabled ||
+      prev.chatModule !== options.chatModule ||
+      prev.expandThinking !== options.expandThinking
+    )
       layout.configure({
-        enabled: options.enabled,
+        enabled: options.enabled && options.chatModule,
         expandThinking: options.expandThinking,
       });
     if (
       !prev ||
       prev.enabled !== options.enabled ||
+      prev.workspaceModule !== options.workspaceModule ||
       prev.progressOrb !== options.progressOrb ||
       prev.orbPalette !== options.orbPalette ||
       prev.orbColor !== options.orbColor ||
@@ -187,7 +229,7 @@ export function installAppearance(host: PluginContext) {
       prev.animationFps !== options.animationFps
     )
       orb.configure({
-        enabled: options.enabled && options.progressOrb,
+        enabled: options.enabled && options.workspaceModule && options.progressOrb,
         colors: resolveOrbColors(options),
         fps: resolveAnimationFps(options.animationFps),
       });
@@ -199,6 +241,8 @@ export function installAppearance(host: PluginContext) {
   host.onLocaleChange(() => {
     sidebar.refreshLabels();
     orb.refreshLabels();
+    reading.refreshLabels();
+    workspace.refreshLabels();
     schedulePage();
   });
   document.addEventListener(
@@ -223,11 +267,15 @@ export function installAppearance(host: PluginContext) {
   paint();
   return () => {
     controller.abort();
+    picker.dispose();
     glow.dispose();
     sidebar.dispose();
     layout.dispose();
+    reading.dispose();
+    workspace.dispose();
     orb.dispose();
     compaction.dispose();
+    threads.dispose();
     domHub.dispose();
     root.removeAttribute("data-t3p-paused");
     for (const name of applied.keys()) {

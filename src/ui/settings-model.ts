@@ -2,9 +2,11 @@ import {
   choices,
   defaults,
   gradientStops,
+  moduleKeys,
   presets,
   ranges,
   type Appearance,
+  type AppearanceModule,
   type ColorKey,
   type PresetName,
 } from "../core/preferences.ts";
@@ -17,16 +19,14 @@ export type Setting = keyof Appearance;
 export type RangeKey = keyof typeof ranges;
 
 export const panes = {
-  colors: "paneAppearance",
-  motion: "paneMotion",
-  sidebar: "paneSidebar",
-  layout: "paneLayout",
-  code: "code",
+  overview: "paneAppearance",
+  composerModule: "composerModule",
+  sidebarModule: "sidebarModule",
+  chatModule: "chatModule",
+  workspaceModule: "workspaceModule",
   tokens: "title",
-  all: "tabAll",
 } as const satisfies Record<string, MessageKey>;
 export type Pane = keyof typeof panes;
-export const paneIds = Object.keys(panes) as Pane[];
 
 export const customColors = {
   beamPalette: "beamColor",
@@ -49,15 +49,10 @@ export function colorChanges(color: ColorKey, value: string): Partial<Appearance
 }
 
 export const groups = [
-  { pane: "colors", title: "themeColors", keys: ["accentColor"] },
+  { pane: "overview", title: "themeColors", keys: ["accentColor"] },
   {
-    pane: "colors",
-    title: "messages",
-    keys: ["bubblePalette", "bubbleColor", "tint", "bubbleRadius", "bubbleWidth"],
-  },
-  {
-    pane: "motion",
-    title: "modeModelInline",
+    pane: "composerModule",
+    title: "motion",
     keys: [
       "glow",
       "beamPalette",
@@ -70,40 +65,90 @@ export const groups = [
       "halo",
     ],
   },
-  { pane: "motion", title: "progressOrbTitle", keys: ["progressOrb", "orbPalette", "orbColor"] },
-  { pane: "motion", title: "paneMotion", keys: ["animationFps"] },
-  { pane: "sidebar", title: "paneMotion", keys: ["sidebar", "sidebarPalette", "sidebarColor"] },
   {
-    pane: "sidebar",
-    title: "navigation",
-    keys: ["selection", "sidebarDensity", "sidebarFontSize", "rowRadius", "sidebarDividers"],
-  },
-  {
-    pane: "sidebar",
-    title: "projects",
-    keys: ["sidebarFolders", "projectColors", "projectThreadLimit"],
-  },
-  {
-    pane: "sidebar",
-    title: "threads",
-    keys: ["sidebarFilter", "sidebarDates", "titleUnreadBadge"],
-  },
-  {
-    pane: "layout",
-    title: "layoutSection",
-    keys: ["compactLayout", "headerStyle", "messageLayout", "replyRule", "lineHeight", "weight"],
-  },
-  {
-    pane: "layout",
+    pane: "composerModule",
     title: "modeModelInline",
-    keys: ["composerStyle", "composerRadius", "focusRing", "hideVoiceButton"],
+    keys: ["composerStyle", "focusRing", "hideVoiceButton", "composerRadius"],
   },
   {
-    pane: "code",
+    pane: "sidebarModule",
+    title: "threads",
+    keys: [
+      "sidebarDensity",
+      "selection",
+      "sidebarFilter",
+      "projectColors",
+      "sidebarFontSize",
+      "rowRadius",
+      "sidebarDividers",
+      "sidebarDates",
+      "titleUnreadBadge",
+    ],
+  },
+  {
+    pane: "sidebarModule",
+    title: "paneMotion",
+    keys: ["sidebar", "sidebarPalette", "sidebarColor"],
+  },
+  { pane: "sidebarModule", title: "projects", keys: ["sidebarFolders", "projectThreadLimit"] },
+  {
+    pane: "chatModule",
+    title: "messages",
+    keys: [
+      "compactLayout",
+      "messageLayout",
+      "bubblePalette",
+      "bubbleColor",
+      "tint",
+      "replyRule",
+      "lineHeight",
+      "weight",
+      "bubbleRadius",
+      "bubbleWidth",
+    ],
+  },
+  {
+    pane: "chatModule",
     title: "codeAndTools",
-    keys: ["lineNumbers", "inlineCode", "codeRadius", "codeMaxHeight", "expandThinking"],
+    keys: ["lineNumbers", "inlineCode", "codeMaxHeight", "codeRadius", "expandThinking"],
+  },
+  { pane: "workspaceModule", title: "paneLayout", keys: ["headerStyle"] },
+  {
+    pane: "workspaceModule",
+    title: "progressOrbTitle",
+    keys: ["progressOrb", "orbPalette", "orbColor"],
   },
 ] as const satisfies readonly { pane: Pane; title: MessageKey; keys: readonly Setting[] }[];
+
+const fineAdjustments = new Set<Setting>([
+  "intensity",
+  "thickness",
+  "halo",
+  "composerRadius",
+  "hideVoiceButton",
+  "sidebarFontSize",
+  "rowRadius",
+  "sidebarDividers",
+  "sidebarDates",
+  "titleUnreadBadge",
+  "tint",
+  "codeMaxHeight",
+  "replyRule",
+  "lineHeight",
+  "weight",
+  "bubbleRadius",
+  "bubbleWidth",
+  "codeRadius",
+  "expandThinking",
+]);
+
+export const moduleHints = {
+  modelPicker: "pickerHint",
+  composerModule: "glowPreviewCaption",
+  sidebarModule: "navigation",
+  chatModule: "chatHint",
+  workspaceModule: "workspaceHint",
+} as const satisfies Record<AppearanceModule, MessageKey>;
 
 export type Group = (typeof groups)[number];
 
@@ -184,12 +229,15 @@ export function visibleControls(
     return [parent];
   const context = query
     ? [
-        ...labels(t, panes[group.pane]),
+        ...(group.pane === "chatModule" || group.pane === "composerModule"
+          ? []
+          : labels(t, panes[group.pane])),
         ...labels(t, group.title),
         ...(parent ? labels(t, parent) : []),
       ]
     : [];
-  if (query && group.pane === "sidebar") context.push("侧边栏", "側邊欄");
+  if (query && group.pane === "sidebarModule") context.push("侧边栏", "側邊欄");
+  if (query && group.title === "messages") context.push(...labels(t, "layoutSection"));
   const whole = matchesQuery(query, ...context);
   const visible: Setting[] = [];
   for (const key of keys) {
@@ -264,15 +312,66 @@ export function matchesTokens(query: string, t: Translate, models: readonly stri
 }
 
 export function matchesGeneral(
-  key: "enabled" | "language" | "settingsImport" | "settingsExport",
+  key: "enabled" | "language" | "animationFps" | "settingsImport" | "settingsExport",
   query: string,
   t: Translate,
 ) {
   return matchesQuery(
     query,
-    ...labels(t, key),
+    ...(key === "animationFps" ? settingLabels(key, t) : labels(t, key)),
     key === "settingsImport" || key === "settingsExport" ? "JSON" : "",
   );
+}
+
+export function matchesModule(id: AppearanceModule, query: string, t: Translate) {
+  const features: MessageKey[] =
+    id === "modelPicker"
+      ? ["locateModel", "fastMode"]
+      : id === "chatModule"
+        ? ["foldCode", "pinColumn"]
+        : [];
+  return matchesQuery(
+    query,
+    ...labels(t, id),
+    ...labels(t, moduleHints[id]),
+    ...features.flatMap((key) => labels(t, key)),
+    ...labels(t, "modules"),
+  );
+}
+
+// Only controls with an effect in this window appear during normal browsing.
+// Search and Modified can still reach saved preferences for another layout.
+export function settingsPage(
+  pane: Pane,
+  options: Appearance,
+  t: Translate,
+  query: string,
+  modified: boolean,
+  folders: boolean,
+) {
+  const filtering = !!query || modified;
+  const advanced: Setting[] = [];
+  const sections: { group: Group; visible: Setting[] }[] = [];
+  const disabledParents = new Set<AppearanceModule>();
+  for (const group of groups) {
+    if (!filtering && group.pane !== pane) continue;
+    if (group.title === "projects" && !folders && !modified) continue;
+    const visible = visibleControls(group, options, t, query, modified);
+    if (!visible.length) continue;
+    if (filtering && group.pane !== "overview" && !options[group.pane])
+      disabledParents.add(group.pane);
+    if (filtering) sections.push({ group, visible });
+    else {
+      const primary = visible.filter((key) => !fineAdjustments.has(key));
+      advanced.push(...visible.filter((key) => fineAdjustments.has(key)));
+      if (primary.length) sections.push({ group, visible: primary });
+    }
+  }
+  const modules = moduleKeys.filter((id) => {
+    if (!filtering) return pane === "overview";
+    return disabledParents.has(id) || ((!modified || !options[id]) && matchesModule(id, query, t));
+  });
+  return { sections, modules, advanced };
 }
 
 export function settingsMatch(
@@ -280,25 +379,35 @@ export function settingsMatch(
   t: Translate,
   options: Appearance,
   looks: LookList = [],
+  folders = true,
 ) {
   if (!query.trim()) return null;
   for (const group of groups) {
+    if (group.title === "projects" && !folders) continue;
     const keys = visibleControls(group, options, t, query);
     if (keys.length) {
       const direct = keys.find((key) => matchesQuery(query, ...labels(t, key)));
       return t(direct ?? group.title);
     }
   }
+  const matchingModule = moduleKeys.find((id) => matchesModule(id, query, t));
+  if (matchingModule) return t(matchingModule);
   if (matchesTokens(query, t)) return t("tokenStats");
   if (matchesPresets(query, t, looks)) return t("presets");
-  for (const key of ["enabled", "language", "settingsImport", "settingsExport"] as const) {
+  for (const key of [
+    "enabled",
+    "language",
+    "animationFps",
+    "settingsImport",
+    "settingsExport",
+  ] as const) {
     if (matchesGeneral(key, query, t)) return t(key);
   }
   return null;
 }
 
-export function resetChanges(group: Group) {
-  return Object.fromEntries(group.keys.map((key) => [key, defaults[key]])) as Partial<Appearance>;
+export function resetChanges({ keys }: { keys: readonly Setting[] }) {
+  return Object.fromEntries(keys.map((key) => [key, defaults[key]])) as Partial<Appearance>;
 }
 
 export const presetNames = Object.keys(presets) as PresetName[];

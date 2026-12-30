@@ -1,5 +1,6 @@
 import { isPlainObject } from "../core/rpc.ts";
 import type { PluginContext, RpcMessage } from "../core/types.ts";
+import { scopedThreadKey } from "./thread-appearance.ts";
 
 const COMPACTION_TERMINAL_RE =
   /→|\b(compacted|failed|stopped|cancelled|canceled|completed)\b|已压缩|自动压缩|已停止|失败|无法压缩|無法壓縮|壓縮已停止|圧縮済み|圧縮を停止|圧縮できません|압축됨|압축 중지|압축 실패|arrêtée|échoué|gestoppt|fehlgeschlagen|detenida|falló|остановлено|не удалось/i;
@@ -20,12 +21,19 @@ export function isCompactingText(text: string | null | undefined): boolean {
  * Checks whether a chat column / pane DOM currently shows an active context compaction row.
  */
 export function isCompactingInDom(scope: ParentNode = document): boolean {
+  const side =
+    typeof Element !== "undefined" && scope instanceof Element
+      ? scope.closest("[data-side-chat-pane]")
+      : undefined;
+  const belongs = (row: Element) =>
+    side === undefined || row.closest("[data-side-chat-pane]") === side;
   // 1. Active timeline context-compaction separator row:
   //    T3 renders the `.live-activity-focus` shimmer wrapper ONLY while `row.active === true`.
   //    Completed rows (including `Context compacted 120k → 34k tokens` which contain 2 SVGs)
   //    never render `.live-activity-focus`.
   const compactionRows = scope.querySelectorAll('[data-timeline-row-kind="context-compaction"]');
   for (const row of compactionRows) {
+    if (!belongs(row)) continue;
     if (row.querySelector(".live-activity-focus")) return true;
     const sep = row.querySelector('[role="separator"]');
     const label = sep?.getAttribute("aria-label") ?? row.textContent ?? "";
@@ -38,27 +46,18 @@ export function isCompactingInDom(scope: ParentNode = document): boolean {
   //    "Setting up worktree…" has `.live-activity-focus` with no icon, and normal "Working" has neither.
   const workingRows = scope.querySelectorAll('[data-timeline-row-kind="working"]');
   for (const row of workingRows) {
+    if (!belongs(row)) continue;
     if (row.querySelector(".live-activity-focus") && row.querySelector("svg")) return true;
     if (isCompactingText(row.textContent)) return true;
   }
 
   const nowLines = scope.querySelectorAll("[data-thread-now-line]");
   for (const row of nowLines) {
+    if (!belongs(row)) continue;
     if (isCompactingText(row.textContent)) return true;
   }
 
   return false;
-}
-
-function threadKeyFromDomScope(scope: Element | null): string | null {
-  if (!scope) return null;
-  const side = scope.closest<HTMLElement>("[data-side-chat-pane]");
-  const view = Array.from(scope.querySelectorAll<HTMLElement>("[data-thread-find-key]")).find(
-    (el) => el.closest("[data-side-chat-pane]") === side,
-  );
-  const raw = view?.dataset.threadFindKey;
-  if (!raw) return null;
-  return raw.startsWith("thread:") ? raw : raw.slice(raw.indexOf(":") + 1);
 }
 
 export interface CompactionTracker {
@@ -204,7 +203,9 @@ export function createCompactionTracker(host: PluginContext): CompactionTracker 
     },
     isScopeCompacting(scope) {
       if (scope && isCompactingInDom(scope)) return true;
-      const tid = threadKeyFromDomScope(scope) ?? host.getActiveThreadId();
+      const tid =
+        scopedThreadKey(scope) ??
+        (scope?.closest("[data-side-chat-pane]") ? null : host.getActiveThreadId());
       return normalizeId(tid) !== null;
     },
     getCompactingThreads() {

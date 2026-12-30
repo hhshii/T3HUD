@@ -69,11 +69,13 @@ export function Picker({
 
 export function Toggle({
   id,
+  label,
   checked,
   disabled,
   onChange,
 }: {
   id: string;
+  label?: string;
   checked: boolean;
   disabled?: boolean;
   onChange: (checked: boolean) => void;
@@ -84,6 +86,7 @@ export function Toggle({
       type="checkbox"
       class="t3p-pref-switch"
       role="switch"
+      aria-label={label}
       disabled={disabled}
       checked={checked}
       onChange={(event) => onChange(event.currentTarget.checked)}

@@ -1,39 +1,24 @@
+import {
+  loadNativeModules,
+  parseThreadKey,
+  type Registry,
+  type ThreadDetails,
+  type ThreadRef,
+} from "./native-modules.ts";
 import { isPlainObject, safeCall, type PlainObject as Row } from "./rpc.ts";
 import type { TpsStoreLike } from "./types.ts";
 
-export interface ThreadRef {
-  environmentId: string;
-  threadId: string;
-}
-type Registry = {
-  get(atom: unknown): unknown;
-  subscribe(atom: unknown, listener: () => void): () => void;
-};
+export type { ThreadRef } from "./native-modules.ts";
 interface Source {
   registry: Registry;
-  details: { stateAtom(ref: ThreadRef): unknown };
+  details: ThreadDetails;
   readTurns?: (ref: ThreadRef, signal: AbortSignal) => Promise<unknown[]>;
 }
 
-function service<T>(module: Row, ...keys: string[]): T {
-  const matches = Object.values(module).filter(
-    (value) => isPlainObject(value) && keys.every((key) => key in value),
-  );
-  if (matches.length !== 1) throw new Error("T3 service unavailable: " + keys[0]);
-  return matches[0] as T;
-}
 export async function loadTokenSource(): Promise<Source> {
-  const raw =
-    document.querySelector<HTMLScriptElement>("script[data-t3p-native]")?.dataset.t3pNative;
-  const bindings = raw && JSON.parse(raw);
-  if (!bindings) throw new Error("Missing native module bindings");
-  const load = (file: string): Promise<Row> => {
-    if (!/^assets\/[\w.-]+\.js$/.test(file)) throw new Error("Invalid T3 module");
-    return import(/* @vite-ignore */ "/" + file);
-  };
-  const [owner, threads] = await Promise.all([load(bindings.owner), load(bindings.threads)]);
-  const registry = service<Registry>(owner, "get", "subscribe", "mount", "refresh");
-  const source: Source = { registry, details: service(threads, "threadAtom", "stateAtom") };
+  const { owner, details, registry, bindings } = await loadNativeModules();
+  if (!details) throw new Error("T3 thread details unavailable");
+  const source: Source = { registry, details };
   const query = owner[bindings.query],
     factory = owner[bindings.makeQuery],
     runtime = owner[bindings.runtime];
@@ -183,9 +168,8 @@ export function installSnapshots(store: TpsStoreLike, signal: AbortSignal) {
       }
     for (const key of keys) {
       if (!key || active.has(key)) continue;
-      const split = key.indexOf(":");
-      if (split < 1 || split === key.length - 1) continue;
-      const ref = { environmentId: key.slice(0, split), threadId: key.slice(split + 1) };
+      const ref = parseThreadKey(key);
+      if (!ref) continue;
       const stop = safeCall(() => observeSnapshots(source!, ref, store));
       if (stop) active.set(key, stop);
     }

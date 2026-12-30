@@ -1,15 +1,10 @@
-/**
- * Single shared document.body MutationObserver with O(1) fast-path rejection for
- * high-frequency AI token streaming inside `.chat-markdown` and `.composer-tiptap`.
- *
- * Replaces 4 separate full-document MutationObservers so streaming tokens do not
- * wake multiple DOM scanners or trigger array-spread GC churn on every chunk.
- */
-
-export type DomRegion = "sidebar" | "composer" | "orb" | "thinking";
+// Share one document observer. Most streaming changes affect only the
+// editor or the active message and can skip workspace reconciliation.
+export type DomRegion = "sidebar" | "composer" | "orb" | "thinking" | "reading";
+type DomListener = (target?: Element) => void;
 
 export interface DomObserverHub {
-  subscribe(region: DomRegion, listener: () => void): () => void;
+  subscribe(region: DomRegion, listener: DomListener): () => void;
   dispose(): void;
 }
 
@@ -20,10 +15,12 @@ const WORK_ENTRY = "[data-work-entry-id]";
 const COMPACTION_OR_WORKING =
   '[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"],[data-thread-now-line]';
 const COMPOSER_RELEVANT =
-  '[data-chat-composer-main-surface="true"],[data-chat-composer-form="true"],[data-side-chat-pane],[data-thread-item],[data-thread-find-key],[data-thread-now-line],[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]';
+  '[data-chat-header],[data-chat-composer-main-surface="true"],[data-chat-composer-form="true"],[data-side-chat-pane],[data-thread-item],[data-thread-find-key],[data-thread-now-line],[data-timeline-row-kind="context-compaction"],[data-timeline-row-kind="working"]';
 const ORB_RELEVANT = `${DETAILS_CARD},${COMPOSER_FORM},${WORK_ENTRY},[data-thread-item],${COMPACTION_OR_WORKING}`;
 const SIDEBAR_RELEVANT = `${SIDEBAR_ROOT},${COMPACTION_OR_WORKING}`;
 const THINKING_RELEVANT = '[data-v2-item-type="reasoning"],[data-work-entry-id]';
+const READING_RELEVANT =
+  ".chat-markdown-codeblock,.chat-markdown-table-container,[data-thread-find-bar]";
 
 const OBSERVED_ATTRIBUTES = [
   "aria-label",
@@ -57,11 +54,12 @@ function listHasElement(list: NodeList): boolean {
 }
 
 export function createDomObserverHub(): DomObserverHub {
-  const listeners: Record<DomRegion, Set<() => void>> = {
+  const listeners: Record<DomRegion, Set<DomListener>> = {
     sidebar: new Set(),
     composer: new Set(),
     orb: new Set(),
     thinking: new Set(),
+    reading: new Set(),
   };
 
   let observing = false;
@@ -71,10 +69,11 @@ export function createDomObserverHub(): DomObserverHub {
     listeners.sidebar.size > 0 ||
     listeners.composer.size > 0 ||
     listeners.orb.size > 0 ||
-    listeners.thinking.size > 0;
+    listeners.thinking.size > 0 ||
+    listeners.reading.size > 0;
 
-  const notify = (region: DomRegion) => {
-    for (const fn of listeners[region]) fn();
+  const notify = (region: DomRegion, target?: Element) => {
+    for (const fn of listeners[region]) fn(target);
   };
 
   const observer = new MutationObserver((records) => {
@@ -83,11 +82,13 @@ export function createDomObserverHub(): DomObserverHub {
     let wakeComposer = false;
     let wakeOrb = false;
     let wakeThinking = false;
+    let wakeReading = false;
 
     const wantSidebar = listeners.sidebar.size > 0;
     const wantComposer = listeners.composer.size > 0;
     const wantOrb = listeners.orb.size > 0;
     const wantThinking = listeners.thinking.size > 0;
+    const wantReading = listeners.reading.size > 0;
 
     // Cache last skipped target within the batch so streaming bursts of 20+ tokens into
     // the same `.chat-markdown` container collapse to a single pointer comparison.
@@ -99,7 +100,8 @@ export function createDomObserverHub(): DomObserverHub {
         (!wantSidebar || wakeSidebar) &&
         (!wantComposer || wakeComposer) &&
         (!wantOrb || wakeOrb) &&
-        (!wantThinking || wakeThinking)
+        (!wantThinking || wakeThinking) &&
+        (!wantReading || wakeReading)
       ) {
         break;
       }
@@ -118,11 +120,33 @@ export function createDomObserverHub(): DomObserverHub {
         continue;
       }
 
-      // Fast-reject 99% of high-frequency AI streaming mutations inside markdown
-      // and user typing inside the composer rich-text editor.
       if (rec.type === "childList") {
-        if (target.closest(".chat-markdown, .composer-tiptap")) {
+        // A capped pre can keep exactly the same size as lines arrive.
+        // Pass the local target so reading controls can update just this block.
+        if (
+          wantReading &&
+          !wakeReading &&
+          target.matches(
+            ".chat-markdown-codeblock, .chat-markdown-shiki, .chat-markdown-shiki > pre, .chat-markdown-shiki > pre > code, .chat-markdown-shiki .line:last-child, .chat-markdown-table-container",
+          )
+        ) {
+          notify("reading", target);
           lastSkippedChildTarget = rawTarget;
+          continue;
+        }
+        if (target.closest(".composer-tiptap, .chat-markdown pre")) {
+          lastSkippedChildTarget = rawTarget;
+          continue;
+        }
+        if (
+          wantReading &&
+          !wakeReading &&
+          (listMatches(rec.addedNodes, READING_RELEVANT) ||
+            listMatches(rec.removedNodes, READING_RELEVANT))
+        )
+          wakeReading = true;
+        if (target.closest(".chat-markdown")) {
+          if (!wantReading || wakeReading) lastSkippedChildTarget = rawTarget;
           continue;
         }
       }
@@ -130,7 +154,14 @@ export function createDomObserverHub(): DomObserverHub {
       if (rec.type === "attributes") {
         const attr = rec.attributeName;
         if (wantComposer && !wakeComposer) {
-          if (attr !== "aria-label" || target.closest(COMPOSER_FORM)) wakeComposer = true;
+          if (
+            attr === "data-chat-composer-main-surface" ||
+            attr === "data-side-chat-pane" ||
+            attr === "data-thread-find-key" ||
+            attr === "data-thread-item" ||
+            target.closest(COMPOSER_FORM + ",[data-thread-item]," + COMPACTION_OR_WORKING)
+          )
+            wakeComposer = true;
         }
         if (wantSidebar && !wakeSidebar) {
           if (
@@ -236,6 +267,7 @@ export function createDomObserverHub(): DomObserverHub {
     if (wakeSidebar) notify("sidebar");
     if (wakeOrb) notify("orb");
     if (wakeThinking) notify("thinking");
+    if (wakeReading) notify("reading");
   });
 
   function syncObservation() {
@@ -272,6 +304,7 @@ export function createDomObserverHub(): DomObserverHub {
       listeners.composer.clear();
       listeners.orb.clear();
       listeners.thinking.clear();
+      listeners.reading.clear();
     },
   };
 }

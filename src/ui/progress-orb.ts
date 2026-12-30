@@ -1,6 +1,13 @@
 import { hasRunningAction } from "./composer-glow.ts";
 import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
 import type { DomObserverHub } from "./dom-observer.ts";
+import {
+  detailsContentContainer,
+  detailsKey,
+  observeCurrentItem,
+  scopedThreadKey,
+  type ThreadAppearanceSource,
+} from "./thread-appearance.ts";
 
 export type OrbStage =
   | "solving"
@@ -23,6 +30,7 @@ export interface OrbStateSnapshot {
   stage: OrbStage;
   active: boolean;
   waiting: boolean;
+  needsInput: boolean;
   completedSteps: number;
   totalSteps: number;
 }
@@ -31,6 +39,7 @@ export interface OrbLabels {
   title: string;
   stages: Record<OrbStage, string>;
   waiting: string;
+  input: string;
   idle: string;
   steps: (completed: number, total: number) => string;
 }
@@ -194,54 +203,72 @@ function formationBuffer(stage: OrbStage): Float32Array {
   return buf;
 }
 
+// Only T3's task plan has a known total. The virtualized work log can
+// include historical tools and omit steps outside the current viewport.
+export function taskProgress(text: string | null | undefined) {
+  const match = text?.trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (match) {
+    const completedSteps = Number(match[1]);
+    const totalSteps = Number(match[2]);
+    if (Number.isSafeInteger(totalSteps) && completedSteps <= totalSteps)
+      return { completedSteps, totalSteps };
+  }
+  return { completedSteps: 0, totalSteps: 0 };
+}
+
+const taskSelector = '[data-thread-details-block-id="tasks"]';
+
 export function detectOrbStage(
   root: ParentNode = document,
   compaction?: CompactionTracker,
+  threads?: ThreadAppearanceSource,
+  card?: Element,
+  currentItem?: string,
 ): OrbStateSnapshot {
-  const column = root.querySelector("[data-chat-column]") ?? root;
-  const entries = column.querySelectorAll("[data-work-entry-id][data-v2-item-type]");
-  let completedSteps = 0;
-  let activeType: string | null = null;
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    if (entry.querySelector(WORKING_ICON_SELECTOR)) {
-      activeType = entry.getAttribute("data-v2-item-type");
-    } else {
-      completedSteps++;
-    }
-  }
-
+  const column = root instanceof Element ? root : root.querySelector("[data-chat-column]");
+  const key = detailsKey(card) ?? scopedThreadKey(column);
+  const thread = threads?.get(key);
+  const pane = column?.closest("[data-side-chat-pane]");
+  const samePane = (node: Element) => node.closest("[data-side-chat-pane]") === pane;
+  const scope = column ?? root;
+  const activeEntry = !thread
+    ? Array.from(
+        scope.querySelectorAll<Element>("[data-work-entry-id][data-v2-item-type]"),
+      ).findLast((entry) => samePane(entry) && entry.querySelector(WORKING_ICON_SELECTOR))
+    : undefined;
+  const activeType = activeEntry?.getAttribute("data-v2-item-type");
   const compacting =
-    (column instanceof Element && compaction?.isScopeCompacting(column)) ||
-    isCompactingInDom(column);
-
+    column && compaction ? compaction.isScopeCompacting(column) : isCompactingInDom(scope);
+  const form = Array.from(scope.querySelectorAll('[data-chat-composer-form="true"]')).find(
+    samePane,
+  );
+  const needsInput =
+    !!thread?.needsInput || !!form?.querySelector("[data-pending-user-input-options]");
   const waiting =
-    column.querySelector("[data-pending-user-input-options]") !== null ||
-    document.querySelector(
-      '[data-thread-item] [data-sidebar-row][aria-current="page"] .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])',
-    ) !== null;
-
-  const form = column.querySelector('[data-chat-composer-form="true"]');
+    needsInput ||
+    (thread?.waiting ??
+      !!(
+        key &&
+        document.querySelector(
+          '[data-thread-item="' +
+            CSS.escape(key) +
+            '"] .text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])',
+        )
+      ));
   const composerActive =
     !!form &&
     (form.matches('[aria-busy="true"]') ||
       hasRunningAction(form.querySelectorAll("button[aria-label]")));
-
-  const active = compacting || waiting || activeType !== null || composerActive;
+  const active = !!(thread?.running || compacting || waiting || activeType || composerActive);
+  const type = active ? (currentItem ?? activeType) : null;
   let stage: OrbStage = "connecting";
-  if (compacting) stage = "compacting";
-  else if (activeType === "reasoning") stage = "solving";
-  else if (activeType === "file_search" || activeType === "web_search") stage = "searching";
-  else if (activeType !== null) stage = "working";
+  if (compacting || type === "compaction") stage = "compacting";
+  else if (type === "reasoning") stage = "solving";
+  else if (type === "file_search" || type === "web_search") stage = "searching";
+  else if (type && type !== "assistant_message") stage = "working";
   else if (active) stage = "composing";
-
-  return {
-    stage,
-    active,
-    waiting,
-    completedSteps,
-    totalSteps: entries.length,
-  };
+  const plan = (card ?? scope).querySelector(taskSelector + " .tabular-nums")?.textContent;
+  return { stage, active, waiting, needsInput, ...taskProgress(plan) };
 }
 
 export interface OrbCanvasHandle {
@@ -261,6 +288,7 @@ export function createOrbCanvas(
     waiting: boolean;
     colors: [string, string, string];
     fps: number;
+    animateIdle?: boolean;
   },
 ): OrbCanvasHandle {
   const ctx =
@@ -344,7 +372,8 @@ export function createOrbCanvas(
     if (!ctx) return;
     syncPaletteCache();
 
-    const dt = reducedMotion ? 0 : lastStepMs ? Math.min(0.05, (now - lastStepMs) / 1000) : 0.016;
+    const stationary = reducedMotion || (!active && !initial.animateIdle);
+    const dt = stationary ? 0 : lastStepMs ? Math.min(0.05, (now - lastStepMs) / 1000) : 0.016;
     lastStepMs = now;
 
     const speed = active
@@ -360,7 +389,7 @@ export function createOrbCanvas(
     rotX = 0.28 + Math.sin(phase * 0.65) * 0.22;
     phase += dt * (active ? 2.4 : 0.9);
 
-    const morph = reducedMotion ? 1 : Math.min(1, dt * 6.5);
+    const morph = stationary ? 1 : Math.min(1, dt * 6.5);
     const cosY = Math.cos(rotY);
     const sinY = Math.sin(rotY);
     const cosX = Math.cos(rotX);
@@ -474,7 +503,14 @@ export function createOrbCanvas(
   }
 
   function shouldRun() {
-    return !disposed && !reducedMotion && visible && !document.hidden && focused;
+    return (
+      !disposed &&
+      !reducedMotion &&
+      (active || !!initial.animateIdle) &&
+      visible &&
+      !document.hidden &&
+      focused
+    );
   }
 
   function effectiveFps() {
@@ -579,16 +615,6 @@ export function createOrbCanvas(
   };
 }
 
-function detailsContentContainer(card: Element) {
-  const box = card.querySelector(
-    '[data-slot="scroll-area-viewport"],[data-base-ui-scroll-area-viewport],[data-scroll-area-viewport]',
-  )?.firstElementChild;
-  if (!(box instanceof HTMLElement)) return card;
-  if (box.style.minWidth !== "0px" && box.dataset.slot !== "scroll-area-content") return box;
-  const kids = box.querySelectorAll(":scope > :not([data-t3p-mount])");
-  return kids.length === 1 && kids[0].tagName === "DIV" ? kids[0] : box;
-}
-
 interface MountedOrbEntry {
   host: HTMLElement;
   orb: OrbCanvasHandle;
@@ -597,12 +623,18 @@ interface MountedOrbEntry {
   dotsEl: HTMLElement;
   lastFilled: number;
   lastPulse: number;
+  tasks: MutationObserver;
+  taskBlock: Element | null;
+  key?: string;
+  itemType?: string;
+  stopItem?: () => void;
 }
 
 export function installProgressOrb(
   getLabels: () => OrbLabels,
   compaction?: CompactionTracker,
   domHub?: DomObserverHub,
+  threads?: ThreadAppearanceSource,
 ) {
   let opts: OrbOptions = {
     enabled: false,
@@ -614,26 +646,49 @@ export function installProgressOrb(
   let unsubDom: (() => void) | null = null;
   const mounted = new Map<Element, MountedOrbEntry>();
 
+  function unmount(entry: MountedOrbEntry) {
+    entry.stopItem?.();
+    entry.tasks.disconnect();
+    entry.orb.dispose();
+    entry.host.remove();
+  }
   function unmountAll() {
-    for (const entry of mounted.values()) {
-      entry.orb.dispose();
-      entry.host.remove();
-    }
+    for (const entry of mounted.values()) unmount(entry);
     mounted.clear();
   }
 
   function updateEntry(entry: MountedOrbEntry, snap: OrbStateSnapshot) {
+    const key = snap.active ? detailsKey(entry.host) : undefined;
+    if (key !== entry.key) {
+      entry.stopItem?.();
+      entry.itemType = undefined;
+      entry.key = key;
+      entry.stopItem = key
+        ? observeCurrentItem(key, (type) => {
+            entry.itemType = type;
+            schedule();
+          })
+        : undefined;
+    }
+    const tasks = entry.host.closest(DETAILS_CARD_SELECTOR)?.querySelector(taskSelector) ?? null;
+    if (tasks !== entry.taskBlock) {
+      entry.tasks.disconnect();
+      if (tasks) entry.tasks.observe(tasks, { subtree: true, characterData: true });
+      entry.taskBlock = tasks;
+    }
     const labels = getLabels();
     entry.orb.setState(snap.stage, snap.active, snap.waiting);
     entry.orb.setStyle(opts.colors, opts.fps);
     entry.host.toggleAttribute("data-active", snap.active);
     entry.host.toggleAttribute("data-waiting", snap.waiting);
     entry.host.toggleAttribute("data-compacting", snap.stage === "compacting");
-    const stageText = snap.waiting
-      ? labels.waiting
-      : snap.active
-        ? labels.stages[snap.stage]
-        : labels.idle;
+    const stageText = snap.needsInput
+      ? labels.input
+      : snap.waiting
+        ? labels.waiting
+        : snap.active
+          ? labels.stages[snap.stage]
+          : labels.idle;
     if (entry.stageEl.textContent !== stageText) entry.stageEl.textContent = stageText;
 
     const metaText =
@@ -708,6 +763,8 @@ export function installProgressOrb(
       dotsEl,
       lastFilled: -1,
       lastPulse: -2,
+      tasks: new MutationObserver(schedule),
+      taskBlock: null,
     };
     mounted.set(card, entry);
     updateEntry(entry, snap);
@@ -722,17 +779,17 @@ export function installProgressOrb(
     }
     const cards = document.querySelectorAll(DETAILS_CARD_SELECTOR);
     for (const [card, entry] of mounted) {
-      if (!card.isConnected) {
-        entry.orb.dispose();
-        entry.host.remove();
+      if (!card.isConnected || !entry.host.isConnected) {
+        unmount(entry);
         mounted.delete(card);
       }
     }
     if (cards.length === 0) return;
-    const snap = detectOrbStage(document, compaction);
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i];
+    for (const card of cards) {
+      const scope = card.closest("[data-side-chat-pane],[data-chat-column]") ?? document;
       const existing = mounted.get(card);
+      const itemType = existing?.key === detailsKey(card) ? existing?.itemType : undefined;
+      const snap = detectOrbStage(scope, compaction, threads, card, itemType);
       if (existing) updateEntry(existing, snap);
       else mountCard(card, snap);
     }
@@ -748,9 +805,11 @@ export function installProgressOrb(
         if (!frame && !disposed) schedule();
       });
 
-  const unsubCompaction = compaction?.subscribe(() => {
+  const onActivity = () => {
     if (opts.enabled) schedule();
-  });
+  };
+  const unsubCompaction = compaction?.subscribe(onActivity);
+  const unsubThreads = threads?.subscribe(onActivity);
 
   return {
     configure(next: OrbOptions) {
@@ -780,6 +839,7 @@ export function installProgressOrb(
     dispose() {
       disposed = true;
       unsubCompaction?.();
+      unsubThreads?.();
       unsubDom?.();
       unsubDom = null;
       fallbackObserver?.disconnect();

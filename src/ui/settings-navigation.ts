@@ -100,6 +100,7 @@ export function installSettingsNavigation(
     );
     button.append(label);
     button.onclick = () => {
+      if (page.isConnected) show(page, false);
       openSettings();
       if (page.isConnected) requestAnimationFrame(focusPane);
     };
@@ -296,7 +297,7 @@ export function installSettingsNavigation(
   });
   sync();
   return (label: string) => {
-    const title = "T3HUD · " + label;
+    const title = label ? "T3HUD · " + label : "T3HUD";
     if (crumb.textContent !== title) crumb.textContent = title;
   };
 }

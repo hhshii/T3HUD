@@ -84,57 +84,40 @@ export function resolveAnimationFps(fps: Appearance["animationFps"]): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-// Only set overrides that the user selected, while always keeping T3HUD's
-// theme accent and motion colors independent of T3's own theme color.
-export function appearanceStyles(options: Appearance) {
-  const styles = new Map<string, string>();
-  if (!options.enabled) return styles;
+type StyleMap = Map<string, string>;
 
-  // Independent plugin theme color (never coupled to T3's --app-theme-accent/--primary).
-  styles.set("--t3p-theme", options.accentColor);
-  styles.set("--t3p-bubble-color", resolveBubbleColor(options));
-  if (options.progressOrb) styles.set("--t3p-orb-color", resolveOrbColors(options)[0]);
+function setMeasurement(styles: StyleMap, key: string, value: number, unit = "px") {
+  if (!value) return;
+  styles.set("--t3p-" + key, value + unit);
+  styles.set("data-t3p-" + key, "");
+}
 
-  const [beam1, beam2, beam3] = resolveBeamColors(options);
-  styles.set("--t3p-beam-c1", beam1);
-  styles.set("--t3p-beam-c2", beam2);
-  styles.set("--t3p-beam-c3", beam3);
-
-  const [side1, side2] = resolveSidebarColors(options);
-  styles.set("--t3p-sidebar-c1", side1);
-  styles.set("--t3p-sidebar-c2", side2);
-
-  const fps = resolveAnimationFps(options.animationFps);
-  if (fps > 0) {
-    styles.set("data-t3p-fps", String(fps));
-    styles.set("--t3p-fps-steps", String(Math.max(12, Math.round(fps * (3 / options.beamSpeed)))));
-  }
-
-  if (options.glow) {
-    if (options.beamReverse) styles.set("data-t3p-reverse-beam", "");
-    styles.set("--t3p-lap-duration", `${3 / options.beamSpeed}s`);
-    styles.set("data-t3p-lap-duration", "");
-    styles.set("--t3p-beam-intensity", String(options.intensity));
-    styles.set("data-t3p-beam-intensity", "");
-    styles.set("--t3p-beam-width", `${options.thickness}px`);
-    styles.set("data-t3p-beam-width", "");
-    styles.set("--t3p-halo", String(options.halo / 100));
-    styles.set("data-t3p-halo", "");
-    if (options.halo === 0) styles.set("data-t3p-no-halo", "");
-  }
-
+function composerStyles(styles: StyleMap, options: Appearance) {
+  styles.set("data-t3p-composer", "");
   if (options.focusRing) styles.set("data-t3p-focus", "");
   if (options.composerStyle !== "native")
     styles.set("data-t3p-composer-style", options.composerStyle);
   if (options.hideVoiceButton) styles.set("data-t3p-hide-voice", "");
-  if (options.replyRule) styles.set("data-t3p-reply-rule", "");
-  if (options.messageLayout !== "native")
-    styles.set("data-t3p-message-layout", options.messageLayout);
-  if (options.compactLayout !== "native")
-    styles.set("data-t3p-compact-layout", options.compactLayout);
-  if (options.headerStyle !== "native") styles.set("data-t3p-header-style", options.headerStyle);
-  if (options.inlineCode) styles.set("data-t3p-inline-code", "");
-  if (options.lineNumbers) styles.set("data-t3p-numbers", "");
+  setMeasurement(styles, "composer-radius", options.composerRadius);
+  if (!options.glow) return;
+
+  const [start, middle, end] = resolveBeamColors(options);
+  styles.set("--t3p-beam-c1", start);
+  styles.set("--t3p-beam-c2", middle);
+  styles.set("--t3p-beam-c3", end);
+  if (options.beamReverse) styles.set("data-t3p-reverse-beam", "");
+  styles.set("--t3p-lap-duration", 3 / options.beamSpeed + "s");
+  styles.set("--t3p-beam-intensity", String(options.intensity));
+  styles.set("--t3p-beam-width", options.thickness + "px");
+  styles.set("--t3p-halo", String(options.halo / 100));
+  if (options.halo === 0) styles.set("data-t3p-no-halo", "");
+}
+
+function sidebarStyles(styles: StyleMap, options: Appearance) {
+  styles.set("data-t3p-navigation", "");
+  const [first, second] = resolveSidebarColors(options);
+  styles.set("--t3p-sidebar-c1", first);
+  styles.set("--t3p-sidebar-c2", second);
   if (options.selection !== "native") styles.set("data-t3p-selection", options.selection);
   if (options.sidebar !== "off") styles.set("data-t3p-sidebar", options.sidebar);
   if (options.sidebarDensity !== "native")
@@ -143,46 +126,50 @@ export function appearanceStyles(options: Appearance) {
     styles.set("data-t3p-sidebar-folders", options.sidebarFolders);
   if (options.projectColors) styles.set("data-t3p-project-colors", "");
   if (options.sidebarDividers) styles.set("data-t3p-sidebar-dividers", "");
+  setMeasurement(styles, "row-radius", options.rowRadius);
+  setMeasurement(styles, "sidebar-font-size", options.sidebarFontSize);
+}
 
+function chatStyles(styles: StyleMap, options: Appearance) {
+  styles.set("data-t3p-chat", "");
+  styles.set("--t3p-bubble-color", resolveBubbleColor(options));
+  if (options.replyRule) styles.set("data-t3p-reply-rule", "");
+  if (options.messageLayout !== "native")
+    styles.set("data-t3p-message-layout", options.messageLayout);
+  if (options.compactLayout !== "native")
+    styles.set("data-t3p-compact-layout", options.compactLayout);
+  if (options.inlineCode) styles.set("data-t3p-inline-code", "");
+  if (options.lineNumbers) styles.set("data-t3p-numbers", "");
   if (options.weight !== "auto") {
     styles.set("--t3p-weight", options.weight);
     styles.set("data-t3p-weight", "");
   }
-  if (options.lineHeight) {
-    styles.set("--t3p-leading", String(options.lineHeight));
-    styles.set("data-t3p-leading", "");
+  setMeasurement(styles, "leading", options.lineHeight, "");
+  setMeasurement(styles, "tint", options.tint, "%");
+  setMeasurement(styles, "bubble-width", options.bubbleWidth, "%");
+  setMeasurement(styles, "bubble-radius", options.bubbleRadius);
+  setMeasurement(styles, "code-radius", options.codeRadius);
+  setMeasurement(styles, "code-max-height", options.codeMaxHeight);
+}
+
+export function appearanceStyles(options: Appearance) {
+  const styles: StyleMap = new Map();
+  if (!options.enabled) return styles;
+  styles.set("data-t3p-active", "");
+  styles.set("--t3p-theme", options.accentColor);
+  if (options.modelPicker) styles.set("data-t3p-picker", "");
+  if (options.composerModule) composerStyles(styles, options);
+  if (options.sidebarModule) sidebarStyles(styles, options);
+  if (options.chatModule) chatStyles(styles, options);
+  if (options.workspaceModule) {
+    styles.set("data-t3p-workspace", "");
+    if (options.headerStyle !== "native") styles.set("data-t3p-header-style", options.headerStyle);
+    if (options.progressOrb) styles.set("--t3p-orb-color", resolveOrbColors(options)[0]);
   }
-  if (options.tint) {
-    styles.set("--t3p-tint", `${options.tint}%`);
-    styles.set("data-t3p-tint", "");
-  }
-  if (options.bubbleWidth) {
-    styles.set("--t3p-bubble-width", `${options.bubbleWidth}%`);
-    styles.set("data-t3p-bubble-width", "");
-  }
-  if (options.bubbleRadius) {
-    styles.set("--t3p-bubble-radius", `${options.bubbleRadius}px`);
-    styles.set("data-t3p-bubble-radius", "");
-  }
-  if (options.composerRadius) {
-    styles.set("--t3p-composer-radius", `${options.composerRadius}px`);
-    styles.set("data-t3p-composer-radius", "");
-  }
-  if (options.rowRadius) {
-    styles.set("--t3p-row-radius", `${options.rowRadius}px`);
-    styles.set("data-t3p-row-radius", "");
-  }
-  if (options.sidebarFontSize) {
-    styles.set("--t3p-sidebar-font-size", `${options.sidebarFontSize}px`);
-    styles.set("data-t3p-sidebar-font-size", "");
-  }
-  if (options.codeRadius) {
-    styles.set("--t3p-code-radius", `${options.codeRadius}px`);
-    styles.set("data-t3p-code-radius", "");
-  }
-  if (options.codeMaxHeight) {
-    styles.set("--t3p-code-max-height", `${options.codeMaxHeight}px`);
-    styles.set("data-t3p-code-max-height", "");
+  const fps = resolveAnimationFps(options.animationFps);
+  if (fps > 0 && (options.composerModule || options.sidebarModule)) {
+    styles.set("data-t3p-fps", String(fps));
+    styles.set("--t3p-fps-steps", String(Math.max(12, Math.round(fps * (3 / options.beamSpeed)))));
   }
   return styles;
 }

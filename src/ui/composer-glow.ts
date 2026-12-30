@@ -1,10 +1,14 @@
 import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
 import type { DomObserverHub } from "./dom-observer.ts";
+import {
+  conversationScope,
+  scopedThreadKey,
+  type ThreadAppearanceSource,
+} from "./thread-appearance.ts";
 
 const surface = '[data-chat-composer-main-surface="true"]';
 const form = '[data-chat-composer-form="true"]';
 const sidePane = "[data-side-chat-pane]";
-const timeline = "[data-thread-find-key]";
 const indicator = "[data-thread-now-line]";
 
 // T3 replaces Stop with Queue or Steer while a follow-up is being typed.
@@ -69,50 +73,40 @@ const workingIcon = ".lucide-circle-dashed,.lucide-circle-dot-dashed";
 const waitingIconSelector =
   '.text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])';
 
-function findScopedTimeline(scope: Element | null, pane: Element | null): HTMLElement | undefined {
-  if (!scope) return undefined;
-  const views = scope.querySelectorAll<HTMLElement>(timeline);
-  for (let i = 0; i < views.length; i++) {
-    if (views[i].closest(sidePane) === pane) return views[i];
-  }
-  return undefined;
-}
-
-function isWaiting(target: Element) {
+function composerActivity(
+  target: Element,
+  compaction?: CompactionTracker,
+  threads?: ThreadAppearanceSource,
+) {
   const container = target.closest(form) ?? target;
-  if (container.querySelector("[data-pending-user-input-options]")) return true;
-  const pane = target.closest(sidePane);
-  const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
-  const key = findScopedTimeline(scope, pane)?.dataset.threadFindKey;
-  if (!key) return false;
-  const item = document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]');
-  return !!item?.querySelector(waitingIconSelector);
-}
-
-function running(target: Element) {
-  const container = target.closest(form) ?? target;
-  if (container.matches('[aria-busy="true"]') || target.matches('[aria-busy="true"]')) return true;
+  const scope = conversationScope(target);
+  const key = scopedThreadKey(scope);
+  const thread = threads?.get(key);
+  const item =
+    !thread && key ? document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]') : null;
   if (
-    container.querySelector(
-      'button[class*="bg-destructive"] svg[viewBox="0 0 12 12"] rect, [data-pending-user-input-options]',
-    )
+    thread?.waiting ||
+    container.querySelector("[data-pending-user-input-options]") ||
+    item?.querySelector(waitingIconSelector)
   )
-    return true;
-  if (hasRunningAction(container.querySelectorAll("button[aria-label]"))) return true;
-
-  const pane = target.closest(sidePane);
-  const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
-  if (!scope) return false;
-  const lines = scope.querySelectorAll(indicator);
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].closest(sidePane) === pane && lines[i].querySelector(workingIcon)) return true;
+    return "waiting";
+  if (scope && (compaction?.isScopeCompacting(scope) ?? isCompactingInDom(scope)))
+    return "compacting";
+  if (thread?.running || item?.querySelector(workingIcon)) return "running";
+  if (
+    container.matches('[aria-busy="true"]') ||
+    target.matches('[aria-busy="true"]') ||
+    container.querySelector('button[class*="bg-destructive"] svg[viewBox="0 0 12 12"] rect') ||
+    hasRunningAction(container.querySelectorAll("button[aria-label]"))
+  )
+    return "running";
+  if (scope) {
+    const pane = target.closest(sidePane);
+    for (const line of scope.querySelectorAll(indicator)) {
+      if (line.closest(sidePane) === pane && line.querySelector(workingIcon)) return "running";
+    }
   }
-  // A background task can outlive the stop button. Use the matching visible
-  // sidebar icon, keeping environment and pane identifiers together.
-  const key = findScopedTimeline(scope, pane)?.dataset.threadFindKey;
-  if (!key) return false;
-  const item = document.querySelector('[data-thread-item="' + CSS.escape(key) + '"]');
-  return !!item?.querySelector(workingIcon);
+  return null;
 }
 
 export function createBeam() {
@@ -129,14 +123,6 @@ export function createBeam() {
   return glow;
 }
 
-function isCompactingTarget(target: Element, compaction?: CompactionTracker) {
-  const pane = target.closest(sidePane);
-  const scope = pane ?? target.closest("[data-chat-canvas],[data-chat-column]");
-  if (!scope) return false;
-  if (compaction?.isScopeCompacting(scope)) return true;
-  return isCompactingInDom(scope);
-}
-
 interface MountedGlow {
   el: HTMLElement;
   active: boolean;
@@ -146,7 +132,11 @@ interface MountedGlow {
 
 export type GlowPreviewState = "running" | "waiting" | "compacting";
 
-export function installComposerGlow(compaction?: CompactionTracker, domHub?: DomObserverHub) {
+export function installComposerGlow(
+  compaction?: CompactionTracker,
+  domHub?: DomObserverHub,
+  threads?: ThreadAppearanceSource,
+) {
   let frame = 0;
   let enabled = false;
   let previewTimer = 0;
@@ -154,7 +144,7 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
   let unsubDom: (() => void) | null = null;
   const mounted = new Map<Element, MountedGlow>();
 
-  // Pause offscreen composer beams (e.g. when Settings covers the workspace) to burn 0% GPU.
+  // Pause the orbit while the input is offscreen.
   const visibilityObserver =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver((entries) => {
@@ -203,12 +193,10 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
     }
     if (!rec || !rec.active) return;
     rec.active = false;
-    rec.waiting = false;
-    rec.compacting = false;
     const current = rec.el;
+    // Preserve the last state color throughout the fade. A resumed turn
+    // reuses this layer and replaces the state before the next paint.
     current.removeAttribute("data-running");
-    current.removeAttribute("data-waiting");
-    current.removeAttribute("data-compacting");
     const remove = () => {
       const latest = mounted.get(target);
       if (!latest || latest.el !== current || latest.active) return;
@@ -235,10 +223,8 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
       const targets = document.querySelectorAll(surface);
       for (let i = 0; i < targets.length; i++) {
         const el = targets[i];
-        const compacting = preview ? preview === "compacting" : isCompactingTarget(el, compaction);
-        const isRunning = !!preview || compacting || running(el);
-        const waiting = preview ? preview === "waiting" : isRunning && isWaiting(el);
-        paint(el, isRunning, waiting, compacting);
+        const state = preview ?? composerActivity(el, compaction, threads);
+        paint(el, state !== null, state === "waiting", state === "compacting");
       }
     } else {
       for (const target of mounted.keys()) paint(target, false, false, false);
@@ -249,9 +235,11 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
     frame ||= requestAnimationFrame(sync);
   }
 
-  const unsubCompaction = compaction?.subscribe(() => {
+  const onActivity = () => {
     if (enabled) schedule();
-  });
+  };
+  const unsubCompaction = compaction?.subscribe(onActivity);
+  const unsubThreads = threads?.subscribe(onActivity);
 
   // Fallback local observer only when invoked standalone without a shared DomObserverHub.
   const fallbackObserver = domHub
@@ -311,6 +299,7 @@ export function installComposerGlow(compaction?: CompactionTracker, domHub?: Dom
     },
     dispose() {
       unsubCompaction?.();
+      unsubThreads?.();
       unsubDom?.();
       unsubDom = null;
       fallbackObserver?.disconnect();

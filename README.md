@@ -16,10 +16,10 @@
 
 ## Token speed and statistics
 
-Open **Settings → T3HUD → TPS** to choose Thread Details (default) or Composer. Toggle reply stats independently.
+Open **Settings → T3HUD → Token speed and statistics** to choose Thread Details (default) or Composer. Toggle reply stats independently.
 
 - **Thread Details** shows decode speed, a pulse icon, first-token latency, output and a 60-second chart. The summary below includes session token counts, cache reads and writes, remaining context and cache hit rates for the last five turns.
-- **Composer** shows live decode speed and a context ring beside the model picker. Click the ring for the overview. Click the speed to open TPS settings.
+- **Composer** shows live decode speed and a context ring beside the model picker or on the row above it in narrow chats. Click the ring for the overview. Click the speed to open TPS settings.
 - **Reply timestamps** show per-turn speed, time to first token (TTFT), input, output, cache hit rate and elapsed time. Click for the model, reasoning tokens, tool calls, wait times and subagent indicator.
 - **Speed chart** samples the preceding second every 250 ms. The live line is green, amber bands mark tool waits, and the finished line uses the foreground color. A dashed reference marks the peak. Hover for readings. When only a turn summary is available, the plot uses the average rate with the recorded initial wait and tool intervals.
 
@@ -27,16 +27,15 @@ Decode speed excludes the initial wait, tool execution and the wait for the next
 
 ## Appearance settings
 
-Open **Settings → T3HUD** or press `Option+T` (`Alt+T`) to return to the last pane. The main switch toggles between T3’s default appearance and your saved style. Use T3’s settings search or press `⌘F` in T3HUD to search across panes. Select **Modified** to see settings that differ from their defaults.
+Open **Settings → T3HUD** or press `Option+T` (`Alt+T`). Choose one of five presets, set a T3HUD accent color and switch each enhancement on or off. **Save as preset** stores your colors, motion and layout locally. Switching presets preserves module switches, thread filters and TPS preferences.
 
-- **Appearance** offers five presets (Vivid, Compact, Warm Paper, Mineral, Cyber Neon). Choose a T3HUD theme color using the swatches, color picker or a hex value. The composer glow, particle orb, sidebar and message bubbles can each use this color or a separate palette.
-- **Save as preset** stores the current colors, motion and layout locally. Click a name to apply it or use **…** to update, rename or delete it. Switching presets preserves language, TPS and thread filter preferences.
-- **Motion** lets you pick three colors for **Gradient** and reverse the glow direction. Preview generation, approval waits and context compaction. With a chat open, try the effect on the composer for four seconds. Press `Esc` to return early. The particle orb in Thread Details has six states for solving, searching, working, composing, compacting and connecting. Animations respect Reduce Motion and support a frame rate limit.
-- **Sidebar** controls selection styling, active thread animations, density, text size, project colors and thread limits (1–10 or expand all). You can also show status filters, creation dates and an unread count in the window title.
-- **Layout** controls spacing, typography, the chat header and composer. **Code** controls block height, corner radius, line numbers, inline code tinting and automatic expansion of thinking blocks.
-- **TPS** controls speed placement and reply statistics. You can clear local model history here.
+- **Model picker**. Click the model name to browse providers and models. Click the effort level to adjust it directly and press `←` to return to the list. Use the target button to find the current model. On desktop, highlighted models show their ID, effort levels, fast mode and context options when available in T3’s catalog.
+- **Composer & glow**. The glow follows the composer edge during replies and tool calls. Choose a separate palette, a three-color gradient or reverse motion. Preview generation, approval waits and context compaction.
+- **Thread sidebar**. Filter by running, pinned or unread threads. With T3’s project folders enabled, show 1–10 threads per folder or expand all. Current and active threads stay visible beyond the limit.
+- **Messages & code**. Click a line count to fold or expand a code block. Temporarily lift a code height limit with the expand button. Wide tables pin a short first column. Click the pin to release it. Find in Thread temporarily expands code and unpins tables.
+- **Workspace**. On desktop, use **Focus on conversation** in the header to hide the sidebar, details, panels and terminal temporarily. Exit to restore the layout. The orb in Thread Details follows the current activity and shows task progress when a plan is available.
 
-Enter a precise value beside any slider. Press Return to apply it or `Esc` to cancel. Reset one preference or a group. While settings are open, use `⌘Z` to undo and `⇧⌘Z` to redo. Each drag, preset change or import counts as one step. The **…** menu lets you choose from 13 languages and import or export appearance, language and TPS preferences as JSON.
+Open a module marked with a chevron for its options. **Fine-tune** contains controls for text, spacing and corners. Use the eye button to try built-in or saved presets in your workspace. Click **Apply** to keep a look or press `Esc` to discard the preview. Search from T3 settings or use `⌘F` in T3HUD. **Modified** shows your changes. Type exact values beside sliders and use `⌘Z` to undo or `⇧⌘Z` to redo. The **…** menu contains language, frame rate and JSON import/export controls.
 
 ## Quick Start
 
@@ -57,7 +56,7 @@ To return to the stock UI at any time, choose **View → Restore Bundled Fronten
 
 ## How it works
 
-T3HUD reads WebSocket events in your installed T3 frontend and restores open chat snapshots from the native cache. It uses the buttons and status icons already on screen to determine when to light the composer. Appearance and language preferences stay in local browser storage. Changes apply immediately.
+T3HUD reads WebSocket events in your installed T3 frontend and restores open chat snapshots from the native cache. The composer and sidebar read T3’s thread status. The model picker uses the current environment’s model catalog. Appearance and language preferences stay in local browser storage. Changes apply immediately.
 
 ## Development
 

@@ -117,13 +117,55 @@ const ENTRIES = {
   cancel: "Cancel|取消|取消|キャンセル|취소",
   clearHistory:
     "Clear model history|清空模型速度历史|清除模型速度記錄|モデル履歴を消去|모델 기록 지우기",
-  moreOptions:
-    "Language and settings files|语言与设置文件|語言與設定檔|言語と設定ファイル|언어 및 설정 파일",
+  moreOptions: "More settings|更多设置|更多設定|その他の設定|더 많은 설정",
   modified: "Modified|已修改|已修改|変更済み|변경됨",
   noChanges:
     "All settings are at their defaults|所有设置均为默认值|所有設定均為預設值|すべてデフォルト設定です|모든 설정이 기본값입니다",
   sampleMessage:
     "Summarize the changes in this project.|帮我总结一下这个项目最近的改动。|幫我整理這個專案最近的變更。|このプロジェクトの変更点をまとめて。|이 프로젝트의 변경 사항을 요약해 줘.",
+  modelPicker: "Model picker|模型选择器|模型選擇器|モデル選択|모델 선택기",
+  composerModule: "Composer & glow|输入框与流光|輸入框與流光|入力欄と光の効果|입력창 및 발광",
+  sidebarModule: "Thread sidebar|会话侧栏|對話側欄|スレッドのサイドバー|스레드 사이드바",
+  chatModule: "Messages & code|消息与代码|訊息與程式碼|メッセージとコード|메시지 및 코드",
+  workspaceModule: "Workspace|工作区|工作區|ワークスペース|작업 공간",
+  showModels: "Back to models|返回模型列表|返回模型清單|モデル一覧に戻る|모델 목록으로 돌아가기",
+  clearSearch: "Clear search|清除搜索|清除搜尋|検索をクリア|검색 지우기",
+  locateModel: "Find current model|查找当前模型|尋找目前的模型|現在のモデルを検索|현재 모델 찾기",
+  effortLevels:
+    "{count} effort levels|{count} 档推理|{count} 個推論等級|推論レベル {count} 段階|추론 {count}단계",
+  fastMode: "Fast mode|快速模式|快速模式|高速モード|빠른 모드",
+  codeLines: "{count} lines|{count} 行|{count} 行|{count} 行|{count}줄",
+  foldCode: "Collapse code|收起代码|收合程式碼|コードを折りたたむ|코드 접기",
+  pinColumn: "Pin first column|固定首列|固定第一欄|先頭列を固定|첫 번째 열 고정",
+  expandCode: "Expand code|展开代码|展開程式碼|コードを展開|코드 펼치기",
+  limitCode: "Restore height limit|恢复高度限制|還原高度限制|高さ制限を戻す|높이 제한 복원",
+  showFullCode: "Show full height|展开到完整高度|展開到完整高度|全体を表示|전체 높이로 표시",
+  enterFocus: "Focus on conversation|专注对话|專注對話|会話に集中|대화에 집중",
+  leaveFocus: "Exit focus|退出专注|離開專注|集中表示を終了|집중 모드 종료",
+  modules: "Enhancements|增强模块|增強模組|拡張機能|향상 기능",
+  pickerHint:
+    "Click the effort level to adjust it directly|点击推理档位可直接调整|點選推理等級即可調整|推論レベルをクリックして直接調整|추론 단계를 클릭해 바로 조절",
+  chatHint:
+    "Fold code and pin table columns|代码折叠与宽表格首列固定|摺疊程式碼與固定寬表格首欄|コードの折りたたみと表の先頭列固定|코드 접기 및 표 첫 열 고정",
+  workspaceHint:
+    "Focus view, panels and commands|专注对话、面板和命令菜单|專注對話、面板和指令選單|集中表示、パネル、コマンド|집중 모드, 패널, 명령",
+  backToAppearance:
+    "Back to appearance|返回外观设置|返回外觀設定|外観設定に戻る|모양 설정으로 돌아가기",
+  viewWorkspace:
+    "Preview workspace|查看实际效果|查看實際效果|ワークスペースで確認|작업 공간 미리 보기",
+  currentLook: "Current appearance|当前外观|目前外觀|現在の外観|현재 모양",
+  applyLook: "Apply|应用|套用|適用|적용",
+  returnSettings: "Back to settings|返回设置|返回設定|設定に戻る|설정으로 돌아가기",
+  fineTune: "Fine-tune|微调|微調|詳細設定|세부 조정",
+  composerFine:
+    "Glow, corners and voice button|光晕、圆角和语音按钮|光暈、圓角和語音按鈕|光彩、角丸、音声ボタン|빛 번짐, 모서리, 음성 버튼",
+  sidebarFine:
+    "Type, dividers and dates|字号、分隔线和日期|字級、分隔線和日期|文字、区切り線、日付|글자, 구분선 및 날짜",
+  chatFine:
+    "Text, bubbles and thinking|正文、气泡和思考块|內文、氣泡和思考區塊|本文、吹き出し、思考|본문, 말풍선 및 사고",
+  sampleReply:
+    "Updated the composer and sidebar styles in|已更新输入框和侧栏的样式，见|已更新輸入框和側欄的樣式，請見|入力欄とサイドバーのスタイルを更新しました。|입력창과 사이드바 스타일을 변경한 파일",
+  orbInput: "Waiting for input|等待你的回答|等待你的回覆|入力待ち|입력 대기 중",
   categories: "Settings categories|设置分组|設定分組|設定カテゴリ|설정 카테고리",
   tabAll: "All|全部|全部|すべて|전체",
   themeColors: "Theme & colors|主题色与配色|主題色與配色|テーマカラー|테마 및 색상",
@@ -148,7 +190,7 @@ const ENTRIES = {
     "User bubble color|用户气泡配色|使用者氣泡配色|ユーザー吹き出し配色|사용자 말풍선 색상",
   bubbleColor:
     "Custom bubble color|自定义气泡颜色|自訂氣泡顏色|カスタム吹き出し色|사용자 지정 말풍선 색상",
-  tint: "User bubble tint strength|用户气泡着色强度|使用者氣泡著色強度|ユーザー吹き出しの濃さ|사용자 말풍선 색조 강도",
+  tint: "User bubble tint strength|气泡着色强度|使用者氣泡著色強度|ユーザー吹き出しの濃さ|사용자 말풍선 색조 강도",
 
   // Palette names
   theme: "Theme color|跟随主题色|跟隨主題色|テーマ色|테마 색상",
@@ -174,7 +216,7 @@ const ENTRIES = {
     "Highlight focused input|聚焦时高亮输入框|聚焦時醒目標示輸入框|入力時の枠を強調|입력창 포커스 강조",
   beamTheme:
     "Independent plugin theme|独立插件主题色|獨立外掛主題色|独立プラグインテーマ|독립 플러그인 테마",
-  glow: "Composer glow while the session runs|会话运行时显示输入框流光|對話執行時顯示輸入框流光|セッション実行中に入力欄の枠を光らせる|세션 실행 중 입력창 테두리 발광",
+  glow: "Composer glow while the session runs|会话运行时显示流光|對話執行時顯示流光|セッション実行中に入力欄の枠を光らせる|세션 실행 중 입력창 테두리 발광",
   glowPreviewCaption:
     "Live border beam preview|实时流光效果预览|即時流光效果預覽|リアルタイムグロープレビュー|실시간 글로우 미리보기",
   previewGlow:
@@ -183,7 +225,7 @@ const ENTRIES = {
 
   // 3D particle orb & animation frame rate
   progressOrb:
-    "3D task progress particle orb|右侧 3D 任务进度粒子球|右側 3D 任務進度粒子球|3D タスク進捗パーティクル球|3D 작업 진행 파티클 오브",
+    "3D task progress particle orb|显示任务粒子球|顯示任務粒子球|3D タスク進捗パーティクル球|3D 작업 진행 파티클 오브",
   progressOrbTitle: "Task progress|任务进度|任務進度|タスク進捗|작업 진행",
   orbPalette:
     "3D orb color palette|粒子球配色方案|粒子球配色方案|パーティクル球の配色|파티클 오브 팔레트",
@@ -211,9 +253,9 @@ const ENTRIES = {
   sidebarPreviewWaiting:
     "Waiting for approval|等待审批（自动琥珀色）|等待核准（自動琥珀色）|承認待ち（琥珀色）|승인 대기 (호박색)",
   projectColors:
-    "Per-project color & gradient badges|按项目自动配色与渐变标|依專案自動配色與漸層標|プロジェクト別の配色とグラデーション|프로젝트별 자동 색상 및 그라데이션",
+    "Per-project color & gradient badges|按项目配色|依專案配色|プロジェクト別の配色とグラデーション|프로젝트별 자동 색상 및 그라데이션",
   selection: "Selected thread|当前会话样式|目前對話樣式|選択したスレッド|선택한 대화",
-  sidebarDensity: "Sidebar density|侧栏紧凑密度|側欄緊湊密度|サイドバー密度|사이드바 밀도",
+  sidebarDensity: "Sidebar density|列表密度|列表密度|サイドバー密度|사이드바 밀도",
   sidebarFolders:
     "Project folder styling|项目分组样式|專案分組樣式|プロジェクトフォルダ表示|프로젝트 폴더 스타일",
   projectThreadLimit:
@@ -225,16 +267,16 @@ const ENTRIES = {
     "Show {count} more|展开剩余 {count} 条|展開剩餘 {count} 條|残り {count} 件を表示|{count}개 더 보기",
   folderShowLess: "Show less|收起|收起|折りたたむ|접기",
   sidebarFilter:
-    "Quick status filter bar|顶部状态快捷筛选栏|頂部狀態快捷篩選欄|上部クイックフィルタバー|상단 빠른 상태 필터 바",
+    "Quick status filter bar|状态筛选栏|狀態篩選列|上部クイックフィルタバー|상단 빠른 상태 필터 바",
   sidebarDates:
-    "Creation-date prefix (MM-DD)|标题显示创建日期前缀|標題顯示建立日期前綴|作成日プレフィックス (MM-DD)|생성 날짜 접두사 (MM-DD)",
+    "Creation-date prefix (MM-DD)|标题前显示创建日期|標題顯示建立日期前綴|作成日プレフィックス (MM-DD)|생성 날짜 접두사 (MM-DD)",
   all: "Expand all|全部展开|全部展開|すべて展開|모두 펼치기",
   sidebarDividers: "Row divider lines|侧栏行分隔线|側欄行分隔線|区切り線を表示|행 구분선 표시",
   sidebarFontSize:
-    "Sidebar text size|侧栏文字字号|側欄文字字級|サイドバー文字サイズ|사이드바 글꼴 크기",
+    "Sidebar text size|会话标题字号|對話標題字級|サイドバー文字サイズ|사이드바 글꼴 크기",
   rowRadius: "Row corners|侧栏行圆角|側欄列圓角|行の角丸|행 모서리",
   titleUnreadBadge:
-    "Window title unread count|窗口标题显示未读/待办数|視窗標題顯示未讀/待辦數|タイトルバー未読件数|창 제목 미확인 배지",
+    "Window title unread count|窗口标题显示待看数|視窗標題顯示待看數|タイトルバー未読件数|창 제목 미확인 배지",
 
   // Sidebar filter toolbar labels
   filterAll: "All|全部|全部|すべて|전체",
@@ -251,13 +293,13 @@ const ENTRIES = {
 
   // Layout optimizations
   compactLayout:
-    "Compact chat layout|紧凑对话排版|緊湊對話排版|コンパクトチャット配置|컴팩트 채팅 레이아웃",
+    "Compact chat layout|对话间距|對話間距|コンパクトチャット配置|컴팩트 채팅 레이아웃",
   headerStyle: "Chat header bar|顶栏样式|頂欄樣式|ヘッダーバー|상단 헤더 스타일",
-  composerStyle: "Composer surface|输入框表面风格|輸入框表面風格|入力欄スタイル|입력창 스타일",
+  composerStyle: "Composer surface|输入框样式|輸入框樣式|入力欄スタイル|입력창 스타일",
   composerRadius: "Composer corners|输入框圆角|輸入框圓角|入力欄の角丸|입력창 모서리",
   hideVoiceButton:
     "Hide voice input button|隐藏输入框语音按钮|隱藏輸入框語音按鈕|音声入力ボタンを隠す|음성 입력 버튼 숨기기",
-  messageLayout: "Message layout|消息布局风格|訊息佈局風格|メッセージ配置|메시지 레이아웃",
+  messageLayout: "Message layout|回复样式|回覆樣式|メッセージ配置|메시지 레이아웃",
   bubbleRadius: "Message corners|用户气泡圆角|使用者氣泡圓角|吹き出しの角丸|말풍선 모서리",
   bubbleWidth:
     "Maximum bubble width|用户气泡最大宽度|使用者氣泡最大寬度|吹き出しの最大幅|말풍선 최대 너비",
@@ -272,7 +314,7 @@ const ENTRIES = {
   code: "Code|代码|程式碼|コード|코드",
   codeRadius: "Code block corners|代码块圆角|程式碼區塊圓角|コードブロックの角丸|코드 블록 모서리",
   codeMaxHeight:
-    "Code block max height|长代码块折叠高度|長程式碼區塊折疊高度|コードブロック最大高|코드 블록 최대 높이",
+    "Code block max height|代码块最大高度|長程式碼區塊折疊高度|コードブロック最大高|코드 블록 최대 높이",
   lineNumbers: "Code line numbers|代码行号|程式碼行號|コードの行番号|코드 줄 번호",
   inlineCode: "Tint inline code|行内代码着色|行內程式碼著色|インラインコードの色|인라인 코드 색상",
 

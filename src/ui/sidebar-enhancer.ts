@@ -1,5 +1,8 @@
+import { h, render } from "preact";
+import { SidebarFilters } from "./SidebarFilters.tsx";
 import { PROJECT_PALETTES, projectPaletteFor, type Appearance } from "../core/preferences.ts";
-import { isPlainObject, safeCall, type PlainObject } from "../core/rpc.ts";
+import type { ThreadAppearance, ThreadAppearanceSource } from "./thread-appearance.ts";
+export { extractEpochMs } from "./thread-appearance.ts";
 import { isCompactingInDom, type CompactionTracker } from "./compaction-state.ts";
 import type { DomObserverHub } from "./dom-observer.ts";
 
@@ -26,15 +29,17 @@ export interface SidebarLabels {
   filterAria: string;
   folderShowMore: (count: number) => string;
   folderShowLess: string;
+  folderShowAll: string;
 }
 
 const SIDEBAR_SELECTOR = "[data-app-sidebar]";
 const CONTENT_SELECTOR = '[data-slot="sidebar-content"]';
-const ITEM_SELECTOR = "[data-thread-item]";
-const FOLDER_ITEM_SELECTOR = '[data-testid="sidebar-project-folder"]';
-const FOLDER_BUTTON_SELECTOR = "button[data-project-folder]";
-const MORE_BUTTON_SELECTOR = 'button[data-sidebar-row$=":more"]';
-const RUNNING_SELECTOR = ".lucide-circle-dashed,.lucide-circle-dot-dashed,[aria-busy='true']";
+const ITEM_SELECTOR = "[data-thread-item]:not([inert], li[inert] *)";
+const FOLDER_ITEM_SELECTOR = '[data-testid="sidebar-project-folder"]:not([inert])';
+const FOLDER_BUTTON_SELECTOR = "button[data-project-folder]:not(li[inert] *)";
+const MORE_BUTTON_SELECTOR =
+  'button[data-sidebar-parent^="folder:"][data-sidebar-row$=":more"]:not(li[inert] *)';
+const RUNNING_SELECTOR = ".lucide-circle-dashed,.lucide-circle-dot-dashed";
 const WARNING_STATUS_SELECTOR =
   '.text-warning-foreground:not(.lucide-square-pen):not([data-testid^="sidebar-host-pressure-"])';
 const WAITING_SELECTOR = `${WARNING_STATUS_SELECTOR},.text-indigo-600`;
@@ -52,19 +57,6 @@ export function formatShortDate(ms: number, nowMs = Date.now()): string {
   return `${String(date.getFullYear()).slice(-2)}-${pad(date.getMonth() + 1)}`;
 }
 
-export function extractEpochMs(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  if (isPlainObject(value)) {
-    const ms = value.epochMilliseconds ?? value.epochMillis;
-    if (typeof ms === "number" && Number.isFinite(ms)) return ms;
-  }
-  return null;
-}
-
 export interface ThreadClassification {
   isRunning: boolean;
   isWaiting: boolean;
@@ -73,12 +65,18 @@ export interface ThreadClassification {
   isCurrent: boolean;
 }
 
-export function classifySidebarThread(item: Element): ThreadClassification {
+export function classifySidebarThread(
+  item: Element,
+  thread?: ThreadAppearance,
+): ThreadClassification {
   const section = item.getAttribute("data-sidebar-section") ?? "";
-  const isRunning = section === "working" || item.querySelector(RUNNING_SELECTOR) !== null;
-  const isWaiting = item.querySelector(WAITING_SELECTOR) !== null;
-  const isPinned = section === "pinned";
-  const isAttention = item.querySelector(ATTENTION_SELECTOR) !== null;
+  // aria-busy on the native row denotes a title being regenerated.
+  const isRunning =
+    thread?.running ?? (section === "working" || item.querySelector(RUNNING_SELECTOR) !== null);
+  const isWaiting = thread?.waiting ?? item.querySelector(WAITING_SELECTOR) !== null;
+  const isPinned = section === "pinned" || !!thread?.pinned;
+  const isAttention =
+    isWaiting || !!thread?.guest || item.querySelector(ATTENTION_SELECTOR) !== null;
   const isCurrent = item.querySelector('[data-sidebar-row][aria-current="page"]') !== null;
   return { isRunning, isWaiting, isPinned, isAttention, isCurrent };
 }
@@ -87,76 +85,16 @@ export function stripTitleBadge(title: string) {
   return title.replace(TITLE_PREFIX_RE, "");
 }
 
-export function applyTitleBadge(title: string, count: number) {
-  const clean = stripTitleBadge(title);
+export function applyTitleBadge(title: string, count: number, existingPrefix = true) {
+  const clean = existingPrefix ? stripTitleBadge(title) : title;
   return count > 0 ? `(${count}) ${clean}` : clean;
-}
-
-type Registry = {
-  get(atom: unknown): unknown;
-  subscribe(atom: unknown, listener: () => void): () => void;
-};
-
-type ThreadShellReader = {
-  readDates(): Map<string, number>;
-  subscribe(cb: () => void): () => void;
-};
-
-function findService<T>(module: PlainObject, ...keys: string[]): T | null {
-  const matches = Object.values(module).filter(
-    (value) => isPlainObject(value) && keys.every((key) => key in value),
-  );
-  return matches.length === 1 ? (matches[0] as T) : null;
-}
-
-async function loadThreadShellReader(): Promise<ThreadShellReader | null> {
-  const raw =
-    document.querySelector<HTMLScriptElement>("script[data-t3p-native]")?.dataset.t3pNative;
-  if (!raw) return null;
-  const bindings = safeCall(() => JSON.parse(raw) as { owner?: string });
-  if (!bindings?.owner || !/^assets\/[\w.-]+\.js$/.test(bindings.owner)) return null;
-  const owner = (await import(/* @vite-ignore */ "/" + bindings.owner)) as PlainObject;
-  const registry = findService<Registry>(owner, "get", "subscribe", "mount", "refresh");
-  if (!registry) return null;
-
-  const shellsService = Object.values(owner).find(
-    (value) =>
-      isPlainObject(value) &&
-      ("navigationThreadShellsAtom" in value || "threadShellsAtom" in value),
-  ) as { navigationThreadShellsAtom?: unknown; threadShellsAtom?: unknown } | undefined;
-  const atom = shellsService?.threadShellsAtom ?? shellsService?.navigationThreadShellsAtom;
-  if (!atom) return null;
-
-  const readDates = () => {
-    const dates = new Map<string, number>();
-    const rawList = safeCall(() => registry.get(atom));
-    const list: unknown[] = Array.isArray(rawList)
-      ? rawList
-      : rawList instanceof Map
-        ? Array.from(rawList.values())
-        : [];
-    for (let i = 0; i < list.length; i++) {
-      const entry = list[i];
-      if (!isPlainObject(entry) || typeof entry.id !== "string") continue;
-      const ms = extractEpochMs(entry.createdAt) ?? extractEpochMs(entry.updatedAt);
-      if (!ms) continue;
-      dates.set(entry.id, ms);
-      if (typeof entry.environmentId === "string" && entry.environmentId) {
-        dates.set(`${entry.environmentId}:${entry.id}`, ms);
-      }
-    }
-    return dates;
-  };
-  return {
-    readDates,
-    subscribe: (cb) => registry.subscribe(atom, cb),
-  };
 }
 
 export function installSidebarEnhancer(
   getLabels: () => SidebarLabels,
   compaction?: CompactionTracker,
   domHub?: DomObserverHub,
+  threads?: ThreadAppearanceSource,
 ) {
   let opts: SidebarEnhancerOptions = {
     enabled: false,
@@ -170,20 +108,17 @@ export function installSidebarEnhancer(
   let frame = 0;
   let disposed = false;
   let toolbar: HTMLElement | null = null;
-  let emptyBanner: HTMLElement | null = null;
-  let dateMap = new Map<string, number>();
-  let readerUnsub: (() => void) | null = null;
-  let readerLoaded = false;
-  let badgeApplied = false;
+  let badge: { base: string; applied: string } | undefined;
   let unsubDom: (() => void) | null = null;
   let lastToolbarSig = "";
 
-  const expandedFolders = new Set<string>();
+  // T3 remounts folder buttons when moving between a sidebar and a sheet.
+  // Remember the concrete trigger, not just the project it represented.
+  const expandedFolders = new Map<string, HTMLButtonElement>();
   const userExpandedTrimmed = new Set<string>();
   const trimToggles = new Map<string, HTMLElement>();
-  const trimmedItems = new Set<HTMLElement>();
+  const hiddenRows = new Set<HTMLElement>();
   const datedNodes = new Set<HTMLElement>();
-  const matchedNodes = new Set<HTMLElement>();
   const coloredNodes = new Set<HTMLElement>();
   const stateNodes = new Map<HTMLElement, string>();
   const inFolderNodes = new Set<HTMLElement>();
@@ -192,28 +127,9 @@ export function installSidebarEnhancer(
   const appliedColorSig = new WeakMap<HTMLElement, string>();
   const appliedDateMs = new WeakMap<HTMLElement, number>();
 
-  function ensureReader() {
-    if (readerLoaded || disposed) return;
-    readerLoaded = true;
-    void loadThreadShellReader()
-      .then((reader) => {
-        if (!reader || disposed) return;
-        const refreshDates = () => {
-          dateMap = reader.readDates();
-          schedule();
-        };
-        readerUnsub = reader.subscribe(refreshDates);
-        refreshDates();
-      })
-      .catch(() => {
-        /* Fallback cleanly when native atoms are unavailable. */
-      });
-  }
-
   function clearDates() {
     for (const el of datedNodes) {
       el.removeAttribute("data-t3p-date");
-      el.classList.remove("t3p-date-host");
       appliedDateMs.delete(el);
     }
     datedNodes.clear();
@@ -240,187 +156,133 @@ export function installSidebarEnhancer(
     inFolderNodes.clear();
   }
 
+  function restoreNativeExpansion() {
+    if (!expandedFolders.size) return;
+    const sidebar = document.querySelector(SIDEBAR_SELECTOR);
+    for (const btn of sidebar?.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR) ?? []) {
+      if (expandedFolders.has(btn.dataset.sidebarParent ?? "") && btn.querySelector(".rotate-180"))
+        btn.click();
+    }
+    expandedFolders.clear();
+  }
+
   function clearTrimmed() {
-    for (const el of trimmedItems) el.removeAttribute("data-t3p-folder-trimmed");
-    trimmedItems.clear();
     for (const btn of trimToggles.values()) btn.remove();
     trimToggles.clear();
   }
 
-  function clearFilterMarks(sidebar?: Element | null) {
-    if (sidebar) sidebar.removeAttribute("data-t3p-sidebar-filter");
-    else
-      document
-        .querySelectorAll("[data-t3p-sidebar-filter]")
-        .forEach((el) => el.removeAttribute("data-t3p-sidebar-filter"));
-    for (const el of matchedNodes) el.removeAttribute("data-t3p-filter-hit");
-    matchedNodes.clear();
+  // T3's arrow-key navigation checks the native hidden attribute. Only undo
+  // attributes we added, so exiting clones and app-hidden rows stay excluded.
+  function showRowsExcept(excluded: ReadonlySet<HTMLElement> = new Set()) {
+    for (const row of hiddenRows) {
+      if (excluded.has(row)) continue;
+      if (row.getAttribute("hidden") === "") row.removeAttribute("hidden");
+      hiddenRows.delete(row);
+    }
+    for (const row of excluded) {
+      if (row.hasAttribute("hidden")) continue;
+      row.hidden = true;
+      hiddenRows.add(row);
+    }
   }
 
   function clearTitleBadge() {
-    if (!badgeApplied) return;
-    const clean = stripTitleBadge(document.title);
-    if (document.title !== clean) document.title = clean;
-    badgeApplied = false;
+    if (badge && document.title === badge.applied) document.title = badge.base;
+    badge = undefined;
   }
 
   function removeToolbar() {
-    toolbar?.remove();
-    toolbar = null;
-    emptyBanner?.remove();
-    emptyBanner = null;
+    if (toolbar) {
+      render(null, toolbar);
+      toolbar.remove();
+      toolbar = null;
+    }
     lastToolbarSig = "";
     activeFilter = "all";
-    clearFilterMarks();
-  }
-
-  function buildToolbar(): HTMLElement {
-    const bar = document.createElement("div");
-    bar.className = "t3p-sidebar-toolbar";
-    bar.dataset.t3pMount = "sidebar-filter";
-    bar.setAttribute("role", "toolbar");
-
-    const pills = document.createElement("div");
-    pills.className = "t3p-sidebar-pills";
-    pills.onkeydown = (event) => {
-      if (!(event.target instanceof HTMLButtonElement)) return;
-      const buttons = Array.from(pills.querySelectorAll("button"));
-      const current = buttons.indexOf(event.target);
-      let index;
-      switch (event.key) {
-        case "ArrowRight":
-          index = (current + 1) % buttons.length;
-          break;
-        case "ArrowLeft":
-          index = (current + buttons.length - 1) % buttons.length;
-          break;
-        case "Home":
-          index = 0;
-          break;
-        case "End":
-          index = buttons.length - 1;
-          break;
-        default:
-          return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      buttons[index].focus();
-    };
-    for (const mode of ["all", "running", "pinned", "attention"] as const) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "t3p-sidebar-pill";
-      btn.dataset.filter = mode;
-      btn.onclick = () => {
-        activeFilter = activeFilter === mode && mode !== "all" ? "all" : mode;
-        schedule();
-      };
-      pills.append(btn);
-    }
-
-    const foldBtn = document.createElement("button");
-    foldBtn.type = "button";
-    foldBtn.className = "t3p-sidebar-fold-btn";
-    foldBtn.dataset.t3pFoldToggle = "true";
-    foldBtn.onclick = () => {
-      const sidebar = document.querySelector(SIDEBAR_SELECTOR);
-      if (!sidebar) return;
-      const folders = sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR);
-      if (!folders.length) return;
-      let anyExpanded = false;
-      for (let i = 0; i < folders.length; i++) {
-        if (folders[i].getAttribute("aria-expanded") === "true") {
-          anyExpanded = true;
-          break;
-        }
-      }
-      for (let i = 0; i < folders.length; i++) {
-        const expanded = folders[i].getAttribute("aria-expanded") === "true";
-        if (anyExpanded ? expanded : !expanded) folders[i].click();
-      }
-      schedule();
-    };
-    bar.append(pills, foldBtn);
-    return bar;
-  }
-
-  function buildEmptyBanner(): HTMLElement {
-    const box = document.createElement("div");
-    box.className = "t3p-sidebar-empty";
-    box.dataset.t3pMount = "sidebar-filter-empty";
-    const text = document.createElement("span");
-    const reset = document.createElement("button");
-    reset.type = "button";
-    reset.onclick = () => {
-      activeFilter = "all";
-      schedule();
-    };
-    box.append(text, reset);
-    return box;
   }
 
   function syncToolbar(
     sidebar: Element,
-    counts: Record<SidebarFilterMode, number>,
+    counts: Record<Exclude<SidebarFilterMode, "all">, number>,
     matchedCount: number,
   ) {
     const content = sidebar.querySelector(CONTENT_SELECTOR);
     if (!content) return;
-    const labels = getLabels();
-    if (!toolbar) toolbar = buildToolbar();
+    if (!toolbar) {
+      toolbar = document.createElement("div");
+      toolbar.className = "t3p-sidebar-toolbar";
+      toolbar.dataset.t3pMount = "sidebar-filter";
+    }
     if (toolbar.parentElement !== content) {
       content.prepend(toolbar);
       lastToolbarSig = "";
     }
-
     const folders = sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR);
-    let anyExpanded = false;
-    for (let i = 0; i < folders.length; i++) {
-      if (folders[i].getAttribute("aria-expanded") === "true") {
-        anyExpanded = true;
-        break;
-      }
-    }
-    const sig = `${activeFilter}|${counts.all}|${counts.running}|${counts.pinned}|${counts.attention}|${matchedCount}|${folders.length > 0 ? (anyExpanded ? 2 : 1) : 0}|${labels.all}`;
+    const expanded = folders.length
+      ? Array.from(folders).some((btn) => btn.ariaExpanded === "true")
+      : undefined;
+    const empty = activeFilter !== "all" && matchedCount === 0;
+    const sig = [
+      activeFilter,
+      counts.running,
+      counts.pinned,
+      counts.attention,
+      empty,
+      expanded,
+    ].join("|");
     if (sig === lastToolbarSig) return;
     lastToolbarSig = sig;
+    render(
+      h(SidebarFilters, {
+        active: activeFilter,
+        counts,
+        labels: getLabels(),
+        empty,
+        expanded,
+        onChange(mode) {
+          activeFilter = mode;
+          schedule();
+        },
+        onFold() {
+          for (const btn of sidebar.querySelectorAll<HTMLButtonElement>(FOLDER_BUTTON_SELECTOR)) {
+            if ((btn.ariaExpanded === "true") === expanded) btn.click();
+          }
+          schedule();
+        },
+      }),
+      toolbar,
+    );
+  }
 
-    toolbar.setAttribute("aria-label", labels.filterAria);
-
-    const pills = toolbar.querySelectorAll<HTMLButtonElement>(".t3p-sidebar-pill");
-    for (let i = 0; i < pills.length; i++) {
-      const pill = pills[i];
-      const mode = pill.dataset.filter as SidebarFilterMode;
-      const count = counts[mode];
-      const active = activeFilter === mode;
-      pill.setAttribute("aria-pressed", String(active));
-      pill.toggleAttribute("data-has-count", count > 0);
-      const labelText = labels[mode];
-      const nextText = count > 0 ? `${labelText} ${count}` : labelText;
-      if (pill.textContent !== nextText) pill.textContent = nextText;
+  // A native status dot can represent matches inside a collapsed folder.
+  // Leave its disclosure reachable without changing the saved expansion state.
+  function filterHeadings(sidebar: Element, parents: Set<string>, hidden: Set<HTMLElement>) {
+    const pending = new Set<string>();
+    const headings = sidebar.querySelectorAll<HTMLElement>(
+      'button:is([data-project-folder],[data-sidebar-row^="shelf:"],[data-sidebar-row^="group:"]):not(li[inert] *)',
+    );
+    for (const button of headings) {
+      const key = button.dataset.sidebarRow;
+      const row = button.closest("li");
+      if (!row || !key) continue;
+      const collapsed = button.ariaExpanded === "false";
+      const matches =
+        (activeFilter === "running" &&
+          (key === "shelf:working" || button.querySelector(".bg-info," + RUNNING_SELECTOR))) ||
+        (activeFilter === "attention" &&
+          button.querySelector(".bg-warning,.bg-error,.bg-success," + ATTENTION_SELECTOR)) ||
+        (activeFilter === "pinned" && collapsed && key.startsWith("group:pinned:"));
+      if (matches) pending.add(key);
+      if (!matches && !parents.has(key)) hidden.add(row);
     }
-
-    const foldBtn = toolbar.querySelector<HTMLButtonElement>("[data-t3p-fold-toggle]");
-    if (foldBtn) {
-      foldBtn.hidden = folders.length === 0;
-      if (folders.length > 0) {
-        const title = anyExpanded ? labels.collapseFolders : labels.expandFolders;
-        foldBtn.title = title;
-        foldBtn.setAttribute("aria-label", title);
-        foldBtn.textContent = anyExpanded ? "−" : "+";
-      }
+    for (const button of sidebar.querySelectorAll<HTMLElement>(
+      'button[data-sidebar-row$=":more"]:not(li[inert] *)',
+    )) {
+      const row = button.closest("li");
+      if (row && !pending.has(button.dataset.sidebarParent ?? "")) hidden.add(row);
     }
-
-    if (activeFilter !== "all" && matchedCount === 0) {
-      if (!emptyBanner) emptyBanner = buildEmptyBanner();
-      if (emptyBanner.previousElementSibling !== toolbar) toolbar.after(emptyBanner);
-      const [textEl, btnEl] = emptyBanner.children;
-      if (textEl) textEl.textContent = labels.emptyFilter;
-      if (btnEl) btnEl.textContent = labels.showAll;
-    } else {
-      emptyBanner?.remove();
-    }
+    for (const row of trimToggles.values()) hidden.add(row);
+    return pending.size;
   }
 
   function applyPalette(el: HTMLElement, key: string, palette: readonly [string, string]) {
@@ -429,7 +291,7 @@ export function installSidebarEnhancer(
     appliedColorSig.set(el, sig);
     el.style.setProperty("--t3p-proj-c1", palette[0]);
     el.style.setProperty("--t3p-proj-c2", palette[1]);
-    el.setAttribute("data-t3p-proj", key);
+    el.setAttribute("data-t3p-proj", "");
   }
 
   function syncProjectColors(sidebar: Element, items: NodeListOf<HTMLElement>) {
@@ -464,9 +326,12 @@ export function installSidebarEnhancer(
       const item = items[i];
       const row = item.querySelector<HTMLElement>("[data-sidebar-parent]");
       const parent = row?.dataset.sidebarParent;
-      const palette = parent ? folderColorMap.get(parent) : undefined;
-      if (!palette) continue;
-      applyPalette(item, parent ?? "", palette);
+      const project = threads?.get(item.dataset.threadItem)?.project;
+      const group = parent && folderColorMap.has(parent) ? parent : undefined;
+      const key = group ?? project;
+      if (!key) continue;
+      const palette = folderColorMap.get(key) ?? projectPaletteFor(key);
+      applyPalette(item, key, palette);
       coloredNodes.add(item);
       seen.add(item);
     }
@@ -487,20 +352,16 @@ export function installSidebarEnhancer(
       clearDates();
       return;
     }
-    ensureReader();
-    if (dateMap.size === 0) return;
     const seen = new Set<HTMLElement>();
     const now = Date.now();
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const key = item.getAttribute("data-thread-item");
       if (!key) continue;
-      const colon = key.indexOf(":");
-      const tail = colon >= 0 ? key.slice(colon + 1) : key;
-      const ms = dateMap.get(key) ?? dateMap.get(tail);
+      const ms = threads?.get(key)?.createdAt;
       if (!ms) continue;
       const row = item.querySelector("[data-sidebar-row]");
-      const titleEl = row?.querySelector<HTMLElement>(".truncate");
+      const titleEl = row?.querySelector<HTMLElement>("span[dir].text-start");
       if (!titleEl) continue;
       seen.add(titleEl);
       if (appliedDateMs.get(titleEl) === ms) continue;
@@ -508,13 +369,11 @@ export function installSidebarEnhancer(
       if (!formatted) continue;
       appliedDateMs.set(titleEl, ms);
       titleEl.setAttribute("data-t3p-date", formatted);
-      titleEl.classList.add("t3p-date-host");
       datedNodes.add(titleEl);
     }
     for (const el of datedNodes) {
       if (!el.isConnected || !seen.has(el)) {
         el.removeAttribute("data-t3p-date");
-        el.classList.remove("t3p-date-host");
         appliedDateMs.delete(el);
         datedNodes.delete(el);
       }
@@ -524,7 +383,8 @@ export function installSidebarEnhancer(
   function syncProjectThreadLimit(
     sidebar: Element,
     items: NodeListOf<HTMLElement>,
-    classifications: Map<HTMLElement, ThreadClassification>,
+    protectedRows: ReadonlySet<HTMLElement>,
+    hidden: Set<HTMLElement>,
   ) {
     const mode = opts.projectThreadLimit;
     if (mode === "native") {
@@ -532,26 +392,22 @@ export function installSidebarEnhancer(
       return;
     }
 
+    const more = new Map<string, HTMLButtonElement>();
+    for (const btn of sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR)) {
+      if (btn.dataset.sidebarParent) more.set(btn.dataset.sidebarParent, btn);
+    }
+    function reveal(parent: string, button: HTMLButtonElement) {
+      if (expandedFolders.get(parent) === button || button.querySelector(".rotate-180")) return;
+      expandedFolders.set(parent, button);
+      button.click();
+    }
+
     if (mode === "all") {
       clearTrimmed();
-      const moreButtons = sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR);
-      for (let i = 0; i < moreButtons.length; i++) {
-        const btn = moreButtons[i];
-        const key = btn.dataset.sidebarRow;
-        if (!key || expandedFolders.has(key)) continue;
-        if (btn.querySelector(".rotate-180")) continue;
-        expandedFolders.add(key);
-        btn.click();
-      }
+      for (const [parent, button] of more) reveal(parent, button);
       return;
     }
-
-    const limit = Number.parseInt(mode, 10);
-    if (!Number.isFinite(limit) || limit < 1) {
-      clearTrimmed();
-      return;
-    }
-
+    const limit = Number(mode);
     const groups = new Map<string, HTMLElement[]>();
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -566,52 +422,26 @@ export function installSidebarEnhancer(
       list.push(item);
     }
 
-    const moreButtons = sidebar.querySelectorAll<HTMLButtonElement>(MORE_BUTTON_SELECTOR);
-    for (let i = 0; i < moreButtons.length; i++) {
-      const btn = moreButtons[i];
-      const rowKey = btn.dataset.sidebarRow;
-      const parent = btn.dataset.sidebarParent;
-      if (!rowKey || !parent || expandedFolders.has(rowKey)) continue;
-      if (btn.querySelector(".rotate-180")) continue;
-      const visibleCount = groups.get(parent)?.length ?? 0;
-      if (visibleCount < limit) {
-        expandedFolders.add(rowKey);
-        btn.click();
-      }
-    }
-
     const labels = getLabels();
-    const nextTrimmed = new Set<HTMLElement>();
     const activeToggleKeys = new Set<string>();
 
     for (const [parent, list] of groups) {
-      if (list.length <= limit) continue;
+      const native = more.get(parent);
+      const mayHaveMore = native && !native.querySelector(".rotate-180");
       const isExpanded = userExpandedTrimmed.has(parent);
+      // Match T3's preview lazily: a smaller limit should not force hundreds
+      // of additional rows to mount before the user chooses Show all.
+      if (native && mayHaveMore && (list.length < limit || isExpanded)) reveal(parent, native);
+      const nativeRow = native?.closest("li");
+      if (nativeRow) hidden.add(nativeRow);
       let hiddenCount = 0;
-      let anchor: HTMLElement = list[limit - 1];
       for (let i = limit; i < list.length; i++) {
         const item = list[i];
-        const info = classifications.get(item) ?? classifySidebarThread(item);
-        if (
-          isExpanded ||
-          info.isCurrent ||
-          info.isRunning ||
-          item.hasAttribute("data-t3p-state") ||
-          item.hasAttribute("data-t3p-filter-hit")
-        ) {
-          if (item.hasAttribute("data-t3p-folder-trimmed")) {
-            item.removeAttribute("data-t3p-folder-trimmed");
-          }
-          anchor = item;
-        } else {
-          if (!item.hasAttribute("data-t3p-folder-trimmed")) {
-            item.setAttribute("data-t3p-folder-trimmed", "");
-          }
-          nextTrimmed.add(item);
-          hiddenCount++;
-        }
+        if (isExpanded || protectedRows.has(item)) continue;
+        hidden.add(item);
+        hiddenCount++;
       }
-      if (hiddenCount > 0 || isExpanded) {
+      if (hiddenCount > 0 || (isExpanded && list.length > limit) || mayHaveMore) {
         activeToggleKeys.add(parent);
         let li = trimToggles.get(parent);
         if (!li) {
@@ -621,9 +451,15 @@ export function installSidebarEnhancer(
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "t3p-folder-trim-btn";
+          btn.dataset.sidebarRow = "t3hud:limit:" + parent;
+          btn.dataset.sidebarParent = parent;
           btn.onclick = () => {
             if (userExpandedTrimmed.has(parent)) userExpandedTrimmed.delete(parent);
-            else userExpandedTrimmed.add(parent);
+            else {
+              const current = expandedFolders.get(parent);
+              if (current && !current.querySelector(".rotate-180")) expandedFolders.delete(parent);
+              userExpandedTrimmed.add(parent);
+            }
             schedule();
           };
           li.append(btn);
@@ -634,19 +470,21 @@ export function installSidebarEnhancer(
           if (btn.getAttribute("aria-expanded") !== String(isExpanded)) {
             btn.setAttribute("aria-expanded", String(isExpanded));
           }
-          const text = isExpanded ? labels.folderShowLess : labels.folderShowMore(hiddenCount);
+          const text = isExpanded
+            ? labels.folderShowLess
+            : mayHaveMore
+              ? labels.folderShowAll
+              : labels.folderShowMore(hiddenCount);
           if (btn.textContent !== text) btn.textContent = text;
         }
-        const insertAfter = isExpanded ? list[list.length - 1] : anchor;
-        if (li.previousElementSibling !== insertAfter) insertAfter.after(li);
+        const last = list[list.length - 1];
+        if (li.previousElementSibling !== last) {
+          const focused = document.activeElement === btn;
+          last.after(li);
+          if (focused) btn?.focus({ preventScroll: true });
+        }
       }
     }
-
-    for (const el of trimmedItems) {
-      if (!nextTrimmed.has(el)) el.removeAttribute("data-t3p-folder-trimmed");
-    }
-    trimmedItems.clear();
-    nextTrimmed.forEach((el) => trimmedItems.add(el));
 
     for (const [key, el] of trimToggles) {
       if (!activeToggleKeys.has(key) || !el.isConnected) {
@@ -665,46 +503,56 @@ export function installSidebarEnhancer(
       clearProjectColors();
       clearStateMarks();
       clearTrimmed();
+      showRowsExcept();
       clearTitleBadge();
       return;
     }
     const sidebar = document.querySelector(SIDEBAR_SELECTOR);
     if (!sidebar) {
+      showRowsExcept();
       clearTitleBadge();
       return;
     }
 
+    const search = sidebar.querySelector<HTMLInputElement>('input[role="combobox"]');
+    if (search?.value.trim() || sidebar.querySelector(CONTENT_SELECTOR + ' [role="listbox"]')) {
+      if (toolbar) toolbar.hidden = true;
+      showRowsExcept();
+      lastToolbarSig = "";
+      return;
+    }
+    if (toolbar?.hidden) toolbar.hidden = false;
+
     const items = sidebar.querySelectorAll<HTMLElement>(ITEM_SELECTOR);
-    const counts: Record<SidebarFilterMode, number> = {
-      all: items.length,
+    const counts = {
       running: 0,
       pinned: 0,
       attention: 0,
     };
     let unreadOthers = 0;
     let matchedCount = 0;
-    const nextMatched = new Set<HTMLElement>();
+    const filtering = opts.filter && activeFilter !== "all";
+    const hidden = new Set<HTMLElement>();
+    const protectedRows = new Set<HTMLElement>();
+    const parents = new Set<string>();
     const nextStates = new Map<HTMLElement, string>();
     const nextInFolder = new Set<HTMLElement>();
-    const classifications = new Map<HTMLElement, ThreadClassification>();
 
     // Check active column compaction once per sync instead of inside the item loop.
     const activeCol = document.querySelector("[data-chat-column]");
     const activeColCompacting = activeCol
-      ? Boolean(compaction?.isScopeCompacting(activeCol) || isCompactingInDom(activeCol))
+      ? (compaction?.isScopeCompacting(activeCol) ?? isCompactingInDom(activeCol))
       : false;
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const key = item.getAttribute("data-thread-item");
-      const info = classifySidebarThread(item);
-      classifications.set(item, info);
+      const info = classifySidebarThread(item, threads?.get(key));
 
       const compacting =
         Boolean(key && compaction?.isThreadCompacting(key)) ||
         (info.isCurrent && activeColCompacting);
 
-      // Compute single O(1) CSS attribute state to replace expensive `:has(...)` selectors.
       const state = info.isWaiting
         ? "waiting"
         : compacting
@@ -730,16 +578,19 @@ export function installSidebarEnhancer(
         counts.attention++;
         if (!info.isCurrent) unreadOthers++;
       }
-      if (opts.filter && activeFilter !== "all") {
+      if (info.isCurrent || state) protectedRows.add(item);
+      if (filtering) {
         const hit =
           (activeFilter === "running" && (info.isRunning || compacting)) ||
           (activeFilter === "pinned" && info.isPinned) ||
           (activeFilter === "attention" && info.isAttention);
         if (hit) {
-          nextMatched.add(item);
-          if (!matchedNodes.has(item)) item.setAttribute("data-t3p-filter-hit", "");
+          const parent =
+            item.querySelector<HTMLElement>("[data-sidebar-parent]")?.dataset.sidebarParent;
+          if (parent) parents.add(parent);
+          parents.add("shelf:" + item.dataset.sidebarSection);
           matchedCount++;
-        }
+        } else hidden.add(item);
       }
     }
 
@@ -755,31 +606,19 @@ export function installSidebarEnhancer(
     inFolderNodes.clear();
     for (const el of nextInFolder) inFolderNodes.add(el);
 
-    if (opts.filter) {
-      for (const prev of matchedNodes) {
-        if (!nextMatched.has(prev)) prev.removeAttribute("data-t3p-filter-hit");
-      }
-      matchedNodes.clear();
-      nextMatched.forEach((el) => matchedNodes.add(el));
-      if (activeFilter === "all") {
-        if (sidebar.hasAttribute("data-t3p-sidebar-filter"))
-          sidebar.removeAttribute("data-t3p-sidebar-filter");
-      } else if (sidebar.getAttribute("data-t3p-sidebar-filter") !== activeFilter) {
-        sidebar.setAttribute("data-t3p-sidebar-filter", activeFilter);
-      }
-      syncToolbar(sidebar, counts, matchedCount);
-    } else {
-      removeToolbar();
-    }
-
+    if (filtering) matchedCount += filterHeadings(sidebar, parents, hidden);
+    else syncProjectThreadLimit(sidebar, items, protectedRows, hidden);
+    showRowsExcept(hidden);
+    if (opts.filter) syncToolbar(sidebar, counts, matchedCount);
+    else removeToolbar();
     syncProjectColors(sidebar, items);
     syncDates(items);
-    syncProjectThreadLimit(sidebar, items, classifications);
 
-    if (opts.unreadBadge) {
-      const nextTitle = applyTitleBadge(document.title, unreadOthers);
-      if (document.title !== nextTitle) document.title = nextTitle;
-      badgeApplied = unreadOthers > 0;
+    if (opts.unreadBadge && unreadOthers) {
+      const base = badge && document.title === badge.applied ? badge.base : document.title;
+      const applied = applyTitleBadge(base, unreadOthers, false);
+      if (document.title !== applied) document.title = applied;
+      badge = { base, applied };
     } else {
       clearTitleBadge();
     }
@@ -795,15 +634,17 @@ export function installSidebarEnhancer(
         if (!frame && !disposed) schedule();
       });
 
-  const unsubCompaction = compaction?.subscribe(() => {
+  const onActivity = () => {
     if (opts.enabled) schedule();
-  });
+  };
+  const unsubCompaction = compaction?.subscribe(onActivity);
+  const unsubThreads = threads?.subscribe(onActivity);
 
   return {
     configure(next: SidebarEnhancerOptions) {
       const wasActive = opts.enabled;
-      if (next.projectThreadLimit !== opts.projectThreadLimit) {
-        expandedFolders.clear();
+      if (next.projectThreadLimit !== opts.projectThreadLimit || !next.enabled) {
+        restoreNativeExpansion();
         userExpandedTrimmed.clear();
       }
       opts = { ...next };
@@ -837,12 +678,14 @@ export function installSidebarEnhancer(
       unsubDom = null;
       fallbackObserver?.disconnect();
       cancelAnimationFrame(frame);
-      readerUnsub?.();
+      unsubThreads?.();
       removeToolbar();
       clearDates();
       clearProjectColors();
       clearStateMarks();
+      restoreNativeExpansion();
       clearTrimmed();
+      showRowsExcept();
       clearTitleBadge();
     },
   };

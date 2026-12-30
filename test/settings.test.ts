@@ -13,6 +13,7 @@ import {
   defaults,
   gradientStops,
   importPreferences,
+  moduleKeys,
   optionKeys,
   presetChanges,
   presets,
@@ -30,6 +31,8 @@ import {
   readRangeInput,
   resetChanges,
   settingsMatch,
+  settingsPage,
+  matchesGeneral,
   visibleControls,
   type RangeKey,
 } from "../src/ui/settings-model.ts";
@@ -42,11 +45,91 @@ describe("settings navigation", () => {
   const composer = groups.find((group) => group.keys[0] === "glow")!;
   const t = createHost().createTranslator(MESSAGES);
 
-  it("places every appearance option exactly once below the main switch", () => {
-    const fields = groups.flatMap((group) => [...group.keys]);
+  it("exposes every setting exactly once across the overview, menu and detail groups", () => {
+    const overview = settingsPage("overview", defaults, t, "", false, false);
+    expect(overview.modules).toEqual(moduleKeys);
+    expect(overview.sections.flatMap((section) => section.visible)).toEqual(["accentColor"]);
+    expect(overview.advanced).toEqual([]);
+    expect(matchesGeneral("animationFps", "FPS", t)).toBe(true);
+    expect(settingsMatch("宽表格", t, defaults)).toBe(t("chatModule"));
+    expect(settingsMatch("Fast mode", t, defaults)).toBe(t("modelPicker"));
+    const fields = [
+      ...overview.modules,
+      "animationFps",
+      ...groups.flatMap((group) => [...group.keys]),
+    ];
     expect(fields.sort()).toEqual(optionKeys.filter((key) => key !== "enabled").sort());
     for (let count = 1; count <= 10; count++)
       expect(choices.projectThreadLimit).toContain(String(count));
+  });
+
+  it("shows relevant controls for the current layout and keeps inactive settings discoverable", () => {
+    const sidebar = (folders: boolean) =>
+      settingsPage("sidebarModule", defaults, t, "", false, folders);
+    expect(sidebar(false).sections.flatMap((section) => section.visible)).not.toContain(
+      "projectThreadLimit",
+    );
+    expect(sidebar(true).sections.flatMap((section) => section.visible)).toContain(
+      "projectThreadLimit",
+    );
+    expect(sidebar(false).advanced).toContain("sidebarFontSize");
+    const hidden = { ...defaults, composerModule: false, glow: false, halo: 12 };
+    const results = settingsPage("overview", hidden, t, "外层光晕", false, false);
+    expect(results.modules).toEqual(["composerModule"]);
+    expect(results.sections.flatMap((section) => section.visible)).toEqual(["glow", "halo"]);
+    expect(results.advanced).toEqual([]);
+    const inactive = settingsPage("composerModule", hidden, t, "", false, false);
+    expect(inactive.advanced).not.toContain("halo");
+    expect(settingsPage("overview", hidden, t, "", true, false).modules).toEqual([
+      "composerModule",
+    ]);
+  });
+
+  it("turns modules off independently and keeps those switches across saved looks", () => {
+    const options = {
+      ...presets.neon,
+      modelPicker: false,
+      workspaceModule: false,
+      composerModule: false,
+      chatModule: false,
+    };
+    const style = appearanceStyles(options);
+    for (const name of [
+      "data-t3p-picker",
+      "--t3p-beam-c1",
+      "data-t3p-focus",
+      "data-t3p-header-style",
+      "data-t3p-chat",
+      "--t3p-orb-color",
+      "--t3p-bubble-color",
+    ]) {
+      expect(style.has(name)).toBe(false);
+    }
+    expect(style.get("data-t3p-sidebar")).toBe("border");
+    const look = captureLook("Bright", presets.mineral);
+    for (const name of moduleKeys) expect(look.values).not.toHaveProperty(name);
+    const next = appearanceStyles({
+      ...options,
+      ...look.values,
+      sidebarModule: false,
+      composerModule: true,
+    });
+    expect(next.has("data-t3p-sidebar")).toBe(false);
+    expect(next.get("--t3p-beam-c1")).toBe("#22d3ee");
+  });
+
+  it("resets only the visible controls in a section, independently of fine-tuning", () => {
+    const options = { ...presets.mineral, lineHeight: 1.74, bubbleWidth: 78 };
+    const page = settingsPage("chatModule", options, t, "", false, true);
+    const messages = page.sections.find(({ group }) => group.title === "messages")!;
+    const basic = resetChanges({ keys: messages.visible });
+    expect(basic.messageLayout).toBe(defaults.messageLayout);
+    expect(basic).not.toHaveProperty("lineHeight");
+    expect(basic).not.toHaveProperty("bubbleWidth");
+    const fine = resetChanges({ keys: page.advanced });
+    expect(fine).toMatchObject({ lineHeight: 0, bubbleWidth: 0 });
+    expect(fine).not.toHaveProperty("messageLayout");
+    expect(fine).not.toHaveProperty("bubblePalette");
   });
 
   it("exposes all three gradient colors on selection, direct search and modified-only review", () => {

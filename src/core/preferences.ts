@@ -117,7 +117,16 @@ export type ColorKey = (typeof colorKeys)[number];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 type Selects = { [K in keyof typeof choices]: (typeof choices)[K][number] };
+export const moduleKeys = [
+  "modelPicker",
+  "composerModule",
+  "sidebarModule",
+  "chatModule",
+  "workspaceModule",
+] as const;
+export type AppearanceModule = (typeof moduleKeys)[number];
 export type Appearance = Selects &
+  Record<AppearanceModule, boolean> &
   Record<keyof typeof ranges, number> &
   Record<ColorKey, string> & {
     enabled: boolean;
@@ -140,6 +149,11 @@ export type Preferences = Appearance & { locale: string };
 
 export const defaults: Appearance = {
   enabled: true,
+  modelPicker: true,
+  composerModule: true,
+  sidebarModule: true,
+  chatModule: true,
+  workspaceModule: true,
   accentColor: "#6366f1",
   beamPalette: "theme",
   beamColor: "#0ea5e9",
@@ -184,7 +198,7 @@ export const defaults: Appearance = {
   sidebarFolders: "enhanced",
   projectColors: true,
   sidebarFilter: true,
-  sidebarDates: true,
+  sidebarDates: false,
   projectThreadLimit: "native",
   sidebarDividers: false,
   sidebarFontSize: 0,

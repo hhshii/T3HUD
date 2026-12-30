@@ -1,0 +1,427 @@
+/* Keep T3's one native trigger and tab stop. Its existing effort suffix is
+   also a pointer shortcut to the same reasoning controls. */
+:root[data-t3p-picker] [data-chat-composer-controls] button[data-chat-provider-model-picker] {
+  gap: 0;
+  background: var(--t3p-chip);
+  box-shadow: inset 0 0 0 1px var(--t3p-line);
+  border-radius: 0.625rem;
+  color: var(--foreground);
+  font-weight: 500;
+  padding-inline: 0.5rem;
+
+  &:is(:hover, [data-popup-open]) {
+    background: var(--t3p-wash);
+    box-shadow: inset 0 0 0 1px var(--t3p-edge);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--t3p-focus);
+    outline-offset: 1px;
+  }
+  &[data-composer-shortcut~="composer.effort"]
+    [data-chat-provider-model-picker-label]
+    + span:not([data-slot]) {
+    position: relative;
+    color: var(--t3p-ink);
+    margin-inline: -0.125rem;
+    padding-inline: 0.55rem 0.2rem;
+    min-height: 1.35rem;
+    border-radius: 0.38rem;
+    &::before {
+      content: "";
+      position: absolute;
+      inset-block: 18%;
+      inset-inline-start: 0.04rem;
+      width: 1px;
+      background: var(--t3p-edge);
+    }
+    &:hover {
+      background: var(--t3p-wash);
+      color: var(--foreground);
+    }
+  }
+}
+
+/* A narrow side chat can have less room than a phone even on desktop.
+   Keep the fixed-width TPS display off the model and send buttons. */
+@container composer-surface (width < 28rem) {
+  [data-chat-composer-footer]:has(.t3p-inline-host:not(:empty)) {
+    align-items: flex-end;
+    & [data-chat-composer-actions] {
+      align-items: flex-end;
+    }
+    & [data-chat-composer-controls]:has(> .t3p-inline-host) {
+      flex-wrap: wrap;
+      row-gap: 0.1875rem;
+      padding-block-end: 0.2rem;
+    }
+    & .t3p-inline-host {
+      flex-basis: 100%;
+      margin: 0;
+      text-align: end;
+    }
+  }
+}
+@container composer-surface (width < 23rem) {
+  :root[data-t3p-picker] [data-chat-composer-controls] button[data-chat-provider-model-picker] {
+    font-size: 0.875rem;
+    padding-inline: 0.375rem;
+    & [data-chat-provider-model-picker-icon]:has(+ [data-chat-provider-model-picker-label] + span) {
+      display: none;
+    }
+    & [data-chat-provider-model-picker-label] + span {
+      min-width: 0;
+      max-width: 54%;
+      overflow: hidden;
+    }
+  }
+}
+
+/* Size the positioning box with its popup so T3's collision handling
+   keeps the same edge aligned to the trigger during search and resize. */
+:root[data-t3p-picker]
+  [data-slot="popover-positioner"]:has(> [data-slot="popover-popup"] [data-model-picker-content]) {
+  --picker-max: 34rem;
+  &:has([data-model-picker-effort]) {
+    --picker-max: 46.5rem;
+  }
+  --picker-width: min(
+    var(--picker-max),
+    calc(var(--available-width, 100vw) - 2px),
+    calc(100vw - 1rem)
+  );
+  width: var(--picker-width);
+  &:has(> [data-t3p-effort-only]) {
+    --picker-width: min(20rem, calc(100vw - 1rem));
+  }
+}
+:root[data-t3p-picker] [data-slot="popover-popup"]:has([data-model-picker-content]) {
+  --picker-panel: color-mix(in srgb, var(--popover, var(--background)) 94%, var(--background));
+  --picker-sheet: color-mix(in srgb, var(--foreground) 3%, var(--picker-panel));
+  transition-property: opacity, scale;
+  width: var(--picker-width);
+  max-width: var(--picker-width);
+  border: 1px solid var(--t3p-line);
+  border-radius: 1rem;
+  background: var(--picker-panel);
+  color: var(--foreground);
+  box-shadow:
+    0 14px 48px rgb(0 0 0 / 18%),
+    0 2px 8px rgb(0 0 0 / 8%);
+  overflow: clip;
+
+  & > [data-slot="popover-viewport"] {
+    padding: 0;
+  }
+  & :is([data-model-picker-content], [data-model-picker-effort]) {
+    background: transparent;
+    min-width: 0;
+  }
+  & div:has(> [data-model-picker-content] + [data-model-picker-effort]) {
+    height: min(24.5rem, max(16rem, 56dvh));
+  }
+  & [data-model-picker-content] {
+    flex: 1;
+    width: auto;
+    max-width: none;
+  }
+  & [data-model-picker-sidebar] {
+    background: var(--picker-sheet);
+    width: 3.125rem;
+
+    & > div:first-child > div {
+      padding: 0.375rem;
+      gap: 0.25rem;
+    }
+    & [data-model-picker-selected-indicator] {
+      display: none;
+    }
+    & button[aria-label] {
+      height: 2.25rem;
+      aspect-ratio: auto;
+      border-radius: 0.625rem;
+      color: var(--t3p-sub);
+      font-size: 0.8125rem;
+      font-weight: 500;
+      &:not(:disabled):hover {
+        background: var(--t3p-chip);
+        color: var(--foreground);
+      }
+      &[aria-pressed="true"] {
+        background: var(--t3p-wash);
+        box-shadow: inset 0 0 0 1px var(--t3p-edge);
+        color: var(--foreground);
+        font-weight: 600;
+      }
+    }
+  }
+
+  & [data-model-picker-content] > div:has(> label) {
+    position: relative;
+    min-width: 0;
+    background: var(--picker-panel);
+    border-color: var(--t3p-line);
+    & > label {
+      padding: 0.625rem 0.75rem 0.375rem;
+      & > div {
+        height: 2.0625rem;
+        padding: 0.25rem 0.625rem;
+        transform: none;
+        border: 0;
+        border-radius: 0.56rem;
+        background: var(--t3p-chip);
+        & > svg {
+          left: 0.55rem;
+          top: 0.55rem;
+        }
+        &:focus-within {
+          box-shadow: inset 0 0 0 1.5px var(--t3p-focus);
+        }
+      }
+    }
+    &:has(> .t3p-picker-action:not([hidden])) input[role="combobox"] {
+      padding-inline-end: 1.875rem;
+    }
+  }
+  & .t3p-picker-action {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 1.625rem;
+    height: 1.625rem;
+    color: var(--t3p-sub);
+    border-radius: 0.4375rem;
+    cursor: pointer;
+    &:hover {
+      color: var(--foreground);
+      background: var(--t3p-chip);
+    }
+    &[hidden] {
+      display: none;
+    }
+    &[data-t3p-mount="model-search"] {
+      position: absolute;
+      inset-block-start: 0.84rem;
+      inset-inline-end: 0.9375rem;
+    }
+  }
+
+  & [data-t3p-mount="model-details"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    gap: 0.75rem;
+    padding: 0.4375rem 0.875rem;
+    border-block-start: 1px solid var(--t3p-line);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--t3p-sub);
+
+    & > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    & > span:first-child {
+      font-family: var(--font-mono, monospace);
+      font-size: 0.6875rem;
+    }
+    & > span:last-child {
+      flex-shrink: 0;
+      max-width: 72%;
+      color: var(--t3p-ink);
+      font-variant-numeric: tabular-nums;
+    }
+    &[hidden] {
+      visibility: hidden;
+    }
+    @media (width < 40rem), (height < 25rem) {
+      display: none;
+    }
+  }
+
+  /* LegendList owns row measurement, recycling and highlight movement. */
+  & [data-slot="combobox-item-content"] ::highlight(t3p-model-match) {
+    color: var(--foreground);
+    background-color: color-mix(in srgb, var(--t3p-theme) 26%, transparent);
+  }
+  & [data-slot="combobox-item"] {
+    border-radius: 0.55rem;
+    font-variant-numeric: tabular-nums;
+    &[data-highlighted]:not([data-disabled]) {
+      background: var(--t3p-chip);
+      color: var(--foreground);
+    }
+    &[aria-selected="true"] {
+      background: var(--t3p-wash);
+      color: var(--foreground);
+      & [data-slot="combobox-item-content"] div:has(> span.sr-only) {
+        font-weight: 600;
+      }
+      & [data-slot="combobox-item-content"] div:has(> div > span.sr-only) > svg {
+        color: var(--t3p-ink);
+      }
+    }
+    &[data-highlighted][aria-selected="true"] {
+      box-shadow: inset 0 0 0 1px var(--t3p-edge);
+      background: var(--t3p-wash);
+    }
+    & button:has(.lucide-star):hover {
+      background: var(--t3p-chip);
+    }
+  }
+  & [data-slot="combobox-item-content"] div:has(> span.sr-only) {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  &
+    [data-model-picker-content]:is(
+      :not(:has([data-model-picker-sidebar])),
+      :has([data-model-picker-provider="favorites"] [aria-pressed="true"])
+    )
+    [data-slot="combobox-item-content"]
+    div
+    > span.sr-only {
+    position: static;
+    clip-path: none;
+    clip: auto;
+    white-space: normal;
+    width: auto;
+    height: auto;
+    margin: 0;
+    color: var(--t3p-sub);
+    font-weight: 400;
+    font-size: 0.75rem;
+  }
+  & [data-model-picker-effort] {
+    width: 13rem;
+    border-color: var(--t3p-line);
+    background: var(--picker-sheet);
+    & > div:first-child {
+      padding: 0.625rem 0.75rem 0.375rem;
+    }
+    & > div:first-child > div {
+      transform: none;
+      padding: 0;
+      border-color: var(--t3p-line);
+      & > span:first-of-type {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--foreground);
+      }
+      & > span:last-child {
+        color: var(--t3p-sub);
+      }
+    }
+    & > div:nth-child(2) {
+      padding: 0.625rem 0.625rem 0.625rem;
+    }
+    & [data-effort-row] {
+      border-radius: 0.55rem;
+      padding-inline: 0.625rem;
+      &[aria-checked="true"] {
+        background: var(--t3p-wash);
+        color: var(--t3p-ink);
+        font-weight: 600;
+      }
+      &[aria-checked="true"]:hover {
+        box-shadow: inset 0 0 0 1px var(--t3p-edge);
+      }
+    }
+  }
+  & div:has(> [data-composer-permissions-trigger]) {
+    background: var(--picker-sheet);
+    border-color: var(--t3p-line);
+    & [role="radiogroup"] {
+      background: var(--t3p-chip);
+    }
+    & [role="radio"][aria-checked="true"] {
+      background: var(--popover);
+      box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+      color: var(--foreground);
+    }
+    & [data-composer-permissions-trigger] {
+      color: var(--t3p-sub);
+    }
+  }
+  & :is(button, [data-effort-row]):focus-visible {
+    outline: 2px solid var(--t3p-focus);
+    outline-offset: -2px;
+  }
+  @media (min-width: 46rem) {
+    & [data-model-picker-sidebar] {
+      width: 8.75rem;
+      & button[aria-label] {
+        display: flex;
+        justify-content: flex-start;
+        padding-inline: 0.625rem;
+        gap: 0.55rem;
+        &::after {
+          content: attr(aria-label);
+          display: block;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          min-width: 0;
+          position: static;
+        }
+      }
+    }
+  }
+  @media (width < 40rem) {
+    & div:has(> [data-model-picker-content] + [data-model-picker-effort]) {
+      height: min(34rem, max(14rem, 76dvh));
+      flex-direction: column;
+    }
+    & [data-model-picker-content] {
+      width: 100%;
+      flex: 1.25;
+    }
+    & [data-model-picker-effort] {
+      flex: 1;
+      width: 100%;
+      & > div:first-child {
+        padding-block: 0.2rem;
+      }
+      & [role="radiogroup"] {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+      }
+    }
+  }
+  &[data-t3p-effort-only] {
+    & [data-model-picker-content] {
+      /* A display:none virtual list would render every model at zero height. */
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    & [data-model-picker-effort] {
+      width: 100%;
+      flex: auto;
+      min-width: 0;
+    }
+    & div:has(> [data-model-picker-effort]) {
+      height: auto;
+      max-height: min(27rem, 70dvh);
+    }
+    & [data-model-picker-effort] [role="radiogroup"] {
+      display: flex;
+    }
+    & [data-model-picker-effort] > div:first-child {
+      padding-block: 0.5rem 0.25rem;
+    }
+  }
+  @media (forced-colors: active) {
+    & :is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+      outline: 1px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}

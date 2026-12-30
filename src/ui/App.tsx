@@ -3,6 +3,12 @@ import type * as T from "../core/types.ts";
 import { installSnapshots } from "../core/token-source.ts";
 import { MESSAGES, type MessageKey } from "./i18n.ts";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.tsx";
+import {
+  conversationScope,
+  scopedThreadKey,
+  detailsContentContainer,
+  detailsKey,
+} from "./thread-appearance.ts";
 import { throttle } from "./throttle.ts";
 import { TurnStatsBar } from "./TurnStatsBar.tsx";
 
@@ -31,32 +37,31 @@ const inlineCls = "t3p-inline-host shrink-0 mr-1";
 const cardCls = "t3p-details-host shrink-0 w-full border-t border-border";
 const attrs =
   "hidden aria-hidden style class data-state data-thread-find-key data-workspace-focus-key data-side-chat-pane data-message-id data-timeline-row-kind data-message-role data-thread-details-card data-chat-provider-model-picker data-chat-provider-unavailable";
-const visible = (el: Element) =>
-  el.isConnected &&
-  !el.closest('[hidden],[aria-hidden="true"]') &&
-  el.checkVisibility({ visibilityProperty: true });
-function content(el: Element) {
-  const box = el.querySelector(
-    '[data-slot="scroll-area-viewport"],[data-base-ui-scroll-area-viewport],[data-scroll-area-viewport]',
-  )?.firstElementChild;
-  if (!(box instanceof HTMLElement)) return el;
-  if (box.style.minWidth !== "0px" && box.dataset.slot !== "scroll-area-content") return box;
-  const kids = box.querySelectorAll(":scope > :not([data-t3p-mount])");
-  return kids.length === 1 && kids[0].tagName === "DIV" ? kids[0] : box;
+function visible(el: Element) {
+  if (!el.isConnected || el.closest('[hidden],[data-chat-column-maximized-away="true"]'))
+    return false;
+  const hidden = el.closest('[aria-hidden="true"]');
+  // T3's modal masks the visible timeline and composer from assistive
+  // technology. Keep their HUD in the workspace preview, but not measuring copies.
+  if (
+    hidden &&
+    !(
+      hidden.matches("[data-thread-find-key],[data-chat-composer-overlay]") &&
+      document.documentElement.hasAttribute("data-t3p-preview")
+    )
+  )
+    return false;
+  return el.checkVisibility({ visibilityProperty: true });
 }
 
 // The desktop client scopes keys by environment. Its thread IDs can themselves
 // contain colons, so keep everything after the first separator.
 function resolveSurfaceThreadId(el: Element, fallback: string | null) {
-  const focus = el.closest<HTMLElement>("[data-workspace-focus-key]")?.dataset.workspaceFocusKey;
   const side = el.closest<HTMLElement>("[data-side-chat-pane]");
-  const scope = side ?? el.closest("[data-chat-canvas],[data-chat-column]");
-  const view =
-    el.closest<HTMLElement>("[data-thread-find-key]") ??
-    Array.from(scope?.querySelectorAll<HTMLElement>("[data-thread-find-key]") ?? []).find(
-      (node) => node.closest("[data-side-chat-pane]") === side,
-    );
-  const key = focus?.startsWith("details:") ? focus.slice(8) : view?.dataset.threadFindKey;
+  const key =
+    detailsKey(el) ??
+    el.closest<HTMLElement>("[data-thread-find-key]")?.dataset.threadFindKey ??
+    scopedThreadKey(conversationScope(el));
   if (key) return key.startsWith("thread:") ? key : key.slice(key.indexOf(":") + 1);
   const pane = side?.dataset.sideChatPane;
   return pane && pane !== "true" ? pane : fallback;
@@ -70,6 +75,7 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
   const dirty = new Set<Element>();
   const { signal } = controller;
   const syncSnapshots = installSnapshots(store, signal);
+  let surfacesChanged = true;
   let revision = -1;
   let frame = 0;
 
@@ -102,15 +108,19 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
   function placement(target: Element) {
     if (!visible(target)) return;
     if (target.matches(row)) return host.getShowTurnStats() && target.querySelector(meta);
-    if (host.getHudMode() === "thread-details") return target.matches(card) && content(target);
-    if (!target.matches(inline)) return;
+    if (host.getHudMode() === "thread-details")
+      return target.matches(card) && detailsContentContainer(target);
+    if (!target.matches(inline) || !target.closest("[data-chat-composer-form]")) return;
     const other = target.parentElement?.querySelector(picker);
     return (!other || other === target || !visible(other)) && target.parentElement;
   }
 
   function sync() {
     frame = 0;
-    syncSnapshots();
+    if (surfacesChanged) {
+      surfacesChanged = false;
+      syncSnapshots();
+    }
     const list = Array.from(dirty, (target) => ({ target, parent: placement(target) }));
     dirty.clear();
     for (const { target, parent } of list) {
@@ -150,15 +160,27 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
     if (node.matches(targets) || mounts.has(node)) queue(node);
     if (node.childElementCount) node.querySelectorAll(targets).forEach(queue);
   };
+  const surface = "[data-thread-find-key]";
   const observer = new MutationObserver((records) => {
-    for (const { target, type, addedNodes, removedNodes } of records) {
+    for (const { target, type, addedNodes, removedNodes, attributeName } of records) {
       if (!(target instanceof Element)) continue;
+      // Neither a syntax highlighter nor a composer edit can introduce a HUD
+      // target. The reply metadata lives beside the markdown, outside it.
+      if (target.closest(".chat-markdown,.composer-tiptap")) continue;
       if (type === "childList") {
         const changed = [...addedNodes, ...removedNodes].filter((n) => n instanceof Element);
         if (!changed.length || target.closest(own)) continue;
+        if (
+          !surfacesChanged &&
+          changed.some((node) => node.matches(surface) || node.querySelector(surface))
+        )
+          surfacesChanged = true;
         changed.forEach(scan);
       } else if (target.closest(own)) continue;
-      else scan(target);
+      else {
+        if (attributeName === "data-thread-find-key") surfacesChanged = true;
+        scan(target);
+      }
       const owner = target.closest(`${card},${row}`);
       const metadata =
         target.matches(".tabular-nums") || owner === target || owner === target.parentElement;
@@ -168,6 +190,7 @@ export function installHud(host: T.PluginContext, store: T.TpsStoreLike, engine:
         box?.querySelectorAll(`:scope > ${inline}`).forEach(queue);
       }
     }
+    if (surfacesChanged) frame ||= requestAnimationFrame(sync);
   });
   const attributeFilter = attrs.split(" ");
   observer.observe(document.body, { subtree: true, childList: true, attributeFilter });

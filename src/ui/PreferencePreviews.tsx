@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { Ref } from "preact";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   resolveAnimationFps,
   resolveBeamColors,
@@ -14,33 +15,95 @@ import {
   type OrbStage,
 } from "./progress-orb.ts";
 import { matchesPresets, presetNames, type Translate } from "./settings-model.ts";
-import { Picker } from "./PreferenceControls.tsx";
+import { Picker, type Controls } from "./PreferenceControls.tsx";
 import { SavedLooks, type SavedLookProps } from "./SavedLooks.tsx";
 import { SettingsIcon } from "./SettingsIcon.tsx";
 import type { MessageKey } from "./i18n.ts";
 
 type PreviewProps = { options: Appearance; t: Translate };
 
-// Render the same structural elements for the five thumbnails and the larger
-// layout preview, with the palette and geometry taken from each preset.
-export function LayoutPreview({
-  options: o,
-  small = false,
+export function WorkspacePreview({
+  controls,
+  looks,
+  backRef,
+  preview,
+  close,
 }: {
-  options: Appearance;
-  small?: boolean;
+  controls: Controls;
+  looks: SavedLookProps["looks"];
+  backRef: Ref<HTMLButtonElement>;
+  preview: (values?: Partial<Appearance>) => void;
+  close: () => void;
 }) {
+  const { options, t, change } = controls;
+  const [choice, setChoice] = useState("");
+  const preset = presetNames.find((name) => choice === name);
+  const saved = looks.find((look) => choice === "saved:" + look.name);
+  const values = useMemo(() => (preset ? presetChanges(preset) : saved?.values), [preset, saved]);
+  const canApply =
+    values &&
+    (Object.keys(values) as (keyof Appearance)[]).some((key) => values[key] !== options[key]);
+
+  // The workspace receives a transient style patch. Only Apply writes to
+  // preferences, so comparing any number of looks is one undoable edit.
+  useLayoutEffect(() => preview(values), [preview, values]);
+  useLayoutEffect(() => () => preview(undefined), [preview]);
+
+  return (
+    <div class="t3p-peek t3p-look-preview" role="group" aria-label={t("viewWorkspace")}>
+      <button
+        type="button"
+        ref={backRef}
+        onClick={close}
+        title={t("returnSettings")}
+        aria-label={t("returnSettings")}
+      >
+        <SettingsIcon name="back" size={16} />
+        <kbd>Esc</kbd>
+      </button>
+      <Picker
+        id="t3p-trial-look"
+        value={values ? choice : ""}
+        label={t("presets")}
+        onChange={setChoice}
+      >
+        <option value="">{t("currentLook")}</option>
+        {presetNames.map((name) => (
+          <option key={name} value={name}>
+            {t(name)}
+          </option>
+        ))}
+        {looks.map((look) => (
+          <option key={"saved:" + look.name} value={"saved:" + look.name}>
+            {look.name}
+          </option>
+        ))}
+      </Picker>
+      <button
+        type="button"
+        disabled={!canApply}
+        onClick={() => {
+          if (!values) return;
+          change(values, preset ?? "presets");
+          close();
+        }}
+      >
+        {t("applyLook")}
+      </button>
+    </div>
+  );
+}
+
+function PresetThumbnail({ options: o }: { options: Appearance }) {
   const beam = resolveBeamColors(o);
   const lines = o.compactLayout === "ultra" ? 4 : 3;
   return (
     <div
       class="t3p-look"
       aria-hidden="true"
-      data-small={small}
       data-layout={o.messageLayout}
       data-composer={o.composerStyle}
       data-selection={o.selection}
-      data-header={o.headerStyle}
       style={{
         "--ink": o.accentColor,
         "--bubble": resolveBubbleColor(o),
@@ -49,11 +112,6 @@ export function LayoutPreview({
         "--last": beam[2],
         "--row-gap":
           o.sidebarDensity === "ultra" ? "4px" : o.sidebarDensity === "compact" ? "6px" : "8px",
-        "--leading": o.lineHeight || 1.55,
-        "--stroke": o.weight === "600" ? "4px" : "3px",
-        "--space":
-          o.compactLayout === "ultra" ? "3px" : o.compactLayout === "compact" ? "5px" : "8px",
-        "--round": (o.composerRadius || 16) + "px",
         "--reply": o.replyRule ? "2px" : "0px",
       }}
     >
@@ -105,7 +163,7 @@ export function Presets(props: SavedLookProps) {
                 value={name}
                 onChange={() => change(presetChanges(name), name)}
               />
-              <LayoutPreview options={presets[name]} small />
+              <PresetThumbnail options={presets[name]} />
               <span class="t3p-preset-name">{t(name)}</span>
               {selected === name && (
                 <span class="t3p-preset-check">
@@ -138,6 +196,7 @@ export function OrbPreview({ options, t }: PreviewProps) {
   useLayoutEffect(() => {
     if (!canvas.current) return;
     const orb = createOrbCanvas(canvas.current, 76, {
+      animateIdle: true,
       stage,
       active: stage !== "connecting",
       waiting: false,

@@ -1,4 +1,10 @@
-import { defaults, optionKeys, parseAppearance, type Appearance } from "./preferences.ts";
+import {
+  defaults,
+  moduleKeys,
+  optionKeys,
+  parseAppearance,
+  type Appearance,
+} from "./preferences.ts";
 import { isPlainObject, safeCall } from "./rpc.ts";
 import type { StorageLike } from "./types.ts";
 
@@ -8,6 +14,7 @@ export const looksStorage = "t3hud:looks:v1";
 // threads, change automatic actions or switch the whole extension on or off.
 const independent = new Set<keyof Appearance>([
   "enabled",
+  ...moduleKeys,
   "sidebarFilter",
   "projectThreadLimit",
   "titleUnreadBadge",
